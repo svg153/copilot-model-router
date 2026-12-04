@@ -26,54 +26,11 @@ export const SNAPSHOT_URL = `https://raw.githubusercontent.com/${SNAPSHOT_REPO}/
 /** A week matches the Action's cadence; the file changes slowly. */
 export const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * Last-resort vendor guess when neither the runtime nor the snapshot knows a
- * model. Keys are matched as substrings of the id with separators stripped, so
- * "claude-opus-5.5" and "Claude Opus 5.5" both hit `claude`.
- */
-const VENDOR_HINTS = [
-    ["claude", "Anthropic"],
-    ["opus", "Anthropic"],
-    ["sonnet", "Anthropic"],
-    ["haiku", "Anthropic"],
-    ["gpt", "OpenAI"],
-    ["openai", "OpenAI"],
-    ["o1", "OpenAI"],
-    ["o3", "OpenAI"],
-    ["gemini", "Google"],
-    ["gemma", "Google"],
-    ["palm", "Google"],
-    ["grok", "xAI"],
-    ["deepseek", "DeepSeek"],
-    ["qwen", "Alibaba"],
-    ["glm", "Z.ai"],
-    ["mimo", "Xiaomi"],
-    ["kimi", "Moonshot AI"],
-    ["moonshot", "Moonshot AI"],
-    ["minimax", "MiniMax"],
-    ["llama", "Meta"],
-    ["mistral", "Mistral"],
-    ["magistral", "Mistral"],
-    ["codestral", "Mistral"],
-    ["command", "Cohere"],
-    ["nova", "Amazon"],
-    ["phi", "Microsoft"],
-    ["mai", "Microsoft"],
-    ["hydrafusion", "GitHub Copilot"],
-    ["nemotron", "NVIDIA"],
-    ["sonar", "Perplexity"],
-    ["jamba", "AI21"],
-    ["step", "StepFun"],
-    ["ernie", "Baidu"],
-    ["hunyuan", "Tencent"],
-    ["doubao", "ByteDance"],
-    ["seed", "ByteDance"],
-];
+import { inferVendor as inferVendorShared } from "./vendor-hints.mjs";
 
 /**
- * The same normalization the build script uses. Both sides must agree or the
- * join silently misses, so this is duplicated deliberately rather than imported
- * (the script is not shipped with the extension).
+ * Normalization shared by the extension, build-data.mjs and the client.
+ * Must agree exactly across all three or the join silently misses.
  */
 export function normalizeKey(value) {
     return String(value ?? "")
@@ -82,13 +39,7 @@ export function normalizeKey(value) {
 }
 
 export function inferVendor(modelId) {
-    const bare = String(modelId ?? "").split("/").pop() || "";
-    const key = normalizeKey(bare);
-    if (!key) return null;
-    for (const [hint, vendor] of VENDOR_HINTS) {
-        if (key.includes(hint)) return vendor;
-    }
-    return null;
+    return inferVendorShared(modelId);
 }
 
 function buildIndex(snapshot) {

@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { preservePreviousTimestamp } from "./timestamps.mjs";
+import { inferVendor } from "../model-router/vendor-hints.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..");
@@ -218,46 +219,16 @@ function providerRank(id) {
     return rank;
 }
 
-// Last-resort vendor detection from a model id. Used when no source names the
-// vendor, which is the normal case for a brand-new model and the only case for
-// a bring-your-own-key model. Order matters: more specific prefixes first.
-const VENDOR_HINTS = [
-    [/^(claude|anthropic)/, "Anthropic"],
-    [/^(gpt|chatgpt|codex|davinci|o[1-9])/, "OpenAI"],
-    [/^(gemini|gemma|palm)/, "Google"],
-    [/^grok/, "xAI"],
-    [/^deepseek/, "DeepSeek"],
-    [/^(glm|chatglm)/, "Z.ai"],
-    [/^(qwen|qwq|qvq)/, "Alibaba"],
-    [/^(kimi|moonshot)/, "Moonshot AI"],
-    [/^mimo/, "Xiaomi"],
-    [/^(minimax|abab)/, "MiniMax"],
-    [/^llama/, "Meta"],
-    [/^(mistral|mixtral|codestral|magistral|devstral|pixtral)/, "Mistral"],
-    [/^command/, "Cohere"],
-    [/^phi/, "Microsoft"],
-    [/^ernie/, "Baidu"],
-    [/^(hunyuan|hy[0-9])/, "Tencent"],
-    [/^(doubao|seed)/, "ByteDance"],
-    [/^step/, "StepFun"],
-    [/^longcat/, "Meituan"],
-    [/^nova/, "Amazon"],
-    [/^sonar/, "Perplexity"],
-    [/^hydrafusion/, "GitHub Copilot"],
-    [/^mai-code/, "Microsoft"],
-];
-
+// Vendor inference lives in model-router/vendor-hints.mjs (single source of
+// truth shared with the runtime enrichment). Importing model-router from the
+// build script is fine: the dependency only runs one way.
 const normalizeId = (value) =>
     String(value ?? "")
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "");
 
 function vendorFor(id) {
-    const key = normalizeId(id);
-    for (const [pattern, name] of VENDOR_HINTS) {
-        if (pattern.test(key)) return name;
-    }
-    return null;
+    return inferVendor(id);
 }
 
 function canonicalVendor(raw) {

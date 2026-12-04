@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyEnrichment } from "../enrichment.mjs";
+import { inferVendor } from "../vendor-hints.mjs";
 
 // A hand-built index shaped exactly like buildIndex()'s output, so the family
 // estimation logic is tested without depending on which models the current
@@ -58,4 +59,21 @@ test("a directly measured model never takes the estimate path", () => {
     assert.equal(enriched.bench.total, 74);
     assert.equal(enriched.benchEstimated, false);
     assert.equal(enriched.benchNote, null);
+});
+
+// Vendor-hint regressions (issue #60): the old substring matcher resolved
+// "dolphin" and "domain" to Microsoft because they contain "phi"/"mai".
+// Segment-prefix matching only inspects the first segment of each part.
+test("vendor hints reject substring false positives", () => {
+    assert.equal(inferVendor("dolphin-7b"), null);
+    assert.equal(inferVendor("domain-llm"), null);
+    assert.equal(inferVendor("openai/gpt-5.6-luna"), "OpenAI"); // BYOK prefix stripped
+});
+
+test("vendor hints keep working for known families", () => {
+    assert.equal(inferVendor("mai-code-2"), "Microsoft");
+    assert.equal(inferVendor("hydrafusion-max"), "GitHub Copilot");
+    assert.equal(inferVendor("claude-sonnet-5"), "Anthropic");
+    assert.equal(inferVendor("gpt-5.6-luna"), "OpenAI");
+    assert.equal(inferVendor("qwen3.6"), "Alibaba");
 });
