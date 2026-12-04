@@ -101,8 +101,8 @@ export const VENDOR_HINTS = Object.freeze([
     ["jamba", "AI21"],
     // NVIDIA
     ["nemotron", "NVIDIA"],
-    // GitHub Copilot platform models (manufacturer tracked separately; see #61)
-    ["hydrafusion", "GitHub Copilot"],
+        // Microsoft (models distribuidos a través de GitHub Copilot)
+        ["hydrafusion", "Microsoft"],
 ]);
 
 /**
