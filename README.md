@@ -129,6 +129,10 @@ datos se resuelven en cascada, de más fiable a menos:
    **todos** los candidatos coinciden, para no inventar un precio.
 4. **Heurística sobre el id** — último recurso: `glm` → Z.ai, `mimo` → Xiaomi,
    `deepseek` → DeepSeek, `kimi`/`moonshot` → Moonshot AI, `hydrafusion` → GitHub Copilot, etc.
+   El matching es por **prefijo de segmento anclado** (no por substring) y vive en un único
+   módulo compartido, `model-router/vendor-hints.mjs`, usado tanto por el runtime como por la
+   instantánea: `dolphin-7b` ya no confunde a Microsoft con "phi", `mai-code-2` sí resuelve a
+   Microsoft.
 
 Los modelos de Copilot que no son públicos (`hydrafusion-max`, `mai-code-1.1-flash`) se
 quedan en el paso 1 o 4, porque no aparecen en ninguna fuente abierta.
@@ -136,6 +140,16 @@ quedan en el paso 1 o 4, porque no aparecen en ninguna fuente abierta.
 ### De dónde salen los benchmarks
 
 `scripts/build-data.mjs` cruza tres fuentes públicas y sin clave, y escribe la instantánea:
+
+```mermaid
+flowchart LR
+    A[GitHub Action semanal<br/>refresh-data.yml] -->|fetch| B[fuentes públicas:<br/>models.dev · chinese-llm-benchmark · showdown]
+    B -->|scripts/build-data.mjs| C[models-enriched.json<br/>~213 KB, vía en la extensión]
+    C -->|cruce por id normalizado| D[enrichment en runtime<br/>enrichment.mjs]
+    D --> E[Catalog tab:<br/>columna «Origen del dato»]
+    D --> F[Comparativa / 3D:<br/>notas y estimaciones de benchmark]
+    G[Heurística vendor-hints.mjs] -.último recurso.-> D
+```
 
 | Fuente | Aporta |
 | --- | --- |
@@ -151,6 +165,14 @@ reciente y se cachea en `artifacts/`.
 > No hay ninguna API pública y sin clave que devuelva notas de calidad: LMArena responde
 > 403, Artificial Analysis 401 y el dataset de HuggingFace está restringido. Por eso el
 > ranking se construye con un repositorio mantenido en GitHub en lugar de consultarse en vivo.
+
+> **In English:** model metadata is never invented at runtime. A weekly GitHub Action
+> refreshes `models-enriched.json` from three public sources (models.dev for vendor/price,
+> chinese-llm-benchmark for quality notes, showdown for speed); the runtime enriches each
+> catalog model by normalized-id lookup, falls back to same-family estimates, and only as a
+> last resort infers the vendor from the id itself (`vendor-hints.mjs`, anchored segment
+> prefix matching). The Catalog tab shows exactly which origin supplied each value in the
+> **Data origin** column, and estimated benchmark notes are always flagged as such.
 
 ### Fuentes de datos y créditos
 
