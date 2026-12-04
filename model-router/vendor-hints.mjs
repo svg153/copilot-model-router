@@ -9,6 +9,15 @@
  * "dolphin-7b" resolved to Microsoft (via "phi" inside "dolphin") or
  * "domain-llm" to Microsoft (via "mai" inside "domain").
  *
+ * Issue #85 — short hints additionally respect a word boundary inside the
+ * segment. A hint of ≤3 chars (mai, phi, gpt, glm, qwq, qvq, o1–o9, hy1–hy9)
+ * plus the ambiguous "nova" only matches when the segment is exactly the hint
+ * or the hint followed by digits only ("phi3", "gpt4"), so "phind",
+ * "maithria" or "novuslm" resolve to null instead of a guessed vendor. The
+ * digit-suffixed hints (o1–o9, hy1–hy9) require an exact segment match so
+ * they never extend to "o10"/"hy10". Longer, distinctive hints ("claude",
+ * "gemini", "seedream"…) keep plain prefix matching.
+ *
  * Hints are last-resort only: the runtime and the snapshot take precedence
  * (see applyEnrichment in enrichment.mjs).
  */
@@ -105,12 +114,43 @@ export const VENDOR_HINTS = Object.freeze([
         ["hydrafusion", "Microsoft"],
 ]);
 
+/** Hints whose digits are part of the hint itself: they need an exact match. */
+const EXACT_ONLY_HINTS = /^(?:o[1-9]|hy[1-9])$/;
+
+/** Long but collision-prone hints that also require a word boundary. */
+const BOUNDARY_HINTS = new Set(["nova"]);
+
+/** True when a hint must match a whole segment (word boundary, issue #85). */
+function isBoundaryHint(hint) {
+    return EXACT_ONLY_HINTS.test(hint) || hint.length <= 3 || BOUNDARY_HINTS.has(hint);
+}
+
+/**
+ * Match a hint against a segment.
+ *
+ * - Normal hints: the hint is a prefix of the segment.
+ * - Boundary hints (issue #85): the segment is exactly the hint, or the hint
+ *   followed by digits only ("phi3", "gpt4", "glm4"). Exact-only hints
+ *   (o1–o9, hy1–hy9) require the segment to equal the hint, so "o10"/"hy10"
+ *   never resolve via "o1"/"hy1".
+ */
+function segmentMatches(segment, hint) {
+    if (!EXACT_ONLY_HINTS.test(hint)) {
+        if (!isBoundaryHint(hint)) return segment.startsWith(hint);
+        if (segment === hint) return true;
+        if (!segment.startsWith(hint)) return false;
+        return /^[0-9]+$/.test(segment.slice(hint.length));
+    }
+    return segment === hint;
+}
+
 /**
  * Infer the manufacturer from a model id.
  *
  * - A BYOK prefix ("provider/model-id") is stripped first.
  * - The remaining id is split on non-alphanumeric separators; each hint is
- *   matched as a prefix of any segment. The first hint that hits wins.
+ *   matched against any segment with the boundary rules above. The first hint
+ *   that hits wins.
  * - Returns null when nothing matches (unknown family): callers must treat
  *   null as "no data", never guess.
  */
@@ -119,7 +159,7 @@ export function inferVendor(modelId) {
     const segments = bare.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     for (const segment of segments) {
         for (const [hint, vendor] of VENDOR_HINTS) {
-            if (segment.startsWith(hint)) return vendor;
+            if (segmentMatches(segment, hint)) return vendor;
         }
     }
     return null;
