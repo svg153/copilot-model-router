@@ -10,6 +10,7 @@
   "scripts": {
     "smoke": "node scripts/smoke.mjs",
     "check:readme": "node scripts/check-readme.mjs",
+    "regen-golden": "node scripts/regen-golden.mjs",
     "test": "node --test model-router/test/"
   }
 }
