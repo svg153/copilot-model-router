@@ -11,7 +11,7 @@ premium por culpa de `Auto`.
 | **Model Router** canvas | Configure the model and reasoning effort for Orchestrate, Plan, Execute, and Verify, and pin a model and enforcement policy for each subagent. |
 | Catálogo de modelos | Se lee en vivo de la sesión, así que refleja tu plan y tus proveedores reales. |
 | Pestaña **Comparativa** | Ranking de benchmarks públicos, gráfico calidad/precio, una recomendación por tipo de subagente y **filtros por proveedor y por modelo**. |
-| Pestaña **3D** | Mapa tridimensional de los 88 modelos medidos (calidad, precio y velocidad) con marco de referencia, rejilla y etiquetas de eje. Arranca solo con los modelos que puedes elegir y tiene filtros propios por estimadas, sin precio y fabricante. Solo se carga al abrir la pestaña. |
+| Pestaña **3D** | Mapa tridimensional de los 70 modelos medidos (calidad, precio y velocidad) con marco de referencia, rejilla y etiquetas de eje. Arranca solo con los modelos que puedes elegir y tiene filtros propios por estimadas, sin precio y fabricante. Solo se carga al abrir la pestaña. |
 | Workflow `plan-then-execute` | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
 | Ajustes de subagentes | Se aplican a la sesión viva vía `session.rpc.tools.updateSubagentSettings`. |
 | Bloque de política | Al iniciar sesión se inyecta `<model-routing-policy>` para que el agente enrute a propósito. |
@@ -163,7 +163,7 @@ flowchart LR
 | [`jeinlee1991/chinese-llm-benchmark`](https://github.com/jeinlee1991/chinese-llm-benchmark) | Notas reales de razonamiento, código, agentes, `TAU` y `Terminal-Bench`. Es la fuente de calidad. |
 | [`verseles/showdown`](https://github.com/verseles/showdown) | Velocidad de salida y latencia del primer token. Se usa como contraste y para completar familias. |
 
-Resultado: **322 modelos, 322 con fabricante, 290 con precio, 70 con benchmarks y 57 con
+Resultado: **322 modelos, 322 con fabricante, 290 con precio, 70 con benchmarks y 58 con
 velocidad**. La instantánea pesa ~190 KB y va dentro de la extensión, así que el panel
 funciona sin red; si el fichero tiene más de una semana, se intenta descargar el más
 reciente y se cachea en `artifacts/`.
@@ -267,7 +267,7 @@ deja con coste `—`.
 
 Cada rol (`explore`, `task`, `code-review`, `research`, `security-review`) tiene sus
 propios benchmarks y sus propios pesos. La calidad se normaliza **por benchmark** contra
-los 88 modelos del ranking público, así que 100 es el mejor medido y 0 el peor, y un
+los 70 modelos del ranking público, así que 100 es el mejor medido y 0 el peor, y un
 modelo solo se compara con otros que reportan la misma métrica. El coste entra como
 categoría de precio del plan (o como precio de API en los modelos de clave propia) y la
 velocidad como tokens por segundo.
@@ -320,7 +320,7 @@ recomendación, al gráfico, a la tabla y a la leyenda del 3D:
 
 Cuando hay un filtro activo aparece un aviso sobre el panel de enrutado, para que no se
 confunda una recomendación filtrada con la recomendación global. Las notas de calidad se
-siguen normalizando contra los 88 modelos del ranking público: el filtro cambia **qué**
+siguen normalizando contra los 70 modelos del ranking público: el filtro cambia **qué**
 modelos compiten, no la escala.
 
 ### Pestaña 3D
