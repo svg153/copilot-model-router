@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-04T23:36:32.799Z",
+  "generatedAt": "2026-12-04T23:52:11.953Z",
   "algorithm": "sha256",
   "artifacts": {
     "model-router/data/models-enriched.json": {
-      "sha256": "27a7d405e126100234528f577a8ed446914c0532572b02b1788648be64f343d3",
-      "bytes": 194182
+      "sha256": "a96173d9ba520e07671a112086259ae30f9c524ffc878cbbbfb0df9fc41e19b7",
+      "bytes": 173595
     },
     "model-router/vendor/three.core.min.js": {
       "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de",
