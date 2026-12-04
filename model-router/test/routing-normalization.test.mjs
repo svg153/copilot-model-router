@@ -194,10 +194,11 @@ test("catalog diagnostics report availability for subagent pins", () => {
 // Issue #63 — fallbackProviderLabel renders opaque BYOK ids readably.
 test("fallbackProviderLabel marks BYOK providers with a short readable label", async () => {
     const { fallbackProviderLabel } = await import("../routing.mjs");
-    // Empty / missing id collapses to the bare "BYOK" tag.
-    assert.equal(fallbackProviderLabel(""), "BYOK");
-    assert.equal(fallbackProviderLabel(undefined), "BYOK");
-    assert.equal(fallbackProviderLabel(null), "BYOK");
+    // Empty / missing id collapses to a catalog-recognizable "BYOK · …" tag
+    // (issue #83 fixed the bare "BYOK" that no prefix check could match).
+    assert.equal(fallbackProviderLabel(""), "BYOK · (sin etiqueta)");
+    assert.equal(fallbackProviderLabel(undefined), "BYOK · (sin etiqueta)");
+    assert.equal(fallbackProviderLabel(null), "BYOK · (sin etiqueta)");
     // A canonical UUID is truncated to its first 8 hex chars.
     assert.equal(
         fallbackProviderLabel("c086edfb-7e83-4b80-a34e-3fd2b0c988bf"),
@@ -210,4 +211,21 @@ test("fallbackProviderLabel marks BYOK providers with a short readable label", a
     );
     // A short, human-readable id is passed through verbatim.
     assert.equal(fallbackProviderLabel("nanbuilders"), "nanbuilders");
+});
+
+// Issue #83 — an empty provider label must produce a fallback the catalog
+// recognizes. The renderer detects auto-generated fallback labels by the
+// "BYOK · " prefix (client-core AUTO_PROVIDER_PREFIX / client-catalog), so the
+// bare "BYOK" tag was never recognized as a fallback.
+test("fallbackProviderLabel returns a catalog-recognizable label for an empty id", async () => {
+    const { fallbackProviderLabel } = await import("../routing.mjs");
+    for (const empty of ["", undefined, null, "   "]) {
+        const label = fallbackProviderLabel(empty);
+        assert.notEqual(label, "BYOK", `empty id ${JSON.stringify(empty)} must not collapse to bare "BYOK"`);
+        assert.equal(
+            label.indexOf("BYOK ·") === 0,
+            true,
+            `empty id ${JSON.stringify(empty)} must yield a "BYOK · " fallback the catalog recognizes, got ${JSON.stringify(label)}`,
+        );
+    }
 });

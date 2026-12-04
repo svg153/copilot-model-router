@@ -57,10 +57,12 @@ const ROUTED_MODEL_PROVIDER_ID = EXTERNAL_PROVIDER_ID;
  * hostname) as the label. Showing that verbatim in the panel is unreadable, so
  * mark it as BYOK and shorten the id; the user can give it a real name in
  * providerLabels (the Catalog tab's provider-label editor prefills it).
+ * An empty/missing id still gets the "BYOK · " prefix, which is what the
+ * catalog/renderer uses to recognize a generated fallback (issue #83).
  */
 export function fallbackProviderLabel(providerId) {
     const id = String(providerId ?? "").trim();
-    if (!id) return "BYOK";
+    if (!id) return "BYOK · (sin etiqueta)";
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
         return `BYOK · ${id.slice(0, 8)}`;
     }
