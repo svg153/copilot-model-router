@@ -23,7 +23,9 @@ var selectedId = null;
 var benchSort = { key: "total", dir: -1 };
 // Which models the recommendations, the chart and the 3D view are allowed to
 // use. "picked" is keyed by the snapshot's normalised id and null means "all".
-var filters = { provider: "all", picked: null };
+// "search" is a free-text filter applied to the catalog table (case-insensitive
+// match over model id, label, and vendor).
+var filters = { provider: "all", picked: null, search: "" };
 // Colapso de la barra de modelos: con catálogos grandes empieza cerrada y el
 // botón «Mostrar los N modelos» la abre. Se vuelve a cerrar al cambiar de proveedor.
 var modelFilterExpanded = false;
@@ -356,8 +358,21 @@ function activeModels() {
   return list;
 }
 
-function isPicked(key) {
-  return !filters.picked || filters.picked[key] === true;
+/**
+ * Pure function: returns a new array of group objects whose models match
+ * the free-text search query (case-insensitive).  Models whose id, label or
+ * vendor contain the query text are kept.  When the query is empty the
+ * original groups are returned unchanged.  This function has no side
+ * effects and is safe to call during render.
+ */
+function catalogFilter(models, query) {
+  if (!query) return models;
+  var q = query.toLowerCase();
+  return models.filter(function (model) {
+    return (model.id && model.id.toLowerCase().indexOf(q) !== -1) ||
+           (model.label && model.label.toLowerCase().indexOf(q) !== -1) ||
+           (model.vendor && model.vendor.toLowerCase().indexOf(q) !== -1);
+  });
 }
 
 function filterActive() {

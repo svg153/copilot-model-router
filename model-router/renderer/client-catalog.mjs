@@ -18,11 +18,14 @@ function renderCatalog() {
   table.append(head);
 
   var body = el("tbody");
+  var searchQuery = filters.search || "";
   catalog.forEach(function (group) {
+    var filteredModels = catalogFilter(group.models, searchQuery);
+    if (filteredModels.length === 0) return; // skip groups with no matches
     body.append(el("tr", null, [
-      el("td", { colSpan: 8, className: "small muted", textContent: group.label + " (" + group.id + ") — " + group.models.length + L(" modelos", " models") })
+      el("td", { colSpan: 8, className: "small muted", textContent: group.label + " (" + group.id + ") — " + filteredModels.length + L(" modelos", " models") })
     ]));
-    group.models.forEach(function (model) {
+    filteredModels.forEach(function (model) {
       var origin = model.vendorSource === "runtime" ? "runtime"
         : model.vendorSource === "snapshot" ? (model.curated ? L("snapshot (curado)", "snapshot (curated)") : "snapshot")
         : model.vendorSource === "family" ? L("inferido por familia", "inferred from family")

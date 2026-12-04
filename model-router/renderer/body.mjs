@@ -56,6 +56,10 @@ export const BODY = `
       <button id="refreshCatalog"><span class="ie">Actualizar modelos de la sesión</span><span class="ien">Refresh session models</span></button>
       <span id="catalogRefreshStatus" class="status"></span>
     </div>
+    <div class="filters-row" style="margin-bottom:10px">
+      <label for="catalogSearch" class="filters-label"><span class="ie">Buscar</span><span class="ien">Search</span></label>
+      <input type="text" id="catalogSearch" placeholder="Buscar por nombre, ID o fabricante…" style="flex:1;padding:6px 10px;border:1px solid var(--border-color-default,#d1d9e0);border-radius:6px;font-size:13px;max-width:400px">
+    </div>
     <div id="catalogDiagnostics"></div>
     <div id="catalogMeta" class="note"></div>
     <div class="tablewrap"><table id="catalogTable"></table></div>

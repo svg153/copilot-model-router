@@ -570,6 +570,10 @@ h2::before {
       <button id="refreshCatalog"><span class="ie">Actualizar modelos de la sesión</span><span class="ien">Refresh session models</span></button>
       <span id="catalogRefreshStatus" class="status"></span>
     </div>
+    <div class="filters-row" style="margin-bottom:10px">
+      <label for="catalogSearch" class="filters-label"><span class="ie">Buscar</span><span class="ien">Search</span></label>
+      <input type="text" id="catalogSearch" placeholder="Buscar por nombre, ID o fabricante…" style="flex:1;padding:6px 10px;border:1px solid var(--border-color-default,#d1d9e0);border-radius:6px;font-size:13px;max-width:400px">
+    </div>
     <div id="catalogDiagnostics"></div>
     <div id="catalogMeta" class="note"></div>
     <div class="tablewrap"><table id="catalogTable"></table></div>
@@ -718,7 +722,9 @@ var selectedId = null;
 var benchSort = { key: "total", dir: -1 };
 // Which models the recommendations, the chart and the 3D view are allowed to
 // use. "picked" is keyed by the snapshot's normalised id and null means "all".
-var filters = { provider: "all", picked: null };
+// "search" is a free-text filter applied to the catalog table (case-insensitive
+// match over model id, label, and vendor).
+var filters = { provider: "all", picked: null, search: "" };
 // Colapso de la barra de modelos: con catálogos grandes empieza cerrada y el
 // botón «Mostrar los N modelos» la abre. Se vuelve a cerrar al cambiar de proveedor.
 var modelFilterExpanded = false;
@@ -1051,8 +1057,21 @@ function activeModels() {
   return list;
 }
 
-function isPicked(key) {
-  return !filters.picked || filters.picked[key] === true;
+/**
+ * Pure function: returns a new array of group objects whose models match
+ * the free-text search query (case-insensitive).  Models whose id, label or
+ * vendor contain the query text are kept.  When the query is empty the
+ * original groups are returned unchanged.  This function has no side
+ * effects and is safe to call during render.
+ */
+function catalogFilter(models, query) {
+  if (!query) return models;
+  var q = query.toLowerCase();
+  return models.filter(function (model) {
+    return (model.id && model.id.toLowerCase().indexOf(q) !== -1) ||
+           (model.label && model.label.toLowerCase().indexOf(q) !== -1) ||
+           (model.vendor && model.vendor.toLowerCase().indexOf(q) !== -1);
+  });
 }
 
 function filterActive() {
@@ -1851,11 +1870,14 @@ function renderCatalog() {
   table.append(head);
 
   var body = el("tbody");
+  var searchQuery = filters.search || "";
   catalog.forEach(function (group) {
+    var filteredModels = catalogFilter(group.models, searchQuery);
+    if (filteredModels.length === 0) return; // skip groups with no matches
     body.append(el("tr", null, [
-      el("td", { colSpan: 8, className: "small muted", textContent: group.label + " (" + group.id + ") — " + group.models.length + L(" modelos", " models") })
+      el("td", { colSpan: 8, className: "small muted", textContent: group.label + " (" + group.id + ") — " + filteredModels.length + L(" modelos", " models") })
     ]));
-    group.models.forEach(function (model) {
+    filteredModels.forEach(function (model) {
       var origin = model.vendorSource === "runtime" ? "runtime"
         : model.vendorSource === "snapshot" ? (model.curated ? L("snapshot (curado)", "snapshot (curated)") : "snapshot")
         : model.vendorSource === "family" ? L("inferido por familia", "inferred from family")
@@ -3617,6 +3639,10 @@ document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);
 document.getElementById("refreshCatalog").addEventListener("click", refreshCatalog);
+document.getElementById("catalogSearch").addEventListener("input", function (event) {
+  filters.search = event.target.value.trim();
+  renderCatalog();
+});
 
 window.addEventListener("beforeunload", function (event) {
   if (!dirty) return;

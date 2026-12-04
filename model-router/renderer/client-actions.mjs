@@ -471,6 +471,10 @@ document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);
 document.getElementById("refreshCatalog").addEventListener("click", refreshCatalog);
+document.getElementById("catalogSearch").addEventListener("input", function (event) {
+  filters.search = event.target.value.trim();
+  renderCatalog();
+});
 
 window.addEventListener("beforeunload", function (event) {
   if (!dirty) return;
