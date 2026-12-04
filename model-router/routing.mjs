@@ -55,16 +55,16 @@ const ROUTED_MODEL_PROVIDER_ID = EXTERNAL_PROVIDER_ID;
 /**
  * A bring-your-own-key provider usually reports its own opaque id (a UUID or a
  * hostname) as the label. Showing that verbatim in the panel is unreadable, so
- * shorten it and mark it as unlabelled; the user can give it a real name in
- * providerLabels.
+ * mark it as BYOK and shorten the id; the user can give it a real name in
+ * providerLabels (the Catalog tab's provider-label editor prefills it).
  */
 export function fallbackProviderLabel(providerId) {
     const id = String(providerId ?? "").trim();
-    if (!id) return "Proveedor externo";
+    if (!id) return "BYOK";
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-        return `Proveedor externo ${id.slice(0, 8)}`;
+        return `BYOK · ${id.slice(0, 8)}`;
     }
-    if (id.length > 28) return `Proveedor externo ${id.slice(0, 12)}…`;
+    if (id.length > 28) return `BYOK · ${id.slice(0, 12)}…`;
     return id;
 }
 

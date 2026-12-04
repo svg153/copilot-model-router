@@ -205,6 +205,32 @@ function renderCatalogDiagnostics() {
           textContent: entry.label,
           style: { flex: "1 1 auto" }
         });
+        // BYOK fallback labels ("BYOK · …" o el prefijo legacy) signals an
+        // opaque provider id; offer to rename it instead of leaving the
+        // truncated id as the group's only readable name.
+        var isFallback = typeof entry.label === "string" &&
+          (entry.label.indexOf("BYOK ·") === 0 || entry.label.indexOf("Proveedor externo") === 0);
+        if (isFallback) {
+          labelSpan.append(el("span", {
+            className: "tiny",
+            textContent: L("  ← id opaco, asígnale un nombre legible", "  ← opaque id, give it a readable name"),
+            style: { color: "var(--text-color-muted, #59636e)", marginLeft: "6px" }
+          }));
+          var renameBtn = el("button", {
+            className: "toggle",
+            type: "button",
+            textContent: "✎",
+            title: L("Editar el nombre de este proveedor", "Edit this provider's name"),
+            style: { fontSize: "10px", padding: "2px 8px", opacity: ".7" },
+            onclick: function () {
+              idInput.value = entry.id;
+              labelInput.value = "";
+              labelInput.focus();
+              msg.textContent = "";
+            }
+          });
+          row.append(renameBtn);
+        }
         var removeBtn = el("button", {
           className: "toggle",
           type: "button",

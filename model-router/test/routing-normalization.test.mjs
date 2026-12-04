@@ -190,3 +190,24 @@ test("catalog diagnostics report availability for subagent pins", () => {
     assert.equal(fallback.subagents.explore.available, null);
     assert.equal(fallback.subagents.task.available, null);
 });
+
+// Issue #63 — fallbackProviderLabel renders opaque BYOK ids readably.
+test("fallbackProviderLabel marks BYOK providers with a short readable label", async () => {
+    const { fallbackProviderLabel } = await import("../routing.mjs");
+    // Empty / missing id collapses to the bare "BYOK" tag.
+    assert.equal(fallbackProviderLabel(""), "BYOK");
+    assert.equal(fallbackProviderLabel(undefined), "BYOK");
+    assert.equal(fallbackProviderLabel(null), "BYOK");
+    // A canonical UUID is truncated to its first 8 hex chars.
+    assert.equal(
+        fallbackProviderLabel("c086edfb-7e83-4b80-a34e-3fd2b0c988bf"),
+        "BYOK · c086edfb",
+    );
+    // A long non-UUID id (e.g. a hostname) is cut with an ellipsis.
+    assert.equal(
+        fallbackProviderLabel("nan-builders.example.internal"),
+        "BYOK · nan-builders…",
+    );
+    // A short, human-readable id is passed through verbatim.
+    assert.equal(fallbackProviderLabel("nanbuilders"), "nanbuilders");
+});

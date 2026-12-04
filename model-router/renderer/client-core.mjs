@@ -317,16 +317,31 @@ function providerLabel(id) {
   return id;
 }
 
-// El servidor autogenera etiquetas de proveedor caído en español ("Proveedor
-// externo a1b2c3d4…"); al mostrarlas se traduce el prefijo conservando el
-// sufijo, y así el panel se lee en el idioma activo.
-var AUTO_PROVIDER_PREFIX = "Proveedor externo";
+// El servidor autogenera etiquetas de proveedor caído con el prefijo "BYOK ·";
+// isAutoProviderLabel detecta también el prefijo legacy ("Proveedor externo …")
+// para que datos guardados en versiones anteriores sigan mostrándose igual.
+var AUTO_PROVIDER_PREFIX = "BYOK ·";
+var LEGACY_AUTO_PROVIDER_PREFIXES = [
+  { es: "Proveedor externo", en: "External provider" },
+];
 function localizeAutoProviderLabel(label) {
-  if (typeof label !== "string" || label.indexOf(AUTO_PROVIDER_PREFIX) !== 0) return label;
-  return L(AUTO_PROVIDER_PREFIX, "External provider") + label.slice(AUTO_PROVIDER_PREFIX.length);
+  if (typeof label !== "string") return label;
+  if (label.indexOf(AUTO_PROVIDER_PREFIX) === 0) return label; // language-neutral
+  for (var j = 0; j < LEGACY_AUTO_PROVIDER_PREFIXES.length; j++) {
+    var entry = LEGACY_AUTO_PROVIDER_PREFIXES[j];
+    if (label.indexOf(entry.es) === 0) {
+      return L(entry.es, entry.en) + label.slice(entry.es.length);
+    }
+  }
+  return label;
 }
 function isAutoProviderLabel(label) {
-  return typeof label === "string" && (label.indexOf(AUTO_PROVIDER_PREFIX) === 0 || label.indexOf("External provider") === 0);
+  if (typeof label !== "string") return false;
+  if (label.indexOf(AUTO_PROVIDER_PREFIX) === 0) return true;
+  for (var j = 0; j < LEGACY_AUTO_PROVIDER_PREFIXES.length; j++) {
+    if (label.indexOf(LEGACY_AUTO_PROVIDER_PREFIXES[j].es) === 0) return true;
+  }
+  return false;
 }
 
 /** The models every ranking, chart and scene works from. */
@@ -520,7 +535,7 @@ function renderFilterBanner() {
     if (filters.provider !== "all") {
       var pid = filters.provider;
       var plabel = providerLabel(pid);
-      // Show full provider ID when the label is a generated fallback (starts with "Proveedor externo").
+      // Show full provider ID when the label is a generated fallback (prefijo "BYOK ·" o legacy "Proveedor externo").
       var showId = isAutoProviderLabel(plabel);
       providerInfo = " (" + plabel + (showId ? " — ID: " + pid + ")" : ")");
     }

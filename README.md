@@ -456,9 +456,9 @@ copilot config autoTier efficiency
 
 ### Otro proveedor
 
-Los modelos del proveedor externo se detectan por la forma de su id, así que no hay
-que configurar ningún id. Lo único configurable es el **nombre visible** del grupo, en
-`providerLabels` dentro de `artifacts/routing.json`:
+Los modelos del proveedor externo se detectan por la forma de su id (`<uuid>/model` o
+`<hostname>/model`), así que no hay que configurar ningún id. Lo único configurable es el
+**nombre visible** del grupo, en `providerLabels` dentro de `artifacts/routing.json`:
 
 ```json
 "providerLabels": {
@@ -466,6 +466,12 @@ que configurar ningún id. Lo único configurable es el **nombre visible** del g
   "<id-del-proveedor>": "Mi proveedor"
 }
 ```
+
+Si no le asignas nombre, el panel muestra el id truncado: los UUID se renderizan como
+`BYOK · a1b2c3d4` y los nombres largos como `BYOK · hostname…`. Desde el panel, en la
+pestaña **Catalog**, la columna "label" muestra el id opaco de estos grupos y un botón
+de ✎ pre-llenado para nombrarlos; también puedes ver el id completo haciendo clic
+en el texto truncado.
 
 En una máquina nueva se puede sembrar sin editar el JSON:
 
