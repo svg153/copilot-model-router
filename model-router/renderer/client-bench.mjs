@@ -324,16 +324,28 @@ function renderBenchTable() {
 
   var head = el("thead");
   var headRow = el("tr");
-  columns.forEach(function (column) {
+  columns.forEach(function (column, columnIndex) {
     var active = benchSort.key === column[0];
     var arrow = active ? (benchSort.dir < 0 ? " ▾" : " ▴") : "";
+    // Focusable header so the sort is reachable by keyboard (impeccable P2-5).
+    var activate = function () {
+      if (benchSort.key === column[0]) benchSort.dir *= -1;
+      else benchSort = { key: column[0], dir: column[2] === "num" ? -1 : 1 };
+      renderBenchTable();
+      var ths = document.querySelectorAll("#benchTable th.sortable");
+      if (ths[columnIndex]) { try { ths[columnIndex].focus(); } catch (_) { /* focus is best-effort */ } }
+    };
     headRow.append(el("th", {
       className: (column[2] === "num" ? "num " : "") + "sortable",
       textContent: column[1] + arrow,
-      onclick: function () {
-        if (benchSort.key === column[0]) benchSort.dir *= -1;
-        else benchSort = { key: column[0], dir: column[2] === "num" ? -1 : 1 };
-        renderBenchTable();
+      attrs: {
+        tabindex: "0",
+        role: "button",
+        "aria-sort": active ? (benchSort.dir < 0 ? "descending" : "ascending") : "none"
+      },
+      onclick: activate,
+      onkeydown: function (event) {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
       }
     }));
   });

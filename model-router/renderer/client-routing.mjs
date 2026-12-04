@@ -384,8 +384,9 @@ function renderSubagents() {
     });
 
   host.append(el("div", { className: "meter", style: { gridTemplateColumns: "150px minmax(0, 2.2fr) 92px 118px" } }, [
-    el("span", { className: "mono", textContent: "maxConcurrency" }),
+    el("label", { className: "mono", textContent: "maxConcurrency", attrs: { for: "maxConcurrencyInput" } }),
     el("input", {
+      id: "maxConcurrencyInput",
       type: "number", min: 1, max: 16, value: (state.subagents && state.subagents.maxConcurrency) || 4,
       onchange: function (event) {
         state.subagents.maxConcurrency = Math.max(1, Math.min(16, Number(event.target.value) || 1));

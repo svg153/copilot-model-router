@@ -158,6 +158,7 @@ th {
 }
 th.sortable { cursor: pointer; user-select: none; }
 th.sortable:hover { color: var(--text-color-default, #1f2328); }
+th.sortable:focus-visible { outline: 2px solid var(--color-focus-outline, #0969da); outline-offset: -2px; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .tablewrap {
     max-height: 440px; overflow: auto;
@@ -446,7 +447,8 @@ dl.defs dd { margin: 2px 0 0 14px; color: var(--text-color-muted, #59636e); }
     border-color: var(--color-focus-outline, #0969da); color: #ffffff;
     box-shadow: 0 1px 4px color-mix(in srgb, var(--color-focus-outline, #0969da) 40%, transparent);
 }
-.toggle[aria-pressed="false"] { opacity: .5; }
+/* Not opacity .5: it dropped unpressed chips below readable contrast (impeccable P2-5). */
+.toggle[aria-pressed="false"] { color: var(--text-color-muted, #59636e); background: var(--background-color-muted, #f6f8fa); }
 .toggle .swatch {
     display: inline-block; width: 8px; height: 8px; border-radius: 50%;
     margin-right: 5px; vertical-align: middle; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18);

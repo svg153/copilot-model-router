@@ -19,6 +19,42 @@ async function post(path, body) {
   return response.json();
 }
 
+/**
+ * Convierte un error técnico en un mensaje humano con pista de recuperación.
+ * (impeccable P2-4: "Failed to fetch" / "HTTP 500" se mostraban crudos, sin guía.)
+ */
+function friendlyError(error) {
+  var detail = error && error.serverError ? String(error.serverError) : "";
+  var message = String((error && error.message) || "");
+  var status = error && error.status;
+  if (!status && /failed to fetch|networkerror|load failed/i.test(message)) {
+    return detail
+      ? L("No se pudo conectar con el servidor local: ", "Could not connect to the local server: ") + detail + " " +
+        L("Reabre el panel (ciérralo y vuelve a abrirlo) para restablecer la conexión.", "Reopen the panel (close it and open it again) to restore the connection.")
+      : L("No se pudo conectar con el servidor local. Suele pasar tras reiniciar la app o recargar la extensión: reabre el panel y vuelve a intentarlo.",
+          "Could not connect to the local server. This usually happens after restarting the app or reloading the extension: reopen the panel and try again.");
+  }
+  if (status === 401 || status === 403) {
+    return L("El servidor rechazó la petición (HTTP " + status + ", token caducado o no válido). ",
+             "The server rejected the request (HTTP " + status + ", expired or invalid token). ") +
+           L("Reabre el panel para obtener un token nuevo y repite la acción.",
+             "Reopen the panel to get a fresh token, then repeat the action.");
+  }
+  if (status >= 500) {
+    return L("El servidor local devolvió un error interno (HTTP " + status + "). ",
+             "The local server returned an internal error (HTTP " + status + "). ") +
+           (detail ? L("Detalle: ", "Details: ") + detail + ". " : "") +
+           L("Reintenta en un momento; si persiste, pulsa «Actualizar» para recargar los datos.",
+             "Retry shortly; if it persists, press «Refresh» to reload the data.");
+  }
+  if (status) {
+    return L("El servidor rechazó la petición (HTTP " + status + "). ", "The server rejected the request (HTTP " + status + "). ") +
+           (detail ? L("Detalle: ", "Details: ") + detail + ". " : "") +
+           L("Revisa lo cambiado e inténtalo de nuevo.", "Review the changes and try again.");
+  }
+  return L("Error inesperado: ", "Unexpected error: ") + (message || L("desconocido", "unknown"));
+}
+
 // --- revisión de cambios antes de guardar ------------------------------------
 
 /** Nombre humano de un modelo: etiqueta del catálogo si existe, id si no. */
@@ -220,7 +256,7 @@ async function discardPending() {
     setStatus(L("Cambios locales descartados; ahora trabajas sobre lo guardado.", "Local changes discarded; you are now working on the saved version."), "ok");
     renderAll();
   } catch (error) {
-    setStatus(L("No se pudo recargar lo guardado: ", "Could not reload the saved data: ") + (error.serverError || error.message), "err");
+    setStatus(L("No se pudo recargar lo guardado: ", "Could not reload the saved data: ") + friendlyError(error), "err");
   }
 }
 
@@ -274,7 +310,7 @@ async function doUndo(button) {
     renderAll();
     setStatus(L("Último cambio deshecho.", "Last change undone."), "ok");
   } catch (error) {
-    setStatus(L("No se pudo deshacer: ", "Could not undo: ") + (error.serverError || error.message), "err");
+    setStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
   }
 }
 
@@ -300,7 +336,7 @@ async function doSave(force) {
       setStatus(L("Conflicto: otra ventana guardó antes.", "Conflict: another window saved first."), "err");
       return;
     }
-    setStatus(L("No se pudo guardar: ", "Could not save: ") + (error.serverError || error.message), "err");
+    setStatus(L("No se pudo guardar: ", "Could not save: ") + friendlyError(error), "err");
   }
 }
 
@@ -310,7 +346,7 @@ async function doReset() {
   try {
     defaults = (await (await fetch("/defaults")).json()).routing;
   } catch (error) {
-    setStatus(L("No se pudieron leer los valores por defecto: ", "Could not read the default values: ") + (error.serverError || error.message), "err");
+    setStatus(L("No se pudieron leer los valores por defecto: ", "Could not read the default values: ") + friendlyError(error), "err");
     return;
   }
   var rows = diffRoutingRows(state, defaults);
@@ -337,7 +373,7 @@ async function doReset() {
           setStatus(L("Conflicto: otra ventana guardó antes.", "Conflict: another window saved first."), "err");
           return;
         }
-        setStatus(L("No se pudo restaurar: ", "Could not restore: ") + (error.serverError || error.message), "err");
+        setStatus(L("No se pudo restaurar: ", "Could not restore: ") + friendlyError(error), "err");
       });
     }
   });
@@ -370,7 +406,7 @@ async function refreshData() {
     setStatus(L("Datos actualizados.", "Data updated."), "ok");
     renderAll();
   } catch (error) {
-    setStatus(L("No se pudo actualizar: ", "Could not update: ") + (error.serverError || error.message), "err");
+    setStatus(L("No se pudo actualizar: ", "Could not update: ") + friendlyError(error), "err");
   }
 }
 
@@ -391,7 +427,7 @@ async function refreshCatalog() {
     status.dataset.tone = catalogSnapshot.source === "live" ? "ok" : "warn";
     renderAll();
   } catch (error) {
-    status.textContent = L("No se pudo actualizar la lista de modelos: ", "Could not update the model list: ") + error.message;
+    status.textContent = L("No se pudo actualizar la lista de modelos: ", "Could not update the model list: ") + friendlyError(error);
     status.dataset.tone = "err";
   }
 }

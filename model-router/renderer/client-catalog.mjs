@@ -43,6 +43,12 @@ function renderCatalog() {
       ]));
     });
   });
+  if (!allModels().length) {
+    // Riley flag: an empty catalog table with no explanation reads as broken.
+    body.append(el("tr", { className: "empty-row" }, [
+      el("td", { colSpan: 8, textContent: L("El catálogo está vacío: el runtime no reportó modelos y no hay catálogo de respaldo. Pulsa «Actualizar modelos» para volver a pedir la lista.", "The catalog is empty: the runtime reported no models and there is no backup catalog. Press «Update models» to request the list again.") })
+    ]));
+  }
   table.append(body);
 
   var external = allModels().filter(function (model) { return model.external; }).length;
@@ -157,13 +163,27 @@ function renderCatalogDiagnostics() {
       onclick: function () {
         var pid = idInput.value.trim();
         var plabel = labelInput.value.trim();
-        if (!pid || !plabel) return;
+        if (!pid || !plabel) {
+          // Riley flag: silently ignoring empty input left the user guessing.
+          msg.textContent = L("Escribe el ID del proveedor y el nombre legible antes de agregar.", "Type both the provider ID and the readable name before adding.");
+          (pid ? labelInput : idInput).focus();
+          return;
+        }
         existing[pid] = plabel;
+        msg.textContent = "";
         renderProviderLabelsEditor();
       }
     });
+    var msg = el("div", {
+      className: "tiny",
+      style: { marginTop: "6px", color: "var(--color-danger-fg, #cf222e)", display: "none" }
+    });
     inputRow.append(idInput, labelInput, addBtn);
-    host.append(inputRow);
+    host.append(inputRow, msg);
+    // Keep msg visible whenever it carries text.
+    var syncMsg = function () { msg.style.display = msg.textContent ? "" : "none"; };
+    var originalAddClick = addBtn.onclick;
+    addBtn.onclick = function () { originalAddClick(); syncMsg(); };
 
     // List of existing labels
     if (externalProviders.length || Object.keys(existing).length) {
