@@ -121,6 +121,37 @@ test("segment-prefix matching rejects hints buried inside other words", () => {
     assert.equal(inferVendor(null), null);
 });
 
+// Issue #85 — short hints (≤3 chars, plus the ambiguous "nova") must respect
+// a word boundary inside the segment: the segment has to be exactly the hint
+// or hint + digits only ("phi3", "gpt4"). Longer foreign words that merely
+// start with the hint letters ("phind", "maithria", "novuslm") resolve to
+// null, never to a guessed manufacturer. "o1"–"o9" and "hy1"–"hy9" require an
+// exact segment so they never extend to "o10"/"hy10".
+test("Issue #85: short hints do not collide with foreign ids", () => {
+    // "mai" must not capture ids that merely start with those letters
+    assert.equal(inferVendor("maithria-7b"), null);
+    assert.equal(inferVendor("mailroom-ai"), null);
+    // "phi" must not capture "phind"/"philosophy" ids
+    assert.equal(inferVendor("phind-7b"), null);
+    assert.equal(inferVendor("philosopher-7b"), null);
+    // "nova" must not capture "novus"/"novallama" ids
+    assert.equal(inferVendor("novuslm-8b"), null);
+    assert.equal(inferVendor("novallama-8b"), null);
+    // "o1"–"o9" and "hy1"–"hy9" stay exact: no two-digit extensions
+    assert.equal(inferVendor("o10-preview"), null);
+    assert.equal(inferVendor("hy10"), null);
+    // genuine short-hint matches keep working (bare segment or hint + digits)
+    assert.equal(inferVendor("mai-code-2-flash"), "Microsoft");
+    assert.equal(inferVendor("phi3"), "Microsoft");
+    assert.equal(inferVendor("phi-3.5"), "Microsoft");
+    assert.equal(inferVendor("gpt4"), "OpenAI");
+    assert.equal(inferVendor("o3-mini"), "OpenAI");
+    assert.equal(inferVendor("hy4-flash"), "Tencent");
+    assert.equal(inferVendor("glm4"), "Z.ai");
+    assert.equal(inferVendor("nova-pro"), "Amazon");
+    assert.equal(inferVendor("amazon.nova-lite"), "Amazon");
+});
+
 // Issue #64 — curated ids from #62 must also resolve at the hint level, so
 // the vendor is right even before the snapshot is consulted.
 test("curated ids resolve their vendor from hints alone", () => {

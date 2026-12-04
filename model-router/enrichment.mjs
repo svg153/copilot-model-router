@@ -27,16 +27,11 @@ export const SNAPSHOT_URL = `https://raw.githubusercontent.com/${SNAPSHOT_REPO}/
 export const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 import { inferVendor as inferVendorShared } from "./vendor-hints.mjs";
+import { normalizeKey } from "./normalize.mjs";
 
-/**
- * Normalization shared by the extension, build-data.mjs and the client.
- * Must agree exactly across all three or the join silently misses.
- */
-export function normalizeKey(value) {
-    return String(value ?? "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "");
-}
+// Normalization shared by the extension, build-data.mjs and the client.
+// Must agree exactly across all three or the join silently misses.
+export { normalizeKey };
 
 export function inferVendor(modelId) {
     return inferVendorShared(modelId);

@@ -103,3 +103,205 @@ test("workflow stops before planning if Orchestrate returns invalid output", asy
     assert.deepEqual(stages.phases, ["Orchestrate"]);
     assert.equal(stages.calls.length, 1);
 });
+
+// Flexible harness: responder(label, prompt) decides every stage output so each
+// test can drive one failure path without re-implementing the plumbing.
+function contextWith(args, responder) {
+    const calls = [];
+    const phases = [];
+    return {
+        calls,
+        phases,
+        ctx: {
+            args,
+            runId: "test-run",
+            phase: (phase) => phases.push(phase),
+            log: () => {},
+            agent: async (prompt, options) => {
+                calls.push({ prompt, ...options });
+                return responder(options.label, prompt);
+            },
+            pipeline: async (units, runUnit) =>
+                Promise.all(units.map((unit, index) => runUnit([], unit, index))),
+        },
+    };
+}
+
+const orchestration = {
+    summary: "Split the work.",
+    targets: ["unit-a", "unit-b"],
+};
+
+test("missing, blank, or non-string task aborts before any stage runs", async () => {
+    for (const task of [undefined, "", "   ", 42, null]) {
+        const stages = contextWith({ task }, () => {
+            throw new Error("no stage should run without a task");
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, false, `task=${String(task)} should fail`);
+        assert.equal(result.reason, "args.task is required");
+        assert.deepEqual(stages.phases, []);
+        assert.equal(stages.calls.length, 0);
+    }
+});
+
+test("unparseable orchestration string output aborts with Invalid orchestration JSON", async () => {
+    const stages = contextWith({ task: "T" }, (label) => {
+        if (label === "orchestrate") return "not-json{";
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, false);
+    assert.equal(result.stage, "orchestrate");
+    assert.equal(result.reason, "Invalid orchestration JSON");
+    assert.equal(stages.calls.length, 1);
+    assert.deepEqual(stages.phases, ["Orchestrate"]);
+});
+
+test("non-object orchestration output (null, number) aborts with invalid decomposition", async () => {
+    for (const output of [null, 7]) {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "orchestrate") return output;
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, false, `output=${String(output)} should fail`);
+        assert.equal(result.stage, "orchestrate");
+        assert.equal(result.reason, "Invalid orchestration decomposition or targets");
+    }
+});
+
+test("orchestrate with empty summary or malformed targets aborts before Plan", async () => {
+    const badDecompositions = [
+        { summary: "", targets: ["unit-a"] },
+        { summary: "   ", targets: ["unit-a"] },
+        { summary: "ok", targets: [] },
+        { summary: "ok", targets: ["unit-a", ""] },
+        { summary: "ok", targets: ["unit-a", 5] },
+        { summary: "ok", targets: "unit-a" },
+    ];
+    for (const bad of badDecompositions) {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "orchestrate") return bad;
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, false, `${JSON.stringify(bad)} should fail`);
+        assert.equal(result.reason, "Invalid orchestration decomposition or targets");
+        assert.equal(stages.calls.length, 1);
+    }
+});
+
+test("orchestrate summary and targets are trimmed in the result", async () => {
+    const stages = contextWith({ task: "T" }, (label) => {
+        if (label === "orchestrate") return { summary: "  Split the work.  ", targets: [" unit-a ", "unit-b"] };
+        if (label === "plan") return "plan";
+        if (label.startsWith("exec:")) return "ok";
+        if (label === "verify") return "verdict";
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.orchestration.summary, "Split the work.");
+    assert.deepEqual(result.orchestration.targets, ["unit-a", "unit-b"]);
+});
+
+test("empty plan output aborts before Execute and preserves the plan model", async () => {
+    for (const planOutput of [null, "", undefined]) {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "orchestrate") return orchestration;
+            if (label === "plan") return planOutput;
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, false, `plan=${String(planOutput)} should fail`);
+        assert.equal(result.stage, "plan");
+        assert.ok(result.planModel.endsWith("glm5.3-flash"));
+        assert.deepEqual(stages.phases, ["Orchestrate", "Plan"]);
+        assert.equal(stages.calls.filter((c) => c.label.startsWith("exec:")).length, 0);
+    }
+});
+
+test("non-string plan output is JSON-serialized and continues to Execute", async () => {
+    const stages = contextWith({ task: "T", verify: false }, (label) => {
+        if (label === "orchestrate") return orchestration;
+        if (label === "plan") return { steps: ["one", "two"] };
+        if (label.startsWith("exec:")) return "ok";
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.plan, JSON.stringify({ steps: ["one", "two"] }));
+    assert.deepEqual(result.targets, ["unit-a", "unit-b"]);
+});
+
+test("verify:false skips the Verify stage and leaves verification null", async () => {
+    const stages = contextWith({ task: "T", verify: false }, (label) => {
+        if (label === "orchestrate") return orchestration;
+        if (label === "plan") return "plan";
+        if (label.startsWith("exec:")) return `done ${label}`;
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.verification, null);
+    assert.deepEqual(stages.phases, ["Orchestrate", "Plan", "Execute"]);
+    assert.equal(stages.calls.some((c) => c.label === "verify"), false);
+});
+
+test("null worker output is dropped, counted, and reported to Verify", async () => {
+    const stages = contextWith({ task: "T" }, (label, prompt) => {
+        if (label === "orchestrate") return { summary: "Two units.", targets: ["unit-a", "unit-b"] };
+        if (label === "plan") return "plan";
+        if (label === "exec:0") return "done unit-a";
+        if (label === "exec:1") return null;
+        if (label === "verify") return prompt; // echo the prompt back for inspection
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.droppedUnits, 1);
+    assert.deepEqual(result.results, [
+        { unit: "unit-a", output: "done unit-a" },
+        { unit: "unit-b", output: null },
+    ]);
+    assert.match(result.verification, /unit: unit-b/);
+    assert.match(result.verification, /\(no output returned\)/);
+});
+
+test("missing model overrides fall back to configured routing roles", async () => {
+    const stages = contextWith({ task: "T" }, (label) => {
+        if (label === "orchestrate") return orchestration;
+        if (label === "plan") return "plan";
+        if (label.startsWith("exec:")) return "ok";
+        if (label === "verify") return "verdict";
+        throw new Error(`unexpected stage ${label}`);
+    });
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.ok(result.models.orchestrate.endsWith("deepseek-v4-flash"));
+    assert.ok(result.models.plan.endsWith("glm5.3-flash"));
+    assert.ok(result.models.execute.endsWith("qwen3.8-flash"));
+    assert.ok(result.models.verify.endsWith("mimo-v2.6-flash"));
+});
+
+test("supplied targets are trimmed, filtered, become execution targets, and merge into planningTargets", async () => {
+    const stages = contextWith(
+        { task: "  Real task  ", targets: [" supplied-b ", "", "  ", 42, "supplied-a", "unit-a"] },
+        (label) => {
+            if (label === "orchestrate") return orchestration;
+            if (label === "plan") return "plan";
+            if (label.startsWith("exec:")) return "ok";
+            if (label === "verify") return "verdict";
+            throw new Error(`unexpected stage ${label}`);
+        }
+    );
+    const result = await planThenExecute.run(stages.ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.task, "Real task");
+    assert.deepEqual(result.targets, ["supplied-b", "supplied-a", "unit-a"]);
+    assert.deepEqual(result.planningTargets, ["unit-a", "unit-b", "supplied-b", "supplied-a"]);
+    const execCalls = stages.calls.filter((c) => c.label.startsWith("exec:"));
+    assert.equal(execCalls.length, 3);
+    assert.match(execCalls[0].prompt, /Your unit:\nsupplied-b/);
+});

@@ -30,7 +30,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Verify artifact manifest (SHA-256)
+      - name: Syntax smoke (node --check all .mjs)
+              # Catch invalid ESM syntax before merge (#79).
+              run: node scripts/smoke.mjs
+
+            - name: Verify artifact manifest (SHA-256)
         # Fails fast on byte drift in data/ or vendor/ against manifest.json
         # (#22), before any test can mask a supply-chain change as a test bug.
         run: node scripts/build-data.mjs --verify

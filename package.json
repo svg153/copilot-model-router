@@ -1,6 +1,6 @@
 {
   "name": "copilot-model-router",
-  "version": "1.0.16",
+  "version": "1.0.18",
   "private": true,
   "description": "Model Router canvas extension + routing policy for GitHub Copilot (zero-dependency ESM).",
   "type": "module",
@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test model-router/test/",
-    "check:readme": "node scripts/check-readme.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "check:readme": "node scripts/check-readme.mjs",
+    "test": "node --test model-router/test/"
   }
 }
