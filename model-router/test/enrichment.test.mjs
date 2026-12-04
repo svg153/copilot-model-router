@@ -72,7 +72,9 @@ test("vendor hints reject substring false positives", () => {
 
 test("vendor hints keep working for known families", () => {
     assert.equal(inferVendor("mai-code-2"), "Microsoft");
-    assert.equal(inferVendor("hydrafusion-max"), "GitHub Copilot");
+    // Issue #61 — hydrafusion resolves to the manufacturer, not the platform.
+    assert.equal(inferVendor("hydrafusion-max"), "Microsoft");
+    assert.equal(inferVendor("hydrafusion"), "Microsoft");
     assert.equal(inferVendor("claude-sonnet-5"), "Anthropic");
     assert.equal(inferVendor("gpt-5.6-luna"), "OpenAI");
     assert.equal(inferVendor("qwen3.6"), "Alibaba");
