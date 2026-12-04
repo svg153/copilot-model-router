@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test model-router/test/"
+    "test": "node --test model-router/test/",
+    "smoke": "node scripts/smoke.mjs"
   }
 }
