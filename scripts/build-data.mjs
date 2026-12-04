@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { preservePreviousTimestamp } from "./timestamps.mjs";
 import { inferVendor } from "../model-router/vendor-hints.mjs";
+import { normalizeId } from "../model-router/normalize.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..");
@@ -222,10 +223,8 @@ function providerRank(id) {
 // Vendor inference lives in model-router/vendor-hints.mjs (single source of
 // truth shared with the runtime enrichment). Importing model-router from the
 // build script is fine: the dependency only runs one way.
-const normalizeId = (value) =>
-    String(value ?? "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "");
+// Id normalization lives in model-router/normalize.mjs so runtime and build
+// agree exactly (issue #81).
 
 function vendorFor(id) {
     return inferVendor(id);
