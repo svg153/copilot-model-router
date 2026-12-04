@@ -56,12 +56,18 @@ jobs:
         # would not run on a PR authored with the default GITHUB_TOKEN.
         run: node scripts/build-data.mjs --verify
 
+      - name: Regenerate README figures from meta.counts
+        # #76: keeps the README "Resultado" figures in the refresh PR when the
+        # snapshot changes, so the docs never drift from meta.counts.
+        run: node scripts/check-readme.mjs --write
+
       - name: Open or update refresh PR
         uses: peter-evans/create-pull-request@v8.1.1
         with:
           add-paths: |
             model-router/data/models-enriched.json
             model-router/data/manifest.json
+            README.md
           base: main
           branch: chore/refresh-model-data
           delete-branch: true

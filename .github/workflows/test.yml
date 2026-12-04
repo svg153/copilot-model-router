@@ -35,6 +35,12 @@ jobs:
         # (#22), before any test can mask a supply-chain change as a test bug.
         run: node scripts/build-data.mjs --verify
 
+      - name: Verify README figures match meta.counts
+        # #76: the README "Resultado" figures are generated from
+        # meta.counts; this fails the PR when the snapshot and the README
+        # drift apart (regenerate with `node scripts/check-readme.mjs --write`).
+        run: node scripts/check-readme.mjs
+
       - name: Run test suite
         # Bash expands the glob, so this works identically on Node 20 (no glob
         # support in --test args) and Node 22 (positional dir args are not
