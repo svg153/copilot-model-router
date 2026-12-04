@@ -15,7 +15,7 @@ premium por culpa de `Auto`.
 | Workflow `plan-then-execute` | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
 | Ajustes de subagentes | Se aplican a la sesión viva vía `session.rpc.tools.updateSubagentSettings`. |
 | Bloque de política | Al iniciar sesión se inyecta `<model-routing-policy>` para que el agente enrute a propósito. |
-| Instantánea de datos | `model-router/data/models-enriched.json`: fabricante, precio, notas de benchmark y velocidad de 371 modelos, regenerada cada semana por un GitHub Action. |
+| Instantánea de datos | `model-router/data/models-enriched.json`: fabricante, precio, notas de benchmark y velocidad de 322 modelos, regenerada cada semana por un GitHub Action. |
 
 ## Default workflow routing
 
@@ -128,14 +128,20 @@ datos se resuelven en cascada, de más fiable a menos:
    (`qwen3.6` → `qwen3.6-*`, nunca `qwen3.8-flash`) y solo se aceptan los campos en los que
    **todos** los candidatos coinciden, para no inventar un precio.
 4. **Heurística sobre el id** — último recurso: `glm` → Z.ai, `mimo` → Xiaomi,
-   `deepseek` → DeepSeek, `kimi`/`moonshot` → Moonshot AI, `hydrafusion` → GitHub Copilot, etc.
+   `deepseek` → DeepSeek, `kimi`/`moonshot` → Moonshot AI, `hydrafusion` → Microsoft, etc.
    El matching es por **prefijo de segmento anclado** (no por substring) y vive en un único
    módulo compartido, `model-router/vendor-hints.mjs`, usado tanto por el runtime como por la
    instantánea: `dolphin-7b` ya no confunde a Microsoft con "phi", `mai-code-2` sí resuelve a
    Microsoft.
 
-Los modelos de Copilot que no son públicos (`hydrafusion-max`, `mai-code-1.1-flash`) se
-quedan en el paso 1 o 4, porque no aparecen en ninguna fuente abierta.
+Los modelos de Copilot que no son públicos (`hydrafusion`, `hy4-flash`, `qwen3.6`,
+`gemma4`, `mai-code-*`) no aparecen en ninguna fuente abierta. Para ellos la
+instantánea incluye entradas **curadas** (`CURATED_OVERRIDES` en
+`scripts/build-data.mjs`) con su fabricante verificado; el panel muestra su origen
+como «snapshot (curado)». Las entradas curadas solo llevan datos verificables:
+nunca se inventan benchmarks ni precios, así que su tarjeta sigue diciendo
+«sin datos» para las cifras (salvo la estimación de familia ya etiquetada como
+tal), pero con el fabricante correcto.
 
 ### De dónde salen los benchmarks
 
@@ -153,12 +159,12 @@ flowchart LR
 
 | Fuente | Aporta |
 | --- | --- |
-| [`anomalyco/models.dev`](https://github.com/anomalyco/models.dev) | Fabricante, familia, contexto, capacidades y precio de API. Se filtra a los proveedores creadores: de ~8.800 entradas quedan 371 modelos. |
+| [`anomalyco/models.dev`](https://github.com/anomalyco/models.dev) | Fabricante, familia, contexto, capacidades y precio de API. Se filtra a los proveedores creadores: de 939 entradas escaneadas quedan 257 ids únicos. |
 | [`jeinlee1991/chinese-llm-benchmark`](https://github.com/jeinlee1991/chinese-llm-benchmark) | Notas reales de razonamiento, código, agentes, `TAU` y `Terminal-Bench`. Es la fuente de calidad. |
 | [`verseles/showdown`](https://github.com/verseles/showdown) | Velocidad de salida y latencia del primer token. Se usa como contraste y para completar familias. |
 
-Resultado: **371 modelos, 371 con fabricante, 331 con precio, 88 con benchmarks y 57 con
-velocidad**. La instantánea pesa ~213 KB y va dentro de la extensión, así que el panel
+Resultado: **322 modelos, 322 con fabricante, 290 con precio, 70 con benchmarks y 57 con
+velocidad**. La instantánea pesa ~190 KB y va dentro de la extensión, así que el panel
 funciona sin red; si el fichero tiene más de una semana, se intenta descargar el más
 reciente y se cachea en `artifacts/`.
 
@@ -252,7 +258,7 @@ sin nota exacta se quedaba sin ninguna referencia de calidad.
 
 #### Modelos sin precio público
 
-28 de los 88 modelos medidos no publican tarifa. No se pueden situar en un eje de precio,
+18 de los 70 modelos medidos no publican tarifa. No se pueden situar en un eje de precio,
 así que en lugar de amontonarlos en el extremo caro —lo que los hacía parecer los más
 caros— el 3D los dibuja **huecos, en un carril aparte** fuera del eje X, y la tabla los
 deja con coste `—`.

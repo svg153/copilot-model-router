@@ -230,6 +230,9 @@ export function applyEnrichment(model, index) {
         openWeights: entry?.openWeights ?? null,
         family: entry?.family ?? null,
         familyMatch: entry?.familyMatch === true,
+        // True for snapshot entries hand-curated for runtime-only ids (no
+        // upstream source); the UI labels their origin as "snapshot (curated)".
+        curated: entry?.curated === true,
         sources: entry?.sources ?? [],
     };
 }

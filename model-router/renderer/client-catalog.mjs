@@ -24,7 +24,7 @@ function renderCatalog() {
     ]));
     group.models.forEach(function (model) {
       var origin = model.vendorSource === "runtime" ? "runtime"
-        : model.vendorSource === "snapshot" ? "snapshot"
+        : model.vendorSource === "snapshot" ? (model.curated ? L("snapshot (curado)", "snapshot (curated)") : "snapshot")
         : model.vendorSource === "family" ? L("inferido por familia", "inferred from family")
         : model.vendorSource === "heuristic" ? L("inferido por nombre", "inferred from name")
         : L("desconocido", "unknown");

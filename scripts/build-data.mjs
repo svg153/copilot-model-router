@@ -481,6 +481,21 @@ function tierForCost(cost) {
     return "very_high";
 }
 
+// Copilot-exclusive model ids that none of the upstream sources (models.dev,
+// showdown, benchmarks) carry. Only verifiable fields are allowed here: a
+// display label and the manufacturer. Benchmarks, prices, context windows and
+// effort options must NEVER be invented for a curated entry — the card keeps
+// saying "sin datos" for numbers but shows the correct vendor (issue #62).
+const CURATED_OVERRIDES = {
+    maicode11flash: { label: "MAI Code 1.1 Flash", vendor: "Microsoft" },
+    maicode2: { label: "MAI Code 2", vendor: "Microsoft" },
+    hydrafusion: { label: "HydraFusion", vendor: "Microsoft" },
+    hydrafusionmax: { label: "HydraFusion Max", vendor: "Microsoft" },
+    hy4flash: { label: "Hy4 Flash", vendor: "Tencent" },
+    qwen36: { label: "Qwen 3.6", vendor: "Alibaba" },
+    gemma4: { label: "Gemma 4", vendor: "Google" },
+};
+
 function merge({ modelsDev, showdown, benchmarks }) {
     const ids = new Set([...modelsDev.keys(), ...showdown.keys(), ...benchmarks.keys()]);
     const models = {};
@@ -518,6 +533,35 @@ function merge({ modelsDev, showdown, benchmarks }) {
             rank: bench && Object.keys(bench.rank).length ? bench.rank : null,
             rawBenchmarks: speedEntry?.rawBenchmarks || null,
             sources,
+        };
+    }
+
+    // Curated entries for runtime-only ids: injected before the drop filter so
+    // they survive even with no numeric data (they carry a vendor).
+    for (const [id, curated] of Object.entries(CURATED_OVERRIDES)) {
+        if (models[id]) continue;
+        models[id] = {
+            label: curated.label,
+            vendor: curated.vendor,
+            family: null,
+            releaseDate: null,
+            cost: null,
+            blendedCost: null,
+            tier: null,
+            reasoning: null,
+            effortOptions: null,
+            context: null,
+            openWeights: null,
+            speed: null,
+            latencyS: null,
+            avgTokens: null,
+            costPer1kCny: null,
+            outputPriceCny: null,
+            bench: null,
+            rank: null,
+            rawBenchmarks: null,
+            sources: ["curated"],
+            curated: true,
         };
     }
 

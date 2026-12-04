@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyEnrichment } from "../enrichment.mjs";
+import { readFileSync } from "node:fs";
+import { applyEnrichment, SNAPSHOT_FILE } from "../enrichment.mjs";
 import { inferVendor } from "../vendor-hints.mjs";
 
 // A hand-built index shaped exactly like buildIndex()'s output, so the family
@@ -78,4 +79,49 @@ test("vendor hints keep working for known families", () => {
     assert.equal(inferVendor("claude-sonnet-5"), "Anthropic");
     assert.equal(inferVendor("gpt-5.6-luna"), "OpenAI");
     assert.equal(inferVendor("qwen3.6"), "Alibaba");
+});
+
+// Issue #62 — runtime-only ids absent from every upstream source are covered
+// by CURATED_OVERRIDES in the snapshot build. They must resolve their vendor
+// from the snapshot (vendorSource "snapshot"), never fall back to the name
+// heuristic, and never carry invented numbers.
+test("curated snapshot entries resolve vendorSource without heuristic fallback", () => {
+    const snapshot = JSON.parse(readFileSync(SNAPSHOT_FILE, "utf8"));
+    const index = makeIndex(snapshot.models);
+    index.aliases = snapshot.aliases || {};
+
+    const curatedIds = [
+        ["mai-code-1.1-flash", "Microsoft", false], // now carried by models.dev upstream
+        ["mai-code-2", "Microsoft", false], // now carried by models.dev upstream
+        ["hydrafusion", "Microsoft", true],
+        ["hydrafusion-max", "Microsoft", true],
+        ["hy4-flash", "Tencent", true],
+        ["qwen3.6", "Alibaba", true],
+        ["gemma4", "Google", true],
+    ];
+    for (const [id, vendor, curated] of curatedIds) {
+        const enriched = applyEnrichment({ id }, index);
+        assert.equal(enriched.vendorSource, "snapshot", `${id} must resolve from the snapshot`);
+        assert.equal(enriched.vendor, vendor, `${id} vendor`);
+        assert.equal(enriched.curated, curated, `${id} curated flag`);
+        if (curated) {
+            // The curated entry itself must never invent numbers; any score
+            // shown comes from the labeled family-estimate path, if at all.
+            const entry = snapshot.models[enriched.key];
+            assert.equal(entry.bench, null, `${id} entry must not invent benchmarks`);
+            assert.equal(entry.cost, null, `${id} entry must not invent prices`);
+            assert.equal(entry.context, null, `${id} entry must not invent context`);
+            assert.ok(
+                enriched.bench === null || enriched.benchEstimated === true,
+                `${id} scores must come from the family estimate, never the curated entry`,
+            );
+        }
+    }
+
+    // hy4 was already in the snapshot from an upstream source: still exact,
+    // still snapshot-sourced, and not curated.
+    const hy4 = applyEnrichment({ id: "hy4" }, index);
+    assert.equal(hy4.vendorSource, "snapshot");
+    assert.equal(hy4.vendor, "Tencent");
+    assert.equal(hy4.curated, false);
 });
