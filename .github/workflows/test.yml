@@ -3,6 +3,9 @@ name: Tests
 # The suite is plain `node --test` (no dependencies). Running it on every push
 # and PR is the cheapest gate against regressions in routing.mjs merge/normalize
 # logic, which silently changes which model every Copilot session uses.
+# Since #145 the matrix also runs windows-latest: the extension ships to
+# Windows users, so the unit suite + syntax smoke are verified there too.
+# E2E, manifest and README gates stay Linux-only (first Windows iteration).
 
 on:
   push:
@@ -18,10 +21,11 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         node: ["20", "22"]
     steps:
       - uses: actions/checkout@v4
@@ -37,22 +41,28 @@ jobs:
       - name: Verify artifact manifest (SHA-256)
         # Fails fast on byte drift in data/ or vendor/ against manifest.json
         # (#22), before any test can mask a supply-chain change as a test bug.
+        if: matrix.os == 'ubuntu-latest'
         run: node scripts/build-data.mjs --verify
 
       - name: Verify README figures match meta.counts
         # #76: the README "Resultado" figures are generated from
         # meta.counts; this fails the PR when the snapshot and the README
         # drift apart (regenerate with `node scripts/check-readme.mjs --write`).
+        if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-readme.mjs
 
       - name: Run test suite
-        # Bash expands the glob, so this works identically on Node 20 (no glob
-        # support in --test args) and Node 22 (positional dir args are not
-        # expanded since v21). Matches the command documented in README.md.
+        # Explicit bash shell: on windows-latest the default pwsh would pass the
+        # glob literally to node, and Node 20 does not expand globs in --test
+        # args. Bash (Git Bash on Windows runners) expands it identically on
+        # every OS/Node combination.
+        shell: bash
         run: node --test model-router/test/*.test.mjs
 
       - name: End-to-end server + renderer
         # #128: boots the real loopback server on an ephemeral port with a temp
         # COPILOT_HOME and drives save/apply/undo/pins/412/catalog/HTML over
         # HTTP. Complements `node --test` (which never opens a socket).
+        # Linux-only for now (#145): the Windows iteration covers unit + smoke.
+        if: matrix.os == 'ubuntu-latest'
         run: npm run e2e
