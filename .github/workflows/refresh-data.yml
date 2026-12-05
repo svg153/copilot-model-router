@@ -70,6 +70,7 @@ jobs:
           add-paths: |
             model-router/data/models-enriched.json
             model-router/data/manifest.json
+            model-router/data/manifest.pin.json
             README.md
           base: main
           branch: chore/refresh-model-data
@@ -78,8 +79,9 @@ jobs:
           title: "chore: refresh model data snapshot"
           labels: infrastructure
           body: |
-            Automated refresh of the model data snapshot (generated JSON + integrity manifest).
+            Automated refresh of the model data snapshot (generated JSON + integrity manifest + manifest pin).
 
             - Built by the `Refresh model data` workflow from the sources pinned in `scripts/build-data.mjs`.
+            - `manifest.pin.json` is regenerated together with `manifest.json` in the same build (issue #277), so the pin always ships with the manifest it attests (issue #289).
             - `node scripts/build-data.mjs --verify` passed in that same run before this PR opened; bot-authored PRs do not trigger the test workflow (GITHUB_TOKEN recursion guard), so the gate runs at build time.
             - The workflow never pushes to `main` directly; review the snapshot diff before merging.
