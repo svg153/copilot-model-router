@@ -11,8 +11,18 @@
 let rendererModule = null;
 
 /** Await the renderer module, importing it on first use. */
-function loadRenderer() {
-    if (!rendererModule) rendererModule = import("../renderer/index.mjs");
+async function loadRenderer() {
+    if (!rendererModule) {
+        try {
+            rendererModule = await import("../renderer/index.mjs");
+        } catch (err) {
+            // Issue #323: reset on rejection so the next call retries the import.
+            // Without this, a corrupt module or syntax error would cache the
+            // rejected promise permanently, causing 500 until process restart.
+            rendererModule = null;
+            throw err;
+        }
+    }
     return rendererModule;
 }
 
