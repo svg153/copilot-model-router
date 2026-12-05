@@ -4,6 +4,9 @@ var state = JSON.parse(JSON.stringify(BOOT.routing));
 // can detect that another window wrote first (HTTP 412).
 var savedRouting = JSON.parse(JSON.stringify(state));
 var routingRevision = BOOT.routingRevision || "absent";
+// Router definitions and their directory fingerprint (issue #68).
+var routers = BOOT.routers || [];
+var routersRevision = BOOT.routersRevision || "absent";
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
 var catalogSnapshot = BOOT.catalog || {};
@@ -525,10 +528,10 @@ function renderFilterNote() {
   var parts = [];
   if (!filterActive()) {
     parts.push(L("Sin filtro: las recomendaciones, el gráfico y la tabla usan los ", "No filter: recommendations, chart, and table use your ") + total + L(" modelos que tienes.", " models."));
-    parts.push(L("Elige un proveedor o desmarca modelos para ver qué conviene dentro de ese subconjunto.", "Pick a provider or uncheck models to see what works best within that subset."));
+    parts.push(L("Elige un fabricante o desmarca modelos para ver qué conviene dentro de ese subconjunto.", "Pick a manufacturer or uncheck models to see what works best within that subset."));
   } else {
     parts.push(L("Filtro activo: ", "Filter active: ") + visible + L(" de ", " of ") + total + L(" modelos.", " models."));
-    if (filters.provider !== "all") parts.push(L("Proveedor: ", "Provider: ") + providerLabel(filters.provider) + ".");
+    if (filters.provider !== "all") parts.push(L("Fabricante: ", "Manufacturer: ") + providerLabel(filters.provider) + ".");
     if (filters.picked) parts.push(L("Selección manual de modelos.", "Manual model selection."));
     parts.push(L("Las recomendaciones de la pestaña Enrutado se están calculando solo con estos modelos.", "Recommendations in the Routing tab are now computed only from these models."));
   }

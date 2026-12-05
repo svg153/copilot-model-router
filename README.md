@@ -10,7 +10,7 @@ premium por culpa de `Auto`.
 | --- | --- |
 | **Model Router** canvas | Configure the model and reasoning effort for Orchestrate, Plan, Execute, and Verify, and pin a model and enforcement policy for each subagent. |
 | Catálogo de modelos | Se lee en vivo de la sesión, así que refleja tu plan y tus proveedores reales. |
-| Pestaña **Comparativa** | Ranking de benchmarks públicos, gráfico calidad/precio, una recomendación por tipo de subagente y **filtros por proveedor y por modelo**. |
+| Pestaña **Comparativa** | Ranking de benchmarks públicos, gráfico calidad/precio, una recomendación por tipo de subagente y **filtros por fabricante y por modelo**. |
 | Pestaña **3D** | Mapa tridimensional de los 70 modelos medidos (calidad, precio y velocidad) con marco de referencia, rejilla y etiquetas de eje. Arranca solo con los modelos que puedes elegir y tiene filtros propios por estimadas, sin precio y fabricante. Solo se carga al abrir la pestaña. |
 | Workflow `plan-then-execute` | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
 | Ajustes de subagentes | Se aplican a la sesión viva vía `session.rpc.tools.updateSubagentSettings`. |
@@ -338,14 +338,14 @@ La verificación automática dentro del loader se aplaza a propósito: la instan
 regenera cada semana en CI, así que un hash en runtime solo avisaría de un fichero que
 iba a cambiar de todos modos. El manifiesto sirve para auditar el origen del contenido.
 
-### Filtro por proveedor y selección de modelos
+### Filtro por fabricante y selección de modelos
 
 La pestaña **Comparativa** tiene una barra de filtros que afecta a las seis tarjetas de
 recomendación, al gráfico, a la tabla y a la leyenda del 3D:
 
 | Control | Efecto |
 | --- | --- |
-| **Proveedor** | Deja solo los modelos de ese proveedor. Sirve para responder a la pregunta *"con lo que ya pago, ¿qué me conviene para cada tarea?"*. |
+| **Fabricante** | Deja solo los modelos de ese fabricante. Sirve para responder a la pregunta *"con lo que ya pago, ¿qué me conviene para cada tarea?"*. |
 | **Modelos** | Al pulsar un modelo se quita de la lista; el primer clic siembra la selección con todo lo visible, así que **desmarcas lo que no quieres** en lugar de quedarte con uno solo. |
 | **Ninguno** | Vacía la selección y las tarjetas quedan sin recomendación. |
 | **Solo mis modelos** | **Activado por defecto.** Afecta a la **tabla y al mapa 3D**: ambos arrancan mostrando solo los modelos que coinciden con tu catálogo, para no perder de vista los tuyos entre los 88 del ranking público. Al desactivarlo aparecen todos, como referencia. |
