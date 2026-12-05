@@ -166,7 +166,10 @@ async function doUndoRouters() {
     routersRevision = payload.revision || routersRevision;
     routerEditorDraft = null;
     renderAll();
-    setRoutersStatus(L("Último cambio en routers deshecho.", "Undid the last routers change."), "ok");
+    setRoutersStatus(L(
+      "Snapshot completo de routers restaurado: todos los routers quedan como justo antes del último cambio (un paso; un segundo deshacer vuelve a intercambiar el estado). Los routers creados después del snapshot no se borran.",
+      "Full routers snapshot restored: all routers are back to the state saved right before the last change (one step; a second undo swaps the state back). Routers created after the snapshot are not removed."
+    ), "ok");
   } catch (error) {
     setRoutersStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
   }

@@ -67,7 +67,10 @@ qué tipo de tarea debe tomarse por esa ruta. Los routers se persisten en
 por fichero) y se administran desde la pestaña **Routers** del canvas.
 
 - **Guardar / eliminar / deshacer**: cada guardado conserva una copia anterior
-  (`.bak`) para el botón **Deshacer**; hay control de concurrencia (si otro proceso
+  (`.bak`) para el botón **Deshacer**, que restaura el snapshot completo de
+  `routers/` tal y como estaba justo antes del último cambio (es una reversión de
+  un paso: los routers creados después del snapshot no se borran al deshacer).
+  Hay control de concurrencia (si otro proceso
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
   pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
   `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.

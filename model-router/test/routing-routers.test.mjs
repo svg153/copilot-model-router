@@ -209,6 +209,29 @@ test("undoRouters sin snapshot previo falla", async () => {
     await assert.rejects(() => routing.undoRouters(), /deshacer/);
 });
 
+test("undoRouters tras dos mutaciones consecutivas restaura el snapshot completo, no una reversión cambio a cambio", async () => {
+    // Estado inicial determinista: solo fast-lane, descripción conocida.
+    await routing.saveRouter({ ...FAST_LANE, description: "base" });
+    await routing.saveRouter({ ...FAST_LANE, description: "primera" });
+    const beforeUndo = JSON.parse(await readFile(join(routersDir, "fast-lane.json"), "utf8"));
+    assert.equal(beforeUndo.description, "primera");
+
+    const undone = await routing.undoRouters();
+    assert.deepEqual(undone.routers.map((router) => router.name), ["fast-lane"]);
+    const onDisk = JSON.parse(await readFile(join(routersDir, "fast-lane.json"), "utf8"));
+    // El undo devuelve el snapshot entero: el estado guardado justo antes de
+    // la última mutación ("base"), no el estado previo a las dos mutaciones
+    // y tampoco una reversión cambio a cambio hasta él.
+    assert.equal(onDisk.description, "base");
+
+    // Intercambio: un segundo undo devuelve el estado que ya estaba presente
+    // antes del primero; no retrocede más pasos.
+    const again = await routing.undoRouters();
+    assert.equal(again.routers.length, 1);
+    const back = JSON.parse(await readFile(join(routersDir, "fast-lane.json"), "utf8"));
+    assert.equal(back.description, "primera");
+});
+
 // --- applyRouterPatch ---------------------------------------------------------
 
 const CATALOG = [{ models: [{ id: "custom/flash" }, { id: "custom/think" }, { id: "custom/quick" }] }];
