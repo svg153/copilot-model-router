@@ -78,11 +78,11 @@ per router) and managed from the canvas **Routers** tab.
   exhausted, `POST /routers/undo` answers `400` with «No hay una versión anterior de los
   routers que deshacer» instead of an empty success; if what remains are snapshots that
   already match the current state, the message is «No hay cambios que deshacer».
-  There is concurrency control: if the routers changed since the revision you know about,
   The previous-snapshot search uses a *backoff*
   capped at 50 iterations with 5 ms between attempts, which bounds the maximum latency at
-  ≈6.4 seconds in the worst case (issue #237). The undo stack depth is cached
-  to avoid re-scanning the directory on every read (issue #196).
+  ≈6.1 seconds in the worst case (issue #237; exact bound 6125 ms, documented in #246). The
+  undo stack depth is cached to avoid re-scanning the directory on every read (issue #196).
+  There is concurrency control: if the routers changed since the revision you know about,
   the save is rejected with a 412 instead of overwriting someone else's change. Mind the
   scope: write serialization is **per process** (a promise mutex, #167), so the 412 is
   exact between concurrent writes inside the same process, but **best-effort across
@@ -370,12 +370,12 @@ check locally that what is committed matches byte for byte what was generated:
 node scripts/build-data.mjs --verify   # 0 = all OK, 1 = altered artifacts, 2 = manifest missing
 ```
 
-
-scripts/apply-branch-protection.mjs guards main and elease branches against the
-merge of commits that modify critical paths (outing.json, data/, manifest.json)
+scripts/apply-branch-protection.mjs guards main and release branches against the
+merge of commits that modify critical paths (routing.json, data/, manifest.json)
 without going through the enrichment flow and integrity verification. The script reads the
 remote HEAD of the target branch, lists the unmerged commits that touched those paths,
 and rejects them unless they include a Signed-off-by line with the registered email.
+
 Since issue #218 the loader also verifies the snapshot at runtime: `SNAPSHOT_URL` points
 at the mutable `main` branch, so `enrichment.mjs` first downloads
 `model-router/data/manifest.json` and only accepts the remote copy if its SHA-256 matches
@@ -387,9 +387,10 @@ the refresh flow itself. `loadEnrichment` exposes the outcome in `integrity`
 (`"verified"`, `"fallback"` or `null`). The manifest still additionally serves to audit
 the origin of the content.
 
-  The manifest SHA can be used as a cache key (issue #241): every time the SHA changes, the
-  cache is invalidated automatically, preventing stale data from being served when the
-  snapshot is regenerated.
+The manifest SHA can be used as a cache key (issue #241): every time the SHA changes, the
+cache is invalidated automatically, preventing stale data from being served when the
+snapshot is regenerated.
+
 ### Vendor filter and model selection
 
 The **Comparative** tab has a filter bar that affects the six recommendation cards, the
@@ -768,10 +769,6 @@ Its protections:
   `?token=...` and `&token=...` with `token=<redacted>` in the name, message and stack, so a
   credentialed URL quoted by an error cannot end up in the machine-local log.
 - **SSE stream hardening (issue #163, fixed in #177)**: `/events` allows at most **4
-  The renderer gives up reconnecting after repeated rejections of stale tokens (issue #214),
-  avoiding infinite loops of failed reconnections. When the server changes state and SSE
-  streams become stale, the renderer syncs the status banner with the real DOM (issue #236),
-  preventing duplicates or outdated text.
   concurrent connections** per server instance; further **authenticated** ones are refused
   with a clean **503** (no-store, no CORS, no credentials) while live clients keep receiving
   broadcasts (without a token the refusal is the earlier #197 **403**, before any slot
@@ -787,6 +784,11 @@ Its protections:
   keeps intermediaries alive and detects dead ones — a failing write frees the slot
   immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and server
   close: the slot is released and the interval cancelled, with no socket or timer leaks.
+- **Reconnect give-up and banner sync (issues #214/#236)**: the renderer gives up
+  reconnecting after repeated rejections of stale tokens (issue #214), avoiding infinite
+  loops of failed reconnections. When the server changes state and SSE streams become
+  stale, the renderer syncs the status banner with the real DOM (issue #236), preventing
+  duplicates or outdated text.
 - **Cancelling the SSE backoff when the page closes (issue #194)**: the #177 backoff left a
   pending reconnect `setTimeout` (and its live `EventSource`) behind when the panel closed.
   `connectEvents` now handles `pagehide` and `unload` to clear the pending timer and close

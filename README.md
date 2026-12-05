@@ -82,7 +82,8 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   es «No hay cambios que deshacer».
   La búsqueda del snapshot anterior usa un *backoff*
   con tope de 50 iteraciones y 5 ms entre intentos, lo que acota la latencia máxima en
-  ≈6.4 segundos en el peor caso (issue #237). La profundidad del *undo stack* se cachea
+  ≈6.1 segundos en el peor caso (issue #237; cota exacta 6125 ms, issue #246). La
+  profundidad del *undo stack* se cachea
   para evitar reescaneos del directorio en cada lectura (issue #196).
   Hay control de concurrencia: si los routers
   cambiaron desde la revisión que conocías, el guardado se rechaza con un 412 en vez
@@ -399,9 +400,10 @@ obsoleta cada refresh—: la referencia es siempre el manifiesto que sirve el pr
 refresh. `loadEnrichment` expone el resultado en `integrity` (`"verified"`, `"fallback"` o
 `null`). El manifiesto sigue sirviendo, además, para auditar el origen del contenido.
 
-  Se puede usar el SHA del manifiesto como clave de caché (issue #241): cada vez que el SHA
-  cambia, la caché se invalida automáticamente, evitando servir datos obsoletos cuando la
-  instantánea se regenera.
+Se puede usar el SHA del manifiesto como clave de caché (issue #241): cada vez que el SHA
+cambia, la caché se invalida automáticamente, evitando servir datos obsoletos cuando la
+instantánea se regenera.
+
 ### Filtro por fabricante y selección de modelos
 
 La pestaña **Comparativa** tiene una barra de filtros que afecta a las seis tarjetas de
@@ -871,10 +873,6 @@ Sus protecciones:
   `/events?token=<BOOT.routerToken>`, y lo conserva también en las reconexiones con
   *backoff*. El token nunca se registra: el formateador de logs del servidor
   (`formatErrorForLog` → `redactToken`) sustituye `?token=...` y `&token=...` por
-  El renderer desiste de reconectar tras rechazos repetidos de token obsoleto (issue #214),
-  evitando bucles infinitos de reconexión fallidas. Cuando el servidor cambia de estado
-  y los streams SSE quedan obsoletos, el renderer sincroniza el banner de estado con el
-  DOM real (issue #236), evitando duplicados o textos desactualizados.
   `token=<redacted>` en nombre, mensaje y stack, de modo que una URL con credenciales
   citada por un error no acaba en el log local.
   EN: SSE stream authentication (issue #197). `/events` requires the per-instance
@@ -930,6 +928,15 @@ Sus protecciones:
   immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and
   server close: the slot is released and the interval cancelled, with no socket or
   timer leaks.
+- **Desistencia de reconexión y sincronización del banner (issues #214/#236)**: el
+  renderer desiste de reconectar tras rechazos repetidos de token obsoleto (issue #214),
+  evitando bucles infinitos de reconexión fallidas. Cuando el servidor cambia de estado
+  y los streams SSE quedan obsoletos, el renderer sincroniza el banner de estado con el
+  DOM real (issue #236), evitando duplicados o textos desactualizados.
+  EN: the renderer gives up reconnecting after repeated rejections of stale tokens
+  (issue #214), avoiding infinite failed-reconnect loops. When the server changes state
+  and SSE streams go stale, the renderer syncs the status banner with the real DOM
+  (issue #236), preventing duplicates or outdated text.
 - **Cancelación del backoff SSE al cerrar la página (issue #194)**: el backoff de
   #177 dejaba un `setTimeout` de reconexión en el aire cuando se cerraba el panel,
   con su `EventSource` viva asociada. `connectEvents` ahora registra handlers de
@@ -1073,5 +1080,3 @@ by session configuration. GitHub CLI (`gh`) does not choose the workflow models.
 
 The workflow does not use `modelPolicy`: each `ctx.agent` call explicitly sets its
 model, and `WorkflowAgentOptions` does not accept `modelPolicy`.
-
-
