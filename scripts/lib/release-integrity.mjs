@@ -23,6 +23,11 @@
 // Tag-side anomalies (issue #248): every `vX.Y.Z` tag is checked independently:
 // its commit must be reachable from HEAD (otherwise orphan) and the tree it
 // points at must declare the tagged version in package.json (otherwise wrong).
+// Checkout-skew exemption (PR #318 follow-up to issue #310): a tag that is
+// unreachable from HEAD only because this checkout's base predates the auto-release
+// bot's merge is NOT drift when the same release commit is published on the remote
+// (present in `git ls-remote --tags`). Only a tag absent from both HEAD and the
+// remote (a stale/hand-made local tag) is reported as an orphan.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -255,12 +260,25 @@ export function findDrift(releases, tagVersions, changelogVersions, exempt = {},
  * Orphan tags (issue #248): entries of `tagShas` (version -> commit sha) whose
  * commit is NOT reachable from HEAD. `reachableShas` is the set of commit shas
  * returned by `git rev-list HEAD`. Shape: { kind: "orphan", version, sha }.
+ *
+ * Checkout-skew exemption (PR #318 follow-up to issue #310): the auto-release
+ * bot pushes a bump commit together with its `vX.Y.Z` tag to the remote, so a
+ * branch whose base commit predates that merge sees the tag as unreachable even
+ * though the release really was published. `publishedShas` is the set of commit
+ * shas the remote publishes via its release tags (from `git ls-remote --tags`):
+ * an unreachable tag whose commit is in that set is a checkout artifact, NOT
+ * integrity drift, and is skipped. A tag that is unreachable AND absent from
+ * the remote (a stale local tag or one created by hand) stays an orphan, so the
+ * check still fails loudly for genuine drift.
  */
-export function findOrphanTags(tagShas, reachableShas) {
+export function findOrphanTags(tagShas, reachableShas, publishedShas = []) {
     const reachable = reachableShas instanceof Set ? reachableShas : new Set(reachableShas ?? []);
+    const published = publishedShas instanceof Set ? publishedShas : new Set(publishedShas ?? []);
     const out = [];
     for (const [version, sha] of Object.entries(tagShas ?? {})) {
-        if (!reachable.has(sha)) out.push({ kind: "orphan", version, sha });
+        if (reachable.has(sha)) continue;
+        if (published.has(sha)) continue; // published on the remote: checkout skew, not drift
+        out.push({ kind: "orphan", version, sha });
     }
     return out;
 }
@@ -390,6 +408,42 @@ function readTreeVersion(repoRoot, sha) {
 }
 
 /**
+ * Commit shas the remote publishes via its `v*` release tags, used as the
+ * secondary authority for the checkout-skew exemption (PR #318 follow-up to
+ * issue #310). Runs `git ls-remote --tags <remote>` against the first configured
+ * remote (preferring `origin`) and collects, for every version-shaped tag
+ * (`isScannableTagName`), both the ref oid and the peeled `^{}` commit oid so
+ * that annotated and lightweight tags are matched against the peeled commit
+ * `readTagCommitShas` returns.
+ *
+ * Best-effort by design: when no remote is configured (throwaway test fixtures)
+ * or the network/remote is unreachable, this returns an empty set and the gate
+ * falls back to the strict HEAD-reachability behaviour. An empty set can only
+ * ever ADD orphan findings, never hide them, so a degraded read is fail-safe:
+ * it cannot turn real drift green.
+ */
+function readRemoteTagShas(repoRoot) {
+    const oids = new Set();
+    let raw;
+    try {
+        const remotes = git(repoRoot, ["remote"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const target = remotes.includes("origin") ? "origin" : remotes[0];
+        if (!target) return oids;
+        raw = git(repoRoot, ["ls-remote", "--tags", target]);
+    } catch {
+        return oids;
+    }
+    for (const line of String(raw).split(/\r?\n/)) {
+        const [oid, ref] = line.split("\t");
+        if (!oid || !ref) continue;
+        // refs/tags/vX.Y.Z and its peeled form refs/tags/vX.Y.Z^{}
+        const name = ref.replace(/^refs\/tags\//, "").replace(/\^\{\}$/, "");
+        if (isScannableTagName(name)) oids.add(oid.trim());
+    }
+    return oids;
+}
+
+/**
  * Pure core of the gate (issue #295): consumes already-read repository data and
  * returns the integrity report. NO filesystem and NO git access here — every
  * input arrives as a parameter, so the logic is deterministic and directly
@@ -406,6 +460,11 @@ function readTreeVersion(repoRoot, sha) {
  *   headShas        iterable/Set of commit shas reachable from HEAD.
  *   treeVersions    commit sha -> package.json version declared by that tree
  *                   (null/absent = unreadable tree, never flagged).
+ *   remotePublishedTagShas
+ *                   iterable/Set of commit shas the remote publishes via its
+ *                   release tags (PR #318 follow-up). An unreachable tag whose
+ *                   commit is in this set is checkout skew, not orphan drift.
+ *                   Defaults to empty (strict HEAD-only reachability).
  *   extraAllow      version-bound escape hatch from `--allow-drift`.
  *   knownDrift      documented-drift exemption table (defaults to KNOWN_DRIFT).
  *
@@ -422,6 +481,7 @@ export function checkReleaseIntegrity({
     tagShas = {},
     headShas = [],
     treeVersions = {},
+    remotePublishedTagShas = [],
     extraAllow = [],
     knownDrift = KNOWN_DRIFT,
 } = {}) {
@@ -445,13 +505,15 @@ export function checkReleaseIntegrity({
     for (const v of extraAllow) if (v) exempt[v] = "(allowed via --allow-drift)";
     const findings = findDrift(commits, tagVersions, changelogVersions, exempt, tagShas);
     // Issue #248: the tag side. Reachability gates the tree check so an orphan
-    // is reported once, as an orphan, instead of twice.
+    // is reported once, as an orphan, instead of twice. `remotePublishedTagShas`
+    // exempts checkout-skew tags (published on the remote but unreachable from
+    // this HEAD) from the orphan finding — see findOrphanTags.
     const reachable = headShas instanceof Set ? headShas : new Set(headShas ?? []);
     const reachableTreeVersions = {};
     for (const [sha, declared] of Object.entries(treeVersions ?? {})) {
         if (reachable.has(sha)) reachableTreeVersions[sha] = declared;
     }
-    findings.push(...findOrphanTags(tagShas, reachable), ...findWrongTreeTags(tagShas, reachableTreeVersions));
+    findings.push(...findOrphanTags(tagShas, reachable, remotePublishedTagShas), ...findWrongTreeTags(tagShas, reachableTreeVersions));
     return {
         findings,
         checked: commits.length,
@@ -473,11 +535,12 @@ export function collectReleaseIntegrityInput({ repoRoot = REPO_ROOT, changelogPa
     const tagVersions = readTagVersions(repoRoot);
     const tagShas = readTagCommitShas(repoRoot);
     const headShas = new Set(git(repoRoot, ["rev-list", "HEAD"]).split(/\r?\n/).filter(Boolean));
+    const remotePublishedTagShas = readRemoteTagShas(repoRoot);
     const treeVersions = {};
     for (const sha of Object.values(tagShas)) {
         if (headShas.has(sha)) treeVersions[sha] = readTreeVersion(repoRoot, sha);
     }
-    return { changelogText, records, tagVersions, tagShas, headShas, treeVersions };
+    return { changelogText, records, tagVersions, tagShas, headShas, treeVersions, remotePublishedTagShas };
 }
 
 /**
