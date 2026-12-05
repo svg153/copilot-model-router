@@ -511,19 +511,61 @@ window.addEventListener("beforeunload", function (event) {
 
 renderAll();
 
-try {
-  var events = new EventSource("/events");
-  events.addEventListener("routing", function (event) {
-    if (dirty) return;
+// Issue #177: SSE live updates con reconexión gestionada por el cliente.
+// Un status != 200 (p. ej. el 503 por límite de conexiones del servidor) es un
+// error FATAL para EventSource: la fuente pasa a CLOSED y NO se reconecta sola,
+// asi que un EventSource pelado sin onerror dejaba la pestaña rechazada
+// muerta para siempre. El backoff vive ahora en el cliente: exponencial
+// (1s, 2s, 4s, ... con tope ~60s), reiniciado tras una apertura correcta.
+// El calculo del retardo es una funcion pura para poder unit-testearla
+// (ver test/sse-connection-limit.test.mjs).
+function sseReconnectDelayMs(attempt) {
+  var n = Number(attempt) > 0 ? Math.floor(Number(attempt)) : 1;
+  var delay = 1000 * Math.pow(2, n - 1);
+  return delay > 60000 ? 60000 : delay;
+}
+
+(function connectEvents() {
+  var sseAttempt = 0;
+  var sseTimer = null;
+  function scheduleReconnect() {
+    if (sseTimer) clearTimeout(sseTimer);
+    sseAttempt = sseAttempt + 1;
+    sseTimer = setTimeout(open, sseReconnectDelayMs(sseAttempt));
+  }
+  function open() {
+    var events;
     try {
-      var data = JSON.parse(event.data);
-      // El servidor emite { routing, revision }; se acepta también el routing
-      // crudo para no romper con versiones anteriores del evento.
-      var next = data && data.routing ? data.routing : data;
-      state = next;
-      savedRouting = cloneConfig(next);
-      if (data && typeof data.revision === "string") routingRevision = data.revision;
-      renderAll();
-    } catch (error) { /* ignore malformed push */ }
-  });
-} catch (error) { /* SSE unsupported: the page still works, just not live */ }`;
+      events = new EventSource("/events");
+    } catch (error) {
+      return; /* SSE unsupported: the page still works, just not live */
+    }
+    // Apertura correcta: el stream esta vivo, se resetea el backoff.
+    events.onopen = function () { sseAttempt = 0; };
+    events.addEventListener("routing", function (event) {
+      sseAttempt = 0;
+      if (dirty) return;
+      try {
+        var data = JSON.parse(event.data);
+        // El servidor emite { routing, revision }; se acepta tambien el routing
+        // crudo para no romper con versiones anteriores del evento.
+        var next = data && data.routing ? data.routing : data;
+        state = next;
+        savedRouting = cloneConfig(next);
+        if (data && typeof data.revision === "string") routingRevision = data.revision;
+        renderAll();
+      } catch (error) { /* ignore malformed push */ }
+    });
+    events.onerror = function () {
+      // EventSource.CLOSED => error fatal (status != 200, p. ej. el 503 por
+      // limite): el navegador NO reintenta, asi que lo hacemos nosotros con
+      // backoff. CONNECTING => el navegador ya esta reintentando solo; no lo
+      // duplicamos.
+      if (events.readyState === EventSource.CLOSED) {
+        try { events.close(); } catch (ignored) {}
+        scheduleReconnect();
+      }
+    };
+  }
+  open();
+})();`;
