@@ -5,7 +5,9 @@ name: Tests
 # logic, which silently changes which model every Copilot session uses.
 # Since #145 the matrix also runs windows-latest: the extension ships to
 # Windows users, so the unit suite + syntax smoke are verified there too.
-# E2E, manifest and README gates stay Linux-only (first Windows iteration).
+# Since #160 the Windows leg also runs the full e2e suites (server + renderer),
+# which are portable thanks to the #143 teardown/path-leak hardening. Manifest
+# and README gates stay Linux-only (they check repo text artifacts, not runtime).
 
 on:
   push:
@@ -63,12 +65,13 @@ jobs:
         # #128: boots the real loopback server on an ephemeral port with a temp
         # COPILOT_HOME and drives save/apply/undo/pins/412/catalog/HTML over
         # HTTP. Complements `node --test` (which never opens a socket).
-        # Linux-only for now (#145): the Windows iteration covers unit + smoke.
-        if: matrix.os == 'ubuntu-latest'
+        # Runs on both OS (#160): verified green on windows-latest locally;
+        # teardown is EBUSY-safe and path-leak checks are OS-independent (#143).
+        shell: bash
         run: npm run e2e
 
       - name: Renderer e2e (CLIENT_ROUTERS vs real server, #147)
         # Mounts the canvas client module in a vm sandbox and drives the nine
-        # client flows against the same loopback server. Linux-only (#145).
-        if: matrix.os == 'ubuntu-latest'
+        # client flows against the same loopback server. Both OS (#160).
+        shell: bash
         run: npm run e2e:renderer
