@@ -14,7 +14,24 @@ function activeRouterName() {
   return state.activeRouter && state.activeRouter.name ? state.activeRouter.name : null;
 }
 
+// Issue #166: indicador de cuántos deshaceres quedan en la pila de snapshots.
+// Se pinta con textContent (nunca innerHTML) y se ignora si el nodo no existe.
+function renderUndoInfo() {
+  var node = document.getElementById("routersUndoInfo");
+  if (!node) return;
+  node.textContent = routersUndos > 0
+    ? L("Deshacer disponible: ", "Undos available: ") + routersUndos
+    : L("No queda ningún snapshot que deshacer", "No snapshot left to undo");
+  node.dataset.undos = String(routersUndos);
+}
+
+/** The /routers payload carries the stack depth; a missing field keeps the last known value. */
+function rememberRoutersUndos(payload) {
+  if (payload && Number.isFinite(payload.undos)) routersUndos = Math.max(0, Math.trunc(payload.undos));
+}
+
 function renderRouters() {
+  renderUndoInfo();
   var host = clear("routersList");
   if (!host) return;
   var active = activeRouterName();
@@ -101,6 +118,7 @@ async function refreshRoutersFromServer() {
   }
   routers = payload.routers;
   routersRevision = payload.revision;
+  rememberRoutersUndos(payload);
   return "";
 }
 
@@ -209,11 +227,14 @@ async function doDeleteRouter(name) {
   try {
     var payload = await post("/routers/delete", { name: name, baseRevision: routersRevision });
     routersRevision = payload.revision || routersRevision;
+    rememberRoutersUndos(payload);
     if (routerEditorDraft && routerEditorDraft.name === name) routerEditorDraft = null;
     var refreshWarning = await refreshRoutersFromServer();
     renderAll();
     setRoutersStatus(
-      L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change.") + refreshWarning,
+      L("Router «", "Deleted router «") + name + L("» borrado.", "» deleted.") +
+        L(" Puedes deshacer el cambio (", " You can undo the change (") + routersUndos +
+        L(" deshaceres disponibles).", " undos available).") + refreshWarning,
       refreshWarning ? "warn" : "ok"
     );
   } catch (error) {
@@ -231,12 +252,17 @@ async function doUndoRouters() {
     var payload = await post("/routers/undo", {});
     routers = Array.isArray(payload.routers) ? payload.routers : routers;
     routersRevision = payload.revision || routersRevision;
+    rememberRoutersUndos(payload);
     routerEditorDraft = null;
     renderAll();
-    setRoutersStatus(L(
-      "Snapshot completo de routers restaurado: todos los routers quedan como justo antes del último cambio. Es un solo paso; volver a deshacer solo intercambia el estado si el cambio previo fue un guardado (tras deshacer un borrado, un segundo deshacer avisa de que no hay cambios que deshacer). Los routers creados después del snapshot no se borran.",
-      "Full routers snapshot restored: all routers are back to the state saved right before the last change. It's a single step; undoing again only swaps the state back if the previous change was a save (after undoing a delete, a second undo reports that there are no changes to undo). Routers created after the snapshot are not removed."
-    ), "ok");
+    var left = routersUndos > 0
+      ? L(". Quedan ", ". ") + routersUndos + L(" deshaceres más.", " more undos left.")
+      : L(". La pila de snapshots queda vacía: un deshacer adicional responde que no hay versión anterior.", ". The snapshot stack is now empty: another undo reports there is no previous version.");
+    setRoutersStatus(
+      L("Snapshot completo de routers restaurado: los routers vuelven al estado guardado justo antes del último cambio",
+        "Full routers snapshot restored: routers are back to the state saved right before the last change") + left,
+      "ok"
+    );
   } catch (error) {
     setRoutersStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
   }
@@ -400,6 +426,7 @@ async function doSaveRouter(originalName) {
     // La respuesta de /routers/save trae la revisión nueva de routers/: es
     // fiable, así que no depende del refresco posterior para acertarla.
     if (saved && typeof saved.revision === "string" && saved.revision) routersRevision = saved.revision;
+    rememberRoutersUndos(saved);
     routerEditorDraft = null;
     var refreshWarning = await refreshRoutersFromServer();
     // Issue #121: con el refresh caído la lista se sincroniza con el router

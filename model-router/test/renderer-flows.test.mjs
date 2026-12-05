@@ -119,7 +119,7 @@ async function seedRouter(doc) {
 
 const serverSnapshot = async () => {
     const payload = await (await fetch(`${base()}routers`)).json();
-    return { names: payload.routers.map((r) => r.name), revision: payload.revision };
+    return { names: payload.routers.map((r) => r.name), revision: payload.revision, undos: payload.undos };
 };
 
 // Los objetos que produce el código del cliente viven en el contexto `vm` y
@@ -154,10 +154,12 @@ function elShim(tag, props) {
  * Monta la sección de routers del canvas sobre el servidor real. Devuelve el
  * estado global del cliente, los POST emitidos y los modales abiertos.
  */
-function mountRoutersClient({ routers = [], routersRevision = "absent", state, dirty = false }) {
+function mountRoutersClient({ routers = [], routersRevision = "absent", routersUndos = 0, state, dirty = false }) {
     const posts = [];
     const modals = [];
     const statusNode = { textContent: "", dataset: {} };
+    // Issue #166: nodo del indicador de deshaceres disponibles.
+    const undoNode = { textContent: "", dataset: {} };
 
     async function fetchImpl(path, init) {
         return fetch(new URL(path, base()), init);
@@ -166,7 +168,13 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", state, d
     const sandbox = {
         fetch: fetchImpl,
         console,
-        document: { getElementById: (id) => (id === "routersStatus" ? statusNode : null) },
+        document: {
+            getElementById: (id) => {
+                if (id === "routersStatus") return statusNode;
+                if (id === "routersUndoInfo") return undoNode;
+                return null;
+            },
+        },
         clear: () => null,
         el: elShim,
         renderAll: () => {},
@@ -182,6 +190,8 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", state, d
         dirty,
         routers,
         routersRevision,
+        // routersUndos vive en client-core en la página real; el harness lo siembra.
+        routersUndos,
         routingRevision: "absent",
         // modalChrome vive en client-actions; stub que captura el modal (#119).
         modalChrome: () => {
@@ -220,6 +230,9 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", state, d
         posts,
         get status() { return statusNode.textContent; },
         get tone() { return statusNode.dataset.tone ?? ""; },
+        get undoText() { return undoNode.textContent; },
+        get undoCount() { return undoNode.dataset.undos; },
+        get undos() { return sandbox.routersUndos; },
         get routers() { return sandbox.routers; },
         get routersRevision() { return sandbox.routersRevision; },
         get state() { return sandbox.state; },
@@ -227,6 +240,7 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", state, d
         get dirty() { return sandbox.dirty; },
         get modalCount() { return modals.length; },
         setDraft(draft) { sandbox.routerEditorDraft = draft; },
+        renderRouters: () => sandbox.renderRouters(),
         doSaveRouter: (originalName) => sandbox.doSaveRouter(originalName),
         doUndoRouters: () => sandbox.doUndoRouters(),
         doDeleteRouter: (name) => sandbox.doDeleteRouter(name),
@@ -384,4 +398,48 @@ test("apply con cambios sin guardar abre el modal y no escribe (#119)", async ()
     await client.doApplyRouter("pin-router");
     assert.equal(client.posts.length, 0, "el modal bloquea el POST hasta confirmar");
     assert.equal(client.modalCount, 1);
+});
+// Issue #166: el undo es multi-paso y la UI informa de cuántos quedan.
+// Último test del fichero: vacía la pila real y no debe afectar a los demás.
+test("el indicador de deshaceres disponibles sigue la pila de snapshots (#166)", async () => {
+    const client = mountRoutersClient({ routersUndos: (await serverSnapshot()).undos });
+    const describe = () => {
+        client.renderRouters();
+        const count = Number(client.undoCount);
+        assert.ok(Number.isInteger(count) && count >= 0, "el chip siempre expone un número");
+        assert.match(client.undoText, count > 0
+            ? new RegExp(`^Deshacer disponible: ${count}$`)
+            : /^No queda ningún snapshot que deshacer$/);
+        return count;
+    };
+
+    // Se agota la pila dejada por los tests previos: cada undo es un paso.
+    let guard = 0;
+    while (describe() > 0 && guard < 20) {
+        await client.doUndoRouters();
+        assert.match(client.status, /restaurado/);
+        guard += 1;
+    }
+    assert.equal(describe(), 0, "la pila queda vacía");
+    await client.doUndoRouters();
+    assert.match(client.status, /No hay una versión anterior/);
+    assert.equal(client.tone, "err", "pila agotada: el servidor responde 400");
+
+    // Con la pila vacía, un guardado empuja el primer nivel y el undo lo deshace.
+    client.setDraft({
+        name: "undo-indicator",
+        switching: "manual",
+        routes: [{ name: "cheap-docs", models: "custom/flash" }],
+    });
+    await client.doSaveRouter();
+    assert.equal(client.undos, 1, "la respuesta del save lleva la profundidad nueva");
+    assert.equal(describe(), 1);
+    const created = await serverSnapshot();
+    assert.ok(created.names.includes("undo-indicator"));
+
+    await client.doUndoRouters();
+    assert.match(client.status, /restaurado/);
+    assert.equal(describe(), 0, "un undo deshace solo el último paso");
+    const restored = await serverSnapshot();
+    assert.ok(!restored.names.includes("undo-indicator"), "el router creado desaparece al deshacer");
 });

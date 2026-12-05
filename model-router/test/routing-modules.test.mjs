@@ -20,7 +20,8 @@ const persistence = await import("../routing-persistence.mjs");
 const diagnostics = await import("../routing-diagnostics.mjs");
 
 // The public contract of routing.mjs before the split (44 names, plus ClientError
-// added by issue #108 for sanitized HTTP errors: 45). Every one of
+// added by issue #108 for sanitized HTTP errors, plus the two undo-stack readers
+// added by issue #166: 47). Every one of
 // them must still be exported by the facade, bound to the module that now owns it.
 const EXPECTED_FACADE = {
     // core: catalog, healing, defaults, policy, merge, wire, router logic
@@ -69,11 +70,13 @@ const EXPECTED_FACADE = {
     saveRouter: persistence,
     deleteRouter: persistence,
     undoRouters: persistence,
+    routersUndoDepth: persistence,
+    routersUndoStack: persistence,
     // diagnostics
     catalogDiagnostics: diagnostics,
 };
 
-test("facade exports exactly the 45 public names of the pre-split routing.mjs plus ClientError", () => {
+test("facade exports exactly the 47 public names of the pre-split routing.mjs plus ClientError", () => {
     const actual = Object.keys(facade).filter((name) => name !== "default").sort();
     assert.deepEqual(actual, Object.keys(EXPECTED_FACADE).sort());
 });

@@ -55,6 +55,8 @@ export {
     undoRouting,
     loadRouters,
     routersRevision,
+    routersUndoDepth,
+    routersUndoStack,
     saveRouter,
     deleteRouter,
     undoRouters,

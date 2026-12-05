@@ -23,6 +23,7 @@ import {
     loadRouters,
     resetRouting,
     routersRevision,
+    routersUndoDepth,
     routingRevision,
     saveRouter,
     saveRouting,
@@ -441,7 +442,13 @@ export async function startServer(deps) {
         // the check above; save/delete/undo carry the same optimistic
         // concurrency as routing.json, via routersRevision.
         if (req.method === "GET" && url.pathname === "/routers") {
-            sendJson(res, 200, { routers: await loadRouters(), revision: await routersRevision() });
+            // `undos` is the depth of the snapshot stack: how many times /routers/undo
+            // can still walk the history back (issue #166).
+            sendJson(res, 200, {
+                routers: await loadRouters(),
+                revision: await routersRevision(),
+                undos: await routersUndoDepth(),
+            });
             return;
         }
 
@@ -611,6 +618,7 @@ export async function startServer(deps) {
                     routingRevision: await routingRevision(),
                     routers: await loadRouters(),
                     routersRevision: await routersRevision(),
+                    routersUndos: await routersUndoDepth(),
                 })
             );
             return;

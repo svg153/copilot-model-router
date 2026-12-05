@@ -576,8 +576,9 @@ h2::before {
     <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
     <div id="routersList"></div>
     <p class="sub" id="routersStatus"></p>
-    <button id="routersUndo" title="Restaura el snapshot completo: todos los routers vuelven al estado guardado justo antes del último cambio. / Restores the full snapshot: all routers go back to the state saved right before the last change."><span class="ie">Deshacer: restaura el snapshot completo de routers</span><span class="ien">Undo: restores the full routers snapshot</span></button>
-    <p class="sub"><span class="ie">Deshacer no desmonta los cambios uno a uno hacia atrás: restaura el snapshot completo de la carpeta routers, tal y como estaba justo antes del último guardado o borrado. Es un solo paso. Si el último cambio fue un guardado, un segundo deshacer vuelve a intercambiar ese estado por el actual; pero si fue un borrado, al deshacerlo se restaura el router y ya no queda nada que intercambiar: un segundo deshacer avisa de que no hay cambios que deshacer en lugar de repetir la restauración. Los routers creados después del snapshot no se borran al deshacer.</span><span class="ien">Undo doesn't dismantle the changes one at a time backwards: it restores the whole routers snapshot, exactly as it was right before the last save or delete. It's a single step. If the last change was a save, a second undo swaps that state back for the current one; but if it was a delete, undoing it restores the router and there is nothing left to swap: a second undo reports that there are no changes to undo instead of repeating the restore. Routers created after the snapshot are not removed by undo.</span></p>
+    <p class="sub"><span id="routersUndoInfo" class="chip">Deshacer disponible: 0</span></p>
+    <button id="routersUndo" title="Restaura el snapshot completo: los routers vuelven al estado guardado justo antes del último cambio, y se puede repetir con el cambio anterior. / Restores the full snapshot: routers go back to the state saved right before the last change, and it can be repeated for the change before that."><span class="ie">Deshacer: restaura el snapshot completo de routers</span><span class="ien">Undo: restores the full routers snapshot</span></button>
+    <p class="sub"><span class="ie">Cada guardado, renombrado o borrado apila un snapshot de la carpeta routers; «Deshacer» restaura el último y retira ese nivel, así que pulsándolo varias veces se desmonta el historial cambio a cambio, hacia atrás. La pila admite como máximo 10 snapshots: el más antiguo cae cuando se llena. Cuando ya no queda ninguno, deshacer responde que no hay una versión anterior que deshacer (error, no un éxito vacío). El snapshot guarda también el marker del renombrado, por lo que deshacer un rename recupera el nombre previo y borra el fichero nuevo en el mismo paso. Cada nivel reproduce la carpeta entera, de modo que los routers creados después de ese nivel sí desaparecen al llegar su turno.</span><span class="ien">Every save, rename or delete pushes a snapshot of the routers folder onto a stack; "Undo" restores the newest one and pops that level, so pressing it repeatedly dismantles the history change by change, backwards. The stack holds at most 10 snapshots: the oldest one falls off once it is full. When no snapshot is left, undo reports that there is no previous version to undo (an error, never an empty success). Each snapshot also stores the rename marker, so undoing a rename restores the previous name and deletes the new file in the same step. Each level captures the whole folder, so routers created after that level do disappear when its turn comes.</span></p>
   </div>
 
   <div class="section">
@@ -724,7 +725,7 @@ h2::before {
 </section>
 
 <script>
-const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent","routers":[{"version":1,"name":"fast-lane","displayName":"Fast lane","description":"Rutas baratas para tareas mecánicas.","switching":"auto","routes":[{"name":"cheap","models":["custom/flash"],"effort":"low","when":"tareas triviales","guidance":"no toca código crítico"}]}],"routersRevision":"goldenrev1"};
+const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent","routers":[{"version":1,"name":"fast-lane","displayName":"Fast lane","description":"Rutas baratas para tareas mecánicas.","switching":"auto","routes":[{"name":"cheap","models":["custom/flash"],"effort":"low","when":"tareas triviales","guidance":"no toca código crítico"}]}],"routersRevision":"goldenrev1","routersUndos":0};
 var UI_LANG = document.documentElement.getAttribute("data-lang") === "en" ? "en" : "es";
 
 var state = JSON.parse(JSON.stringify(BOOT.routing));
@@ -736,6 +737,8 @@ var routingRevision = BOOT.routingRevision || "absent";
 // Router definitions and their directory fingerprint (issue #68).
 var routers = BOOT.routers || [];
 var routersRevision = BOOT.routersRevision || "absent";
+// Pending undos: depth of the routers snapshot stack (issue #166).
+var routersUndos = Number(BOOT.routersUndos) || 0;
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
 var catalogSnapshot = BOOT.catalog || {};
@@ -1898,7 +1901,24 @@ function activeRouterName() {
   return state.activeRouter && state.activeRouter.name ? state.activeRouter.name : null;
 }
 
+// Issue #166: indicador de cuántos deshaceres quedan en la pila de snapshots.
+// Se pinta con textContent (nunca innerHTML) y se ignora si el nodo no existe.
+function renderUndoInfo() {
+  var node = document.getElementById("routersUndoInfo");
+  if (!node) return;
+  node.textContent = routersUndos > 0
+    ? L("Deshacer disponible: ", "Undos available: ") + routersUndos
+    : L("No queda ningún snapshot que deshacer", "No snapshot left to undo");
+  node.dataset.undos = String(routersUndos);
+}
+
+/** The /routers payload carries the stack depth; a missing field keeps the last known value. */
+function rememberRoutersUndos(payload) {
+  if (payload && Number.isFinite(payload.undos)) routersUndos = Math.max(0, Math.trunc(payload.undos));
+}
+
 function renderRouters() {
+  renderUndoInfo();
   var host = clear("routersList");
   if (!host) return;
   var active = activeRouterName();
@@ -1985,6 +2005,7 @@ async function refreshRoutersFromServer() {
   }
   routers = payload.routers;
   routersRevision = payload.revision;
+  rememberRoutersUndos(payload);
   return "";
 }
 
@@ -2093,11 +2114,14 @@ async function doDeleteRouter(name) {
   try {
     var payload = await post("/routers/delete", { name: name, baseRevision: routersRevision });
     routersRevision = payload.revision || routersRevision;
+    rememberRoutersUndos(payload);
     if (routerEditorDraft && routerEditorDraft.name === name) routerEditorDraft = null;
     var refreshWarning = await refreshRoutersFromServer();
     renderAll();
     setRoutersStatus(
-      L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change.") + refreshWarning,
+      L("Router «", "Deleted router «") + name + L("» borrado.", "» deleted.") +
+        L(" Puedes deshacer el cambio (", " You can undo the change (") + routersUndos +
+        L(" deshaceres disponibles).", " undos available).") + refreshWarning,
       refreshWarning ? "warn" : "ok"
     );
   } catch (error) {
@@ -2115,12 +2139,17 @@ async function doUndoRouters() {
     var payload = await post("/routers/undo", {});
     routers = Array.isArray(payload.routers) ? payload.routers : routers;
     routersRevision = payload.revision || routersRevision;
+    rememberRoutersUndos(payload);
     routerEditorDraft = null;
     renderAll();
-    setRoutersStatus(L(
-      "Snapshot completo de routers restaurado: todos los routers quedan como justo antes del último cambio. Es un solo paso; volver a deshacer solo intercambia el estado si el cambio previo fue un guardado (tras deshacer un borrado, un segundo deshacer avisa de que no hay cambios que deshacer). Los routers creados después del snapshot no se borran.",
-      "Full routers snapshot restored: all routers are back to the state saved right before the last change. It's a single step; undoing again only swaps the state back if the previous change was a save (after undoing a delete, a second undo reports that there are no changes to undo). Routers created after the snapshot are not removed."
-    ), "ok");
+    var left = routersUndos > 0
+      ? L(". Quedan ", ". ") + routersUndos + L(" deshaceres más.", " more undos left.")
+      : L(". La pila de snapshots queda vacía: un deshacer adicional responde que no hay versión anterior.", ". The snapshot stack is now empty: another undo reports there is no previous version.");
+    setRoutersStatus(
+      L("Snapshot completo de routers restaurado: los routers vuelven al estado guardado justo antes del último cambio",
+        "Full routers snapshot restored: routers are back to the state saved right before the last change") + left,
+      "ok"
+    );
   } catch (error) {
     setRoutersStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
   }
@@ -2284,6 +2313,7 @@ async function doSaveRouter(originalName) {
     // La respuesta de /routers/save trae la revisión nueva de routers/: es
     // fiable, así que no depende del refresco posterior para acertarla.
     if (saved && typeof saved.revision === "string" && saved.revision) routersRevision = saved.revision;
+    rememberRoutersUndos(saved);
     routerEditorDraft = null;
     var refreshWarning = await refreshRoutersFromServer();
     // Issue #121: con el refresh caído la lista se sincroniza con el router

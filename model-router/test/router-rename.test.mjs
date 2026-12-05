@@ -175,17 +175,24 @@ test("flujo HTTP completo: renombrar y deshacer vía /routers/*", async () => {
     assert.deepEqual(await listOnDisk(), ["alfa.json"]);
 });
 
-test("un marker rancio lo limpia el siguiente snapshot y no borra lo ajeno", async () => {
+test("un marker rancio lo limpia el siguiente snapshot y cada undo deshace un paso", async () => {
     await reset();
     await routing.saveRouter(ALFA);
     await routing.saveRouter({ ...ALFA, name: "beta" }, { originalName: "alfa" });
-    // Guardado posterior: snapshotRouters consume el marker del renombrado.
+    // Guardado posterior: snapshotRouters consume el marker raíz del renombrado.
     await routing.saveRouter({ ...ALFA, name: "gamma" });
     await assert.rejects(() => readFile(markerPath, "utf8"));
-    // El undo de ese guardado es no-op (limitación documentada: lo creado tras
-    // el snapshot no se borra al deshacer) y no toca ni beta ni gamma.
-    await assert.rejects(() => routing.undoRouters(), /No hay cambios que deshacer/);
-    assert.deepEqual(await listOnDisk(), ["beta.json", "gamma.json"]);
+    // Issue #166: el undo devuelve la foto completa del nivel, así que gamma (creado
+    // tras ese snapshot) desaparece y beta vuelve a ser el único router.
+    const undone = await routing.undoRouters();
+    assert.deepEqual(undone.routers.map((r) => r.name), ["beta"]);
+    assert.deepEqual(await listOnDisk(), ["beta.json"]);
+    // El marker vive por nivel: el segundo undo deshace el renombrado alfa→beta.
+    const again = await routing.undoRouters();
+    assert.deepEqual(again.routers.map((r) => r.name), ["alfa"]);
+    assert.deepEqual(await listOnDisk(), ["alfa.json"]);
+    // Pila agotada: el tercer undo informa en lugar de devolver un éxito vacío.
+    await assert.rejects(() => routing.undoRouters(), /No hay una versión anterior/);
 });
 
 test("renombrar desde un nombre inexistente no falla y el marker se limpia", async () => {

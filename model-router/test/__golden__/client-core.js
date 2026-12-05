@@ -7,6 +7,8 @@ var routingRevision = BOOT.routingRevision || "absent";
 // Router definitions and their directory fingerprint (issue #68).
 var routers = BOOT.routers || [];
 var routersRevision = BOOT.routersRevision || "absent";
+// Pending undos: depth of the routers snapshot stack (issue #166).
+var routersUndos = Number(BOOT.routersUndos) || 0;
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
 var catalogSnapshot = BOOT.catalog || {};

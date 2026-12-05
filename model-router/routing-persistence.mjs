@@ -3,7 +3,7 @@
 // routing-core.mjs. routing.mjs re-exports everything so existing consumers
 // keep importing from one module.
 
-import { copyFile, mkdir, open, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, readFile, stat, writeFile, rename, rm, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -28,7 +28,8 @@ export const ROUTING_BAK_FILE = `${ROUTING_FILE}.bak`;
 // ============================== Routers directory (issue #68) ================
 //
 // On-disk persistence for router definitions: per-file .json under a named
-// directory, single-step undo, optimistic 412 on stale baseRevision.
+// directory, multi-step undo via a bounded snapshot stack (issue #166),
+// optimistic 412 on stale baseRevision.
 
 export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
 export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
@@ -128,13 +129,8 @@ export async function loadRouters() {
     return out;
 }
 
-/**
- * Content fingerprint of the whole routers directory (sorted filename +
- * content), so one revision covers every router the way routingRevision
- * covers routing.json. "absent" is the normal first-run state.
- */
-export async function routersRevision() {
-    const files = await readRouterFiles(ROUTERS_DIR);
+/** Content fingerprint of a set of router files (sorted filename + content). */
+function fingerprintFiles(files) {
     const names = Object.keys(files);
     if (!names.length) return "absent";
     const hash = createHash("sha256");
@@ -146,28 +142,266 @@ export async function routersRevision() {
 }
 
 /**
- * Single-step undo backup for the whole routers directory, mirroring
- * routing.json.bak: snapshot the current files before each mutation, and skip
- * the snapshot when it would be identical so a no-op write cannot clobber a
- * good backup (same lesson as backupRouting). Routers created after the
- * snapshot are not removed by an undo; that is the documented single-step limit.
- * A rename marker belongs to the mutation that wrote it, so every new snapshot
- * clears it first: a stale marker must never delete a file this snapshot did not
- * create (issue #146).
+ * Content fingerprint of the whole routers directory (sorted filename +
+ * content), so one revision covers every router the way routingRevision
+ * covers routing.json. "absent" is the normal first-run state.
  */
-async function snapshotRouters() {
+export async function routersRevision() {
+    return fingerprintFiles(await readRouterFiles(ROUTERS_DIR));
+}
+
+// ------------------------- undo snapshot stack (issue #166) ------------------
+//
+// The routers backup used to hold exactly one snapshot (single-step undo). It now
+// holds a bounded stack: one directory per level under ROUTERS_BAK_DIR, each
+// carrying the whole routers directory as it was before one mutation plus a small
+// .meta file (timestamp and mutation kind). /routers/undo pops the newest level,
+// so repeated undos walk the mutation history backwards.
+//
+// The stack is derived by listing the directory: no index file to keep in sync, so
+// a half-written level costs at most one undo step and never hides the rest.
+// Layout (invisible to readRouterFiles, which only sees *.json):
+//   routers.bak/undo-1/*.json         the routers directory as it was before that mutation
+//   routers.bak/undo-1/.meta          {"kind":"save","timestamp":"..."}
+//   routers.bak/undo-1/.last-rename   the rename marker of that mutation, if it was one
+//
+// A backup written by an older version (flat *.json directly in ROUTERS_BAK_DIR,
+// plus a root .last-rename) is read as the oldest level, in place, and consumed
+// like any other. Its first undo keeps the exact single-step semantics it always
+// had.
+//
+// The root .last-rename is kept as a mirror of the newest level's marker: the
+// marker belongs to the snapshot the next undo will restore, so the mirror makes
+// the pending rename discoverable without walking the levels.
+const LEVEL_PREFIX = "undo-";
+const LEVEL_META_FILE = ".meta";
+const UNDO_STACK_LIMIT = 10;
+const LEGACY_LEVEL_ID = 0;
+
+function levelDirFor(id) {
+    return id === LEGACY_LEVEL_ID ? ROUTERS_BAK_DIR : join(ROUTERS_BAK_DIR, `${LEVEL_PREFIX}${id}`);
+}
+
+async function readLevelMeta(dir) {
+    try {
+        const meta = JSON.parse(await readFile(join(dir, LEVEL_META_FILE), "utf8"));
+        return meta && typeof meta === "object" ? meta : {};
+    } catch {
+        return {};
+    }
+}
+
+async function readLevelMarker(dir) {
+    try {
+        const marker = JSON.parse(await readFile(join(dir, RENAME_MARKER), "utf8"));
+        return marker && typeof marker === "object" ? marker : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Stack levels, oldest first. The flat pre-#166 backup, when present, is the
+ * oldest level; its timestamp comes from the directory mtime because the old
+ * format stored none.
+ */
+async function readLevels() {
+    const out = [];
+    const flat = await readRouterFiles(ROUTERS_BAK_DIR);
+    if (Object.keys(flat).length) {
+        let timestamp = "";
+        try {
+            timestamp = (await stat(ROUTERS_BAK_DIR)).mtime.toISOString();
+        } catch {
+            /* unreadable mtime: the level is still usable */
+        }
+        out.push({
+            id: LEGACY_LEVEL_ID,
+            dir: ROUTERS_BAK_DIR,
+            legacy: true,
+            kind: "snapshot",
+            timestamp,
+            revision: fingerprintFiles(flat),
+        });
+    }
+    let entries = [];
+    try {
+        entries = await readdir(ROUTERS_BAK_DIR, { withFileTypes: true });
+    } catch {
+        entries = [];
+    }
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const match = new RegExp(`^${LEVEL_PREFIX}(\\d+)$`).exec(entry.name);
+        if (!match) continue;
+        const dir = join(ROUTERS_BAK_DIR, entry.name);
+        const files = await readRouterFiles(dir);
+        const meta = await readLevelMeta(dir);
+        out.push({
+            id: Number(match[1]),
+            dir,
+            legacy: false,
+            kind: typeof meta.kind === "string" ? meta.kind : "snapshot",
+            timestamp: typeof meta.timestamp === "string" ? meta.timestamp : "",
+            revision: fingerprintFiles(files),
+        });
+    }
+    return out.sort((a, b) => a.id - b.id);
+}
+
+/** How many undos are pending: the depth of the snapshot stack. */
+export async function routersUndoDepth() {
+    return (await readLevels()).length;
+}
+
+/**
+ * Pending undos, newest first, with the metadata every level carries: when it was
+ * taken, which mutation it snapshots and the routers revision it restores.
+ */
+export async function routersUndoStack() {
+    return (await readLevels())
+        .map(({ id, legacy, kind, timestamp, revision }) => ({ id, legacy, kind, timestamp, revision }))
+        .reverse();
+}
+
+function sameFileSet(a, b) {
+    const names = Object.keys(a);
+    return names.length === Object.keys(b).length && names.every((name) => b[name] === a[name]);
+}
+
+/**
+ * Snapshots the current routers directory as a new stack level before a mutation,
+ * mirroring backupRouting's lesson: a snapshot identical to the newest level is
+ * skipped so a no-op write cannot push a useless level on top of a good one. An
+ * empty pre-mutation state is still recorded once the stack has levels, because
+ * that is what makes the creation (and the deletion of the last router) undoable.
+ * Returns the directory the next undo will restore: the new level, or the existing
+ * top level when the push was skipped. A rename marker belongs to the mutation
+ * that wrote it, so every snapshot clears the root mirror first: a stale marker
+ * must never delete a file this snapshot did not create (issue #146).
+ */
+async function snapshotRouters(kind = "save") {
     await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
     const current = await readRouterFiles(ROUTERS_DIR);
-    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
-    const same =
-        Object.keys(current).length === Object.keys(backup).length &&
-        Object.keys(current).every((file) => backup[file] === current[file]);
-    if (same) return;
-    await mkdir(ROUTERS_BAK_DIR, { recursive: true });
-    for (const file of Object.keys(backup)) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
-    for (const [file, content] of Object.entries(current)) {
-        await writeFile(join(ROUTERS_BAK_DIR, file), content, "utf8");
+    const levels = await readLevels();
+    const newest = levels[levels.length - 1];
+    if (newest) {
+        if (sameFileSet(current, await readRouterFiles(newest.dir))) return newest.dir;
+    } else if (!Object.keys(current).length) {
+        return null;
     }
+
+    await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+    const dir = levelDirFor((newest?.id ?? LEGACY_LEVEL_ID) + 1);
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    for (const [file, content] of Object.entries(current)) {
+        await writeFile(join(dir, file), content, "utf8");
+    }
+    await writeFile(
+        join(dir, LEVEL_META_FILE),
+        `${JSON.stringify({ kind, timestamp: new Date().toISOString(), revision: fingerprintFiles(current) }, null, 2)}\n`,
+        "utf8"
+    );
+    // Bounded stack: the oldest level falls off first, a pending legacy snapshot
+    // included, so the depth never exceeds UNDO_STACK_LIMIT.
+    let depth = levels.length + 1;
+    for (let cursor = 0; depth > UNDO_STACK_LIMIT; cursor += 1) {
+        await dropLevel(levels[cursor]);
+        depth -= 1;
+    }
+    return dir;
+}
+
+/** Mirror at the backup root: the marker of the level the next undo will restore. */
+async function writeRootMarkerMirror(levels) {
+    const newest = levels[levels.length - 1];
+    await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
+    if (!newest) return;
+    const marker = await readLevelMarker(newest.dir);
+    if (marker) {
+        await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), JSON.stringify(marker), "utf8");
+    }
+}
+
+async function dropLevel(level) {
+    if (level.legacy) {
+        for (const file of Object.keys(await readRouterFiles(ROUTERS_BAK_DIR))) {
+            await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
+        }
+        await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
+        return;
+    }
+    await rm(level.dir, { recursive: true, force: true });
+}
+
+/**
+ * Restores a pre-#166 flat snapshot exactly the way single-step undo did: a
+ * per-file swap against the backup, plus removal of the file a rename created.
+ * The caller consumes the level afterwards, so a second undo walks the stack
+ * instead of replaying the swap forward.
+ */
+async function restoreLegacyLevel(level) {
+    const backup = await readRouterFiles(level.dir);
+    let changed = false;
+    for (const file of Object.keys(backup)) {
+        const prevRaw = backup[file];
+        const target = join(ROUTERS_DIR, file);
+        let curRaw = null;
+        try {
+            curRaw = await readFile(target, "utf8");
+        } catch {
+            /* deleted since the backup: undo restores it */
+        }
+        if (curRaw === prevRaw) continue;
+        changed = true;
+        await mkdir(ROUTERS_DIR, { recursive: true });
+        await writeAtomic(target, prevRaw);
+    }
+    const marker = await readLevelMarker(level.dir);
+    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+        try {
+            await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
+            changed = true;
+        } catch {
+            /* the renamed file is already gone: nothing to remove */
+        }
+    }
+    return changed;
+}
+
+/**
+ * Restores one stack level: the routers directory becomes a copy of the snapshot,
+ * so files the mutation created disappear and files it changed come back. Returns
+ * false when the directory already matched the level.
+ */
+async function restoreLevel(level) {
+    if (level.legacy) return restoreLegacyLevel(level);
+    const files = await readRouterFiles(level.dir);
+    const current = await readRouterFiles(ROUTERS_DIR);
+    const marker = await readLevelMarker(level.dir);
+    let changed = false;
+    for (const [file, content] of Object.entries(files)) {
+        if (current[file] === content) continue;
+        await mkdir(ROUTERS_DIR, { recursive: true });
+        await writeAtomic(join(ROUTERS_DIR, file), content);
+        changed = true;
+    }
+    for (const file of Object.keys(current)) {
+        if (file in files) continue;
+        await unlink(join(ROUTERS_DIR, file)).catch(() => {});
+        changed = true;
+    }
+    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+        try {
+            await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
+            changed = true;
+        } catch {
+            /* the renamed file is already gone: nothing to remove */
+        }
+    }
+    return changed;
 }
 
 function routerConflictError(current, routers) {
@@ -192,19 +426,23 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
     }
-    await snapshotRouters();
+    const snapshotDir = await snapshotRouters(isRename ? "rename" : "save");
     const json = `${JSON.stringify(router, null, 2)}\n`;
     await mkdir(ROUTERS_DIR, { recursive: true });
     const target = join(ROUTERS_DIR, `${router.name}.json`);
     await writeAtomic(target, json);
     if (isRename) {
-        // Drop the pre-rename file (absent is fine) and leave the marker so
-        // undoRouters can restore the old name and delete the new one in one step.
+        // Drop the pre-rename file (absent is fine) and record the marker on the
+        // snapshot the next undo restores, plus its root mirror, so undoRouters
+        // can restore the old name and delete the new one in one step. When the
+        // snapshot was skipped the marker still belongs to the top level.
         await unlink(join(ROUTERS_DIR, `${from}.json`)).catch(() => {});
+        const payload = JSON.stringify({ from, to: router.name });
         await mkdir(ROUTERS_BAK_DIR, { recursive: true });
-        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), JSON.stringify({ from, to: router.name }), "utf8");
+        if (snapshotDir) await writeFile(join(snapshotDir, RENAME_MARKER), payload, "utf8");
+        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), payload, "utf8");
     }
-    return { router, revision: await routersRevision() };
+    return { router, revision: await routersRevision(), undos: await routersUndoDepth() };
 }
 
 export async function deleteRouter(name, { baseRevision } = {}) {
@@ -214,67 +452,40 @@ export async function deleteRouter(name, { baseRevision } = {}) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
     }
-    await snapshotRouters();
+    await snapshotRouters("delete");
     try {
         await unlink(join(ROUTERS_DIR, `${slug}.json`));
     } catch {
         throw new ClientError(`No existe el router «${slug}».`);
     }
-    return { revision: await routersRevision() };
+    return { revision: await routersRevision(), undos: await routersUndoDepth() };
 }
 
 /**
- * Restores the snapshot taken before the last mutation, one file at a time (swap, like undoRouting).
- * The swap only carries a second step when the last change was a save: undoing a delete puts the
- * file back and leaves nothing to swap, so a follow-up undo would be a silent no-op. That case now
- * raises a ClientError instead of returning an empty success (issue #118).
+ * Undoes the last mutation of the routers directory by popping the newest stack
+ * level (issue #166); calling it repeatedly walks the history backwards until the
+ * stack is empty. A level that matches the current directory is a dead snapshot:
+ * it is dropped and the next one is tried, so a no-op mutation can never wedge the
+ * stack. When no level changes anything the failure is reported as a ClientError
+ * (→ 400) instead of an empty success (issue #118), and when the stack was already
+ * empty the message says there is nothing left to undo (issue #141).
  */
 export async function undoRouters() {
-    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
-    const files = Object.keys(backup);
-    if (!files.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
+    let levels = await readLevels();
+    if (!levels.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
     let changed = false;
-    for (const file of files) {
-        const prevRaw = backup[file];
-        const target = join(ROUTERS_DIR, file);
-        let curRaw = null;
-        try {
-            curRaw = await readFile(target, "utf8");
-        } catch {
-            /* deleted since the backup: undo restores it */
-        }
-        if (curRaw === prevRaw) continue;
-        changed = true;
-        await mkdir(ROUTERS_DIR, { recursive: true });
-        await writeAtomic(target, prevRaw);
-        if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
-        else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
+    while (levels.length && !changed) {
+        const level = levels[levels.length - 1];
+        changed = await restoreLevel(level);
+        await dropLevel(level);
+        levels = levels.slice(0, -1);
     }
-    // Issue #146: the file a rename created has no counterpart in the backup, so
-    // the swap above cannot remove it. The marker written at rename time says
-    // which file to drop; the marker itself is always consumed here, even when
-    // the undo then reports "no changes", so it can never go stale.
-    let marker = null;
-    try {
-        marker = JSON.parse(await readFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), "utf8"));
-    } catch {
-        /* no marker: the last mutation was a plain save or a delete */
-    }
-    await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
-    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
-        try {
-            await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
-            changed = true;
-        } catch {
-            /* the renamed file is already gone: nothing to remove */
-        }
-    }
-    // Every backed-up file already matches the current state (the restored delete
-    // is back, the rest were never touched): there is nothing to swap. Report it
-    // explicitly instead of returning 200 with an unchanged directory.
-    if (!changed)
+    await writeRootMarkerMirror(levels);
+    if (!changed) {
+        // Only dead snapshots were left: the directory already matched every level.
         throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.");
-    return { routers: await loadRouters(), revision: await routersRevision() };
+    }
+    return { routers: await loadRouters(), revision: await routersRevision(), undos: levels.length };
 }
 
 // ============================== routing.json persistence ======================

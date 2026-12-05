@@ -41,7 +41,7 @@ export function escapeJsonForScript(value) {
  * @param {string[]} options.subagentTypes
  * @param {string[]} options.modelPolicies
  */
-export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision }) {
+export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision, routersUndos }) {
     const boot = {
         routing,
         catalog,
@@ -58,6 +58,8 @@ export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, e
         // Saved router definitions (issue #68) and their directory fingerprint.
         routers: Array.isArray(routers) ? routers : [],
         routersRevision: routersRevision ?? "absent",
+        // How many times the routers history can still be walked back (issue #166).
+        routersUndos: Number.isFinite(routersUndos) ? Math.max(0, Math.trunc(routersUndos)) : 0,
     };
 
     return `<!doctype html>

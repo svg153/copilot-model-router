@@ -66,13 +66,15 @@ qué tipo de tarea debe tomarse por esa ruta. Los routers se persisten en
 `$COPILOT_HOME/extensions/model-router/routers/*.json` (fuera de `routing.json`, uno
 por fichero) y se administran desde la pestaña **Routers** del canvas.
 
-- **Guardar / eliminar / deshacer**: cada guardado conserva una copia anterior
-  (`.bak`) para el botón **Deshacer**, que restaura el snapshot completo de
-  `routers/` tal y como estaba justo antes del último cambio (es una reversión de
-  un paso: los routers creados después del snapshot no se borran al deshacer). El
-  intercambio solo tiene un segundo paso si el último cambio fue un guardado; tras
-  deshacer un borrado ya no queda nada que intercambiar, así que un segundo deshacer
-  responde `400` con «No hay cambios que deshacer» en lugar de un éxito vacío.
+- **Guardar / eliminar / deshacer**: cada cambio en `routers/` deja un snapshot en
+  `routers.bak/undo-<n>/`, así que el botón **Deshacer** repite paso a paso el último
+  cambio encadenado: se pueden deshacer varios (la pila guarda como máximo 10). Cada
+  snapshot es una foto completa de `routers/`, de modo que los routers creados después
+  del snapshot sí desaparecen al deshacer. La pestaña informa en todo momento de
+  cuántos deshaceres quedan. Con la pila agotada, `POST /routers/undo` responde `400`
+  con «No hay una versión anterior de los routers que deshacer» en lugar de un éxito
+  vacío; si lo que sobran son snapshots que ya coinciden con el estado actual, el aviso
+  es «No hay cambios que deshacer».
   Hay control de concurrencia (si otro proceso
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
   pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
@@ -499,10 +501,11 @@ is only a syntax check — this e2e run is the functional gate.
 
 `npm run e2e:renderer` adds the client half of the loop: `CLIENT_ROUTERS` is
 mounted in a `vm` sandbox (the same globals the canvas provides) and driven
-against the same real loopback server. Nine flows: undo without a prior
+against the same real loopback server. Ten flows: undo without a prior
 snapshot (400 + server reason), saving a new router (list and revision
 resync, `originalName` omitted), rename via save (`originalName` sent and the
-old router file retired, #146), undo of that rename, delete, a 412 delete that
+old router file retired, #146), undo of that rename, the undo marker following the
+snapshot stack until it runs out (#166), delete, a 412 delete that
 adopts the server's conflict payload, apply (role pins updated, `routersRevision`
 untouched per #102), a degraded apply (200 + warning shown as `warn`, #120), and
 apply with unsaved changes opening the confirmation modal (#119).
@@ -542,6 +545,29 @@ elimina el nuevo en el mismo paso. El servidor deja un sidecar `.last-rename`
 (sin extensión `.json`, así que invisible para el listado) en `routers.bak/`;
 un snapshot posterior lo limpia, de modo que nunca borra un fichero que él no
 creó.
+
+El historial de `routers/` es una pila acotada a 10 snapshots (issue #166). Cada
+nivel vive en `routers.bak/undo-<id>/` con su ficha `.meta` (`kind`, `timestamp` y la
+revisión de la carpeta que restaura) y, si el cambio fue un renombrado, su propio
+`.last-rename`; la copia plana que escribían las versiones anteriores directamente en
+`routers.bak/` se lee como el nivel más viejo y se deshace con la semántica de un solo
+paso de siempre, así que actualizar no pierde un backup existente. La pila no usa un
+fichero de índice: se deduce de listar el directorio, de modo que un nivel a medias
+cuesta como mucho un deshacer y nunca oculta el resto. `GET /routers` y cada mutación
+devuelven `undos` (cuántos deshaceres quedan), el botón **Deshacer** consume un nivel
+por pulsación y el marcador de la pestaña lo refleja; al agotarse la pila el endpoint
+responde `400`.
+
+EN: The `routers/` history is a stack bounded to 10 snapshots (issue #166). Each level
+lives in `routers.bak/undo-<id>/` with its own `.meta` record (`kind`, `timestamp` and
+the directory revision it restores) and, when the mutation was a rename, its own
+`.last-rename` sidecar; the flat backup older versions wrote straight into
+`routers.bak/` is read as the oldest level and undone with the original single-step
+semantics, so upgrading never strands an existing backup. The stack has no index file:
+it is derived by listing the directory, so a half-written level costs at most one undo
+step and can never hide the rest. `GET /routers` and every mutation return `undos` (how
+many undos remain), the **Undo** button pops one level per press and the tab marker
+follows it; once the stack runs out the endpoint replies `400`.
 
 EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
 (`routing.json`) and `POST /routers/undo` (`routers/`) reply `400` with a readable
@@ -748,10 +774,11 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se
 monta en un sandbox `vm` (con las mismas globales que provee el canvas) y se
-ejecuta contra el mismo servidor loopback real. Nueve flujos: deshacer sin
+ejecuta contra el mismo servidor loopback real. Diez flujos: deshacer sin
 versión previa (400 + motivo del servidor), guardar un router nuevo (resincroniza
 lista y revisión, sin `originalName`), renombrar vía guardado (`originalName`
-enviado y el fichero viejo retirado, #146), deshacer ese renombrado, borrar, un
+enviado y el fichero viejo retirado, #146), deshacer ese renombrado, el marcador
+de deshaceres siguiendo la pila de snapshots hasta agotarla (#166), borrar, un
 412 al borrar que adopta el payload de conflicto del servidor, aplicar (pines de
 roles actualizados, `routersRevision` intacto según #102), un apply degradado
 (200 + warning mostrado como `warn`, #120) y aplicar con cambios sin guardar

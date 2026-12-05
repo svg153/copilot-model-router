@@ -186,7 +186,13 @@ test("saveRouter con la revisi\u00f3n actual avanza y guarda snapshot para undo"
     const current = await routing.routersRevision();
     const next = await routing.saveRouter({ ...FAST_LANE, description: "v2" }, { baseRevision: current });
     assert.notEqual(next.revision, current);
-    const bak = JSON.parse(await readFile(join(routersBakDir, "fast-lane.json"), "utf8"));
+    // Issue #166: el snapshot ya no es el fichero plano del backup, sino el nivel mas
+    // nuevo de la pila (routers.bak/undo-<id>).
+    const top = (await routing.routersUndoStack())[0];
+    assert.equal(top.kind, "save");
+    assert.equal(top.revision, current);
+    assert.equal(next.undos, 1);
+    const bak = JSON.parse(await readFile(join(routersBakDir, `undo-${top.id}`, "fast-lane.json"), "utf8"));
     assert.equal(bak.description, "Rutas baratas para tareas mec\u00e1nicas.");
 });
 
@@ -210,7 +216,7 @@ test("undoRouters sin snapshot previo falla", async () => {
     await assert.rejects(() => routing.undoRouters(), /deshacer/);
 });
 
-test("undoRouters tras dos mutaciones consecutivas restaura el snapshot completo, no una reversión cambio a cambio", async () => {
+test("undoRouters repetido restaura cada snapshot de la pila, no una reversión cambio a cambio", async () => {
     // Estado inicial determinista: solo fast-lane, descripción conocida.
     await routing.saveRouter({ ...FAST_LANE, description: "base" });
     await routing.saveRouter({ ...FAST_LANE, description: "primera" });
@@ -220,20 +226,21 @@ test("undoRouters tras dos mutaciones consecutivas restaura el snapshot completo
     const undone = await routing.undoRouters();
     assert.deepEqual(undone.routers.map((router) => router.name), ["fast-lane"]);
     const onDisk = JSON.parse(await readFile(join(routersDir, "fast-lane.json"), "utf8"));
-    // El undo devuelve el snapshot entero: el estado guardado justo antes de
-    // la última mutación ("base"), no el estado previo a las dos mutaciones
-    // y tampoco una reversión cambio a cambio hasta él.
+    // El undo devuelve la foto entera del nivel mas nuevo: el estado guardado justo
+    // antes de la última mutación ("base"), no una reversión cambio a cambio.
     assert.equal(onDisk.description, "base");
+    // Queda un deshacer pendiente: el snapshot anterior a esa mutación.
+    assert.equal(undone.undos, 1);
 
-    // Intercambio: un segundo undo devuelve el estado que ya estaba presente
-    // antes del primero; no retrocede más pasos.
+    // Issue #166: un segundo undo retrocede un paso mas en el historial.
     const again = await routing.undoRouters();
     assert.equal(again.routers.length, 1);
+    assert.equal(again.undos, 0);
     const back = JSON.parse(await readFile(join(routersDir, "fast-lane.json"), "utf8"));
-    assert.equal(back.description, "primera");
+    assert.equal(back.description, "v2");
 });
 
-test("undoRouters tras delete→undo→undo: el segundo undo avisa en vez de devolver un éxito vacío (#118)", async () => {
+test("undoRouters tras delete→undo→undo: cada undo deshace un paso y el último informa (#118, #166)", async () => {
     // Estado determinista: dos routers presentes, sin backup residual.
     await rm(routersDir, { recursive: true, force: true });
     await rm(routersBakDir, { recursive: true, force: true });
@@ -246,17 +253,20 @@ test("undoRouters tras delete→undo→undo: el segundo undo avisa en vez de dev
     // Primer undo: restaura el fichero borrado (hay un cambio real).
     const undone = await routing.undoRouters();
     assert.deepEqual(undone.routers.map((r) => r.name).sort(), ["alfa", "beta"]);
+    // Queda el snapshot anterior a la creación de beta.
+    assert.equal(undone.undos, 1);
 
-    // Segundo undo: tras restaurar un borrado el backup restante es idéntico al
-    // estado actual, así que no queda nada que intercambiar. Debe informar de forma
-    // explícita (ClientError) en lugar de devolver un 200 de éxito vacío, como
-    // prometía la copia de #117.
+    // Segundo undo (#166): retrocede un paso mas, al estado previo a la creación de
+    // beta. Antes esto era imposible: el undo único se conformaba con un intercambio
+    // no-op o, peor, devolvía un 200 vacío (#118).
+    const again = await routing.undoRouters();
+    assert.deepEqual(again.routers.map((r) => r.name), ["alfa"]);
+    assert.equal(again.undos, 0);
+
+    // Pila agotada: se informa como ClientError (→ 400), nunca un éxito vacío.
     const err = await routing.undoRouters().catch((e) => e);
     assert.ok(err instanceof routing.ClientError);
-    assert.match(err.message, /No hay cambios que deshacer/);
-
-    // El directorio en disco no cambió: ambos routers siguen restaurados.
-    assert.deepEqual((await routing.loadRouters()).map((r) => r.name).sort(), ["alfa", "beta"]);
+    assert.match(err.message, /No hay una versión anterior/);
 
     // Deja el directorio limpio para los tests HTTP que siguen (comparten estado).
     await rm(routersDir, { recursive: true, force: true });
@@ -363,6 +373,8 @@ test("GET /routers expone routers y revisi\u00f3n", async () => {
     const body = await res.json();
     assert.equal(body.routers.length, 1);
     assert.match(String(body.revision), /^[0-9a-f]{16}$/);
+    // Issue #166: la respuesta expose cuantos deshaceres hay pendientes.
+    assert.ok(Number.isInteger(body.undos));
 });
 
 test("POST /routers/save valida y guarda v\u00eda HTTP", async () => {
