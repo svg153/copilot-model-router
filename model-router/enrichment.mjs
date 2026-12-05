@@ -57,6 +57,39 @@ export const SNAPSHOT_PAIR_DEADLINE_MS = 10000;
 /** A week matches the Action's cadence; the file changes slowly. */
 export const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * Issue #307: transient network failures used to fall straight through to the
+ * bundled catalog on the first error, so a momentary ECONNREFUSED/ETIMEDOUT cost
+ * a whole refresh cycle. A catalog fetch is now retried with exponential backoff
+ * (base * 2^attempt) — 1s, 2s, 4s for the defaults — but only for network-level
+ * errors. A 4xx/5xx response or a deadline/timeout abort is terminal: retrying
+ * those cannot help and would only push the pair past its shared deadline.
+ */
+export const SNAPSHOT_FETCH_RETRIES = 3;
+/** Base delay for the exponential backoff (retry 1 waits this, retry 2 waits 2x, ...). */
+export const SNAPSHOT_BACKOFF_BASE_MS = 1000;
+/**
+ * Jitter is off by default so the shipped budget is deterministic and easy to
+ * reason about; a caller may enable it to spread concurrent clients' retry waves.
+ */
+export const SNAPSHOT_BACKOFF_JITTER = false;
+
+/** Network-level errno/undici codes that indicate a retry could plausibly succeed. */
+const RETRYABLE_NETWORK_CODES = new Set([
+    "ECONNREFUSED",
+    "ETIMEDOUT",
+    "ECONNRESET",
+    "EAI_AGAIN",
+    "ENOTFOUND",
+    "ENOTCONN",
+    "EPIPE",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_SOCKET",
+    "UND_ERR_HEADERS_TIMEOUT",
+]);
+
 import { inferVendor as inferVendorShared } from "./vendor-hints.mjs";
 import { normalizeKey } from "./normalize.mjs";
 
@@ -382,16 +415,113 @@ function requestSignal(timeoutMs, shared) {
     return controller.signal;
 }
 
-async function fetchText(url, timeoutMs, deadline = null) {
+/**
+ * Issue #307: walks the error/cause chain (undici wraps a network failure as
+ * `TypeError: fetch failed` whose `cause` carries the real errno) and returns the
+ * first retryable code it finds, or null. An abort (TimeoutError/AbortError from a
+ * per-request timeout or the shared deadline) is deliberately NOT retryable: it
+ * means the budget is spent, not that the wire was momentarily down.
+ */
+function retryableNetworkCode(err) {
+    for (let e = err; e && typeof e === "object"; e = e.cause) {
+        if (typeof e.code === "string" && RETRYABLE_NETWORK_CODES.has(e.code)) return e.code;
+    }
+    return null;
+}
+
+function isRetryableFetchError(err) {
+    if (!err) return false;
+    if (retryableNetworkCode(err)) return true;
+    // A bare TypeError from fetch() with no abort signal in it is a network failure.
+    return err.name === "TypeError" && !/abort/i.test(String(err.message ?? ""));
+}
+
+/** Exponential backoff: base * 2^attempt, with optional decorrelated (full) jitter. */
+function backoffDelayMs(attempt, baseMs, jitter) {
+    const raw = baseMs * 2 ** attempt;
+    if (!jitter || raw <= 0) return raw;
+    return Math.max(1, Math.round(raw * (0.5 + Math.random() * 0.5)));
+}
+
+/**
+ * Waits `ms` unless a sleep implementation is injected (deterministic tests) or the
+ * shared deadline aborts first, in which case the wait is cut short so the pair
+ * never runs past its budget.
+ */
+async function waitBackoff(ms, sleepImpl, deadline) {
+    if (deadline?.aborted) return;
+    if (typeof sleepImpl === "function") {
+        await sleepImpl(ms, deadline);
+        return;
+    }
+    await new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        if (deadline) {
+            const stop = () => {
+                clearTimeout(timer);
+                resolve();
+            };
+            if (deadline.aborted) stop();
+            else deadline.addEventListener("abort", stop, { once: true });
+        }
+    });
+}
+
+/** Records each retry attempt so an operator can see a flaky catalog, not just the final fallback. */
+function logRetry({ url, attempt, retries, delayMs, reason }) {
+    const line = `[model-router] Retrying catalog fetch (${attempt}/${retries}) after transient error in ${delayMs}ms`;
     try {
-        const response = await fetch(url, {
+        console.warn(line, reason ? `(${reason})` : "");
+    } catch {
+        // A host that replaced console.warn must not lose the retry.
+    }
+}
+
+/** One fetch attempt: resolves to the body text, or a `{ retryable }` failure marker. */
+async function attemptFetchText(url, timeoutMs, deadline, fetchImpl) {
+    const doFetch = fetchImpl ?? globalThis.fetch;
+    try {
+        const response = await doFetch(url, {
             signal: requestSignal(timeoutMs, deadline),
             headers: { "user-agent": "copilot-model-router" },
         });
-        if (!response.ok) return null;
-        return await response.text();
-    } catch {
-        return null;
+        // 4xx/5xx is a definitive answer from the server, not a transient wire fault.
+        if (!response?.ok) return { text: null, retryable: false };
+        return { text: await response.text(), retryable: false };
+    } catch (err) {
+        return { text: null, retryable: isRetryableFetchError(err), reason: retryableNetworkCode(err) ?? err?.name };
+    }
+}
+
+/**
+ * Fetches a catalog resource, retrying transient network errors with exponential
+ * backoff (issue #307). `fetchImpl` and `sleepImpl` are injectable so tests drive
+ * the retry path deterministically, without real waits or real network access;
+ * when unset the defaults are the global fetch and a real timer. On the final
+ * failure — retries exhausted, or a non-retryable error — it returns null, which is
+ * the existing graceful-degradation signal the callers already handle.
+ */
+async function fetchText(url, timeoutMs, deadline = null, opts = {}) {
+    const {
+        fetchImpl = null,
+        sleepImpl = null,
+        retries = SNAPSHOT_FETCH_RETRIES,
+        backoffBaseMs = SNAPSHOT_BACKOFF_BASE_MS,
+        jitter = SNAPSHOT_BACKOFF_JITTER,
+        onRetry = null,
+    } = opts;
+    let attempt = 0;
+    for (;;) {
+        const result = await attemptFetchText(url, timeoutMs, deadline, fetchImpl);
+        if (result.text !== null) return result.text;
+        const canRetry = result.retryable && attempt < retries && !deadline?.aborted;
+        if (!canRetry) return null;
+        const delayMs = backoffDelayMs(attempt, backoffBaseMs, jitter);
+        const info = { url, attempt: attempt + 1, retries, delayMs, reason: result.reason };
+        if (typeof onRetry === "function") onRetry(info);
+        else logRetry(info);
+        await waitBackoff(delayMs, sleepImpl, deadline);
+        attempt += 1;
     }
 }
 
@@ -439,7 +569,16 @@ export async function fetchVerifiedSnapshot({
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
     onFallback = null,
     onVerified = null,
+    // Issue #307: retry budget for transient network faults. fetchImpl/sleepImpl are
+    // injectable so tests exercise the retry path without real waits or real network.
+    retries = SNAPSHOT_FETCH_RETRIES,
+    backoffBaseMs = SNAPSHOT_BACKOFF_BASE_MS,
+    jitter = SNAPSHOT_BACKOFF_JITTER,
+    fetchImpl = null,
+    sleepImpl = null,
+    onRetry = null,
 } = {}) {
+    const retryOpts = { fetchImpl, sleepImpl, retries, backoffBaseMs, jitter, onRetry };
     const deadline = new AbortController();
     // Ref'd on purpose: while the pair is outstanding there genuinely is work to
     // wait for, and the timer is cleared in the finally below as soon as both
@@ -455,8 +594,8 @@ export async function fetchVerifiedSnapshot({
     let snapshotText;
     try {
         const [manifestResult, snapshotResult] = await Promise.allSettled([
-            fetchText(manifestUrl, timeoutMs, deadline.signal),
-            fetchText(snapshotUrl, timeoutMs, deadline.signal),
+            fetchText(manifestUrl, timeoutMs, deadline.signal, retryOpts),
+            fetchText(snapshotUrl, timeoutMs, deadline.signal, retryOpts),
         ]);
         manifestText = manifestResult.status === "fulfilled" ? manifestResult.value : null;
         snapshotText = snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
@@ -568,6 +707,14 @@ export async function loadEnrichment({
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
     onFallback = null,
+    // Issue #307: forwarded to fetchVerifiedSnapshot so a caller (or a test) can tune
+    // or disable the retry budget and inject fetchImpl/sleepImpl.
+    retries = SNAPSHOT_FETCH_RETRIES,
+    backoffBaseMs = SNAPSHOT_BACKOFF_BASE_MS,
+    jitter = SNAPSHOT_BACKOFF_JITTER,
+    fetchImpl = null,
+    sleepImpl = null,
+    onRetry = null,
 } = {}) {
     if (cache && !force) return cache;
 
@@ -592,6 +739,12 @@ export async function loadEnrichment({
             manifestPin: pin,
             timeoutMs,
             deadlineMs,
+            retries,
+            backoffBaseMs,
+            jitter,
+            fetchImpl,
+            sleepImpl,
+            onRetry,
             // fetchVerifiedSnapshot already wrote the warning line; this only records
             // the cause on the result and forwards it to the host hook.
             onFallback: (info) => {

@@ -16,6 +16,8 @@ import {
     SNAPSHOT_FETCH_TIMEOUT_MS,
     SNAPSHOT_PAIR_DEADLINE_MS,
     SNAPSHOT_TTL_MS,
+    SNAPSHOT_FETCH_RETRIES,
+    SNAPSHOT_BACKOFF_BASE_MS,
 } from "../enrichment.mjs";
 import { inferVendor, VENDOR_HINTS } from "../vendor-hints.mjs";
 
@@ -1045,5 +1047,200 @@ test('#292 every fallback reason is a non-empty distinct sentence', () => {
     for (const value of values) {
         assert.match(value, /^[a-z]/, 'reasons read as a clause inside the warning line');
     }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #307 - transient catalog fetch failures are retried with exponential
+// backoff before the caller falls back to the bundled catalog. fetchImpl and
+// sleepImpl are injected so the retry path is exercised without real network
+// access and without real waits.
+// ---------------------------------------------------------------------------
+
+// Builds a fetchImpl that routes by URL through a per-URL script. A script is an
+// array of actions; the Nth call runs the Nth action (the last one repeats). An
+// action is either a response-shaped object, or a function that throws.
+function scriptedFetch(script) {
+    const attempts = {};
+    const impl = async (url) => {
+        const key = String(url);
+        const actions = script[key];
+        if (!actions) throw new Error('unexpected fetch: ' + key);
+        const index = attempts[key] = (attempts[key] ?? 0) + 1;
+        const action = actions[Math.min(index - 1, actions.length - 1)];
+        if (typeof action === 'function') return action(index, key);
+        return action;
+    };
+    impl.attempts = (url) => attempts[String(url)] ?? 0;
+    return impl;
+}
+
+// A transient network fault shaped like undici's (TypeError whose cause carries the
+// errno code), which is what real ECONNREFUSED/ETIMEDOUT look like at runtime.
+function transient(code = 'ECONNREFUSED') {
+    return () => {
+        const err = new TypeError('fetch failed');
+        err.cause = Object.assign(new Error(code), { code });
+        throw err;
+    };
+}
+
+// Records the backoff delays instead of waiting on them, so tests run instantly.
+function sleepRecorder() {
+    const delays = [];
+    const impl = async (ms) => {
+        delays.push(ms);
+    };
+    impl.delays = delays;
+    return impl;
+}
+
+const SNAP_BODY = (label = 'GPT-6 Luna') => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label } } };
+    return JSON.stringify(snapshot) + '\n';
+};
+
+test('#307 a transient failure is retried and the snapshot is accepted after it clears', async () => {
+    const snapshotText = SNAP_BODY();
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient(), transient(), { ok: true, text: async () => snapshotText }],
+    });
+    const result = await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.ok(result, 'a snapshot that succeeds after retries must be returned');
+    assert.equal(result.models.gpt6luna.label, 'GPT-6 Luna');
+    assert.equal(fetchImpl.attempts(SNAP_URL), 3, 'two failures then a success is three attempts');
+    assert.deepEqual(sleep.delays, [1000, 2000], 'the backoff grows 1s then 2s before the retry');
+});
+
+test('#307 retries are exhausted and the caller still degrades to null (never throws)', async () => {
+    const snapshotText = SNAP_BODY();
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient()],
+    });
+    const result = await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.equal(result, null, 'an all-transient snapshot fetch must degrade to the fallback path');
+    assert.equal(fetchImpl.attempts(SNAP_URL), SNAPSHOT_FETCH_RETRIES + 1, 'initial attempt plus the retries');
+    assert.deepEqual(sleep.delays, [1000, 2000, 4000], 'the full exponential schedule runs once per retry');
+});
+
+test('#307 a 4xx/5xx response is terminal and is not retried', async () => {
+    const snapshotText = SNAP_BODY();
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [{ ok: false, status: 503, text: async () => '' }],
+    });
+    const result = await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.equal(result, null);
+    assert.equal(fetchImpl.attempts(SNAP_URL), 1, 'a server answer is not a transient wire fault');
+    assert.deepEqual(sleep.delays, [], 'no backoff is spent on a non-retryable status');
+});
+
+test('#307 the backoff grows exponentially with the configured base and retries', async () => {
+    const snapshotText = SNAP_BODY();
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient()],
+    });
+    await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        retries: 4,
+        backoffBaseMs: 100,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.deepEqual(sleep.delays, [100, 200, 400, 800], 'base * 2^attempt across the retry budget');
+    for (let i = 1; i < sleep.delays.length; i += 1) {
+        assert.ok(sleep.delays[i] > sleep.delays[i - 1], 'delays strictly increase');
+    }
+});
+
+test('#307 optional jitter stays inside the exponential budget', async () => {
+    const snapshotText = SNAP_BODY();
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient()],
+    });
+    await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        retries: 3,
+        backoffBaseMs: 1000,
+        jitter: true,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.equal(sleep.delays.length, 3);
+    sleep.delays.forEach((ms, attempt) => {
+        const raw = 1000 * 2 ** attempt;
+        assert.ok(ms >= 1 && ms <= raw, `jittered delay ${ms} stays within (0, ${raw}]`);
+    });
+});
+
+test('#307 the onRetry hook reports the attempt number for each retry', async () => {
+    const snapshotText = SNAP_BODY();
+    const retries = [];
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient(), transient(), { ok: true, text: async () => snapshotText }],
+    });
+    await fetchVerifiedSnapshot({
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        fetchImpl,
+        sleepImpl: async () => {},
+        onRetry: (info) => retries.push(info),
+    });
+    assert.equal(retries.length, 2, 'one report per retry');
+    assert.deepEqual(retries.map((r) => r.attempt), [1, 2], 'attempt numbers ascend from 1');
+    assert.ok(retries.every((r) => r.reason === 'ECONNREFUSED'), 'the transient cause is reported');
+});
+
+test('#307 loadEnrichment retries a flaky catalog and still serves the verified snapshot', async () => {
+    resetEnrichmentCache();
+    const snapshotText = SNAP_BODY('Retried');
+    const sleep = sleepRecorder();
+    const fetchImpl = scriptedFetch({
+        [MANI_URL]: [{ ok: true, text: async () => manifestDeclaring(sha256Hex(snapshotText)) }],
+        [SNAP_URL]: [transient('ETIMEDOUT'), { ok: true, text: async () => snapshotText }],
+    });
+    const enrichment = await loadEnrichment({
+        force: true,
+        snapshotUrl: SNAP_URL,
+        manifestUrl: MANI_URL,
+        manifestPin: null,
+        fetchImpl,
+        sleepImpl: sleep,
+    });
+    assert.equal(enrichment.integrity, 'verified', 'a retry that clears must land as a verified refresh');
+    assert.equal(enrichment.snapshotInfo.fallbackReason, null);
+    assert.deepEqual(sleep.delays, [1000], 'one retry, one backoff step');
+    resetEnrichmentCache();
+});
+
+test('#307 the exported retry budget is a sane default', () => {
+    assert.ok(SNAPSHOT_FETCH_RETRIES >= 1, 'there must be at least one retry');
+    assert.ok(SNAPSHOT_BACKOFF_BASE_MS > 0, 'the backoff must wait a finite amount');
 });
 
