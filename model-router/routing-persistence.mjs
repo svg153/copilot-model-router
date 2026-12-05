@@ -405,7 +405,11 @@ async function restoreLevel(level) {
 }
 
 function routerConflictError(current, routers) {
-    const error = new ClientError("Otra ventana guardó cambios en los routers antes que tú.");
+    // Issue #182: honest wording. The revision check reads the on-disk fingerprint,
+    // so another process's *completed* write is normally detected; what is NOT
+    // guaranteed is detection of two writers interleaving inside the check-then-write
+    // window across separate processes (see the serialisation note below).
+    const error = new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).");
     error.status = 412;
     error.routers = routers;
     error.revision = current;
@@ -421,6 +425,20 @@ function routerConflictError(current, routers) {
 // runs through one promise-chain mutex, so the revision check and the write that
 // follows it are one indivisible step against other in-process mutations: among
 // concurrent writers sharing a baseRevision exactly one wins and the rest get 412.
+//
+// LIMITATION (issue #182, documented instead of locked): `withRoutersLock` is a
+// JavaScript promise chain, so it serialises mutations of THIS process only. Each
+// open canvas instance boots its own loopback server (extension.mjs keeps one
+// `servers` entry per instanceId), and every instance points at the same
+// ROUTERS_DIR. Two separate processes carrying the same baseRevision can both
+// pass the revision check inside the read-then-write window between
+// `routersRevision()` and the write, and the second silently overwrites the
+// first: the 412 is best-effort across processes. The same applies to
+// `reconcileRoutersUnlocked()`, which settles rename journals found on disk even
+// when another process wrote them mid-operation. A cross-process lock file was
+// deliberately NOT added: no reproducible two-process clobber test exists that a
+// lock would make deterministic, and a stale-lock failure mode would be worse
+// than the narrow race it closes.
 //
 // A rename used to be "write the new file, then unlink the old one": between the
 // two a window existed where both routers were visible, and a crash inside it

@@ -517,12 +517,17 @@ export async function startServer(deps) {
                 // Optimistic concurrency: a canvas that knew the file when it
                 // opened sends that fingerprint back. If the disk moved on
                 // (another window saved), refuse instead of overwriting blind.
+                // Issue #182: this check is only fully reliable against writers in
+                // THIS process; each canvas instance runs its own loopback server
+                // over the same artifacts directory, so concurrent cross-process
+                // writes inside the read-then-write window are best-effort, not
+                // guaranteed (documented limitation, see routing-persistence.mjs).
                 const baseRevision = typeof body?.baseRevision === "string" ? body.baseRevision : "";
                 if (baseRevision) {
                     const current = await routingRevision();
                     if (current !== baseRevision) {
                         sendJson(res, 412, {
-                            error: "Otra ventana guardó cambios antes que tú.",
+                            error: "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).",
                             conflict: true,
                             routing: await loadRouting(),
                             revision: current,

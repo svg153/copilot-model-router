@@ -75,9 +75,15 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   con «No hay una versión anterior de los routers que deshacer» en lugar de un éxito
   vacío; si lo que sobran son snapshots que ya coinciden con el estado actual, el aviso
   es «No hay cambios que deshacer».
-  Hay control de concurrencia (si otro proceso
-  cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
-  pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
+  Hay control de concurrencia: si los routers
+  cambiaron desde la revisión que conocías, el guardado se rechaza con un 412 en vez
+  de pisar el cambio ajeno. Ojo con el alcance: la serialización de escrituras es
+  **por proceso** (un mutex de promesas, #167), así que el 412 es exacto entre
+  escrituras concurrentes del mismo proceso, pero **de mejor esfuerzo entre procesos
+  distintos** — cada ventana del canvas arranca su propio servidor loopback sobre el
+  mismo `routers/`, y dos ventanas pueden solapar su comprobación y su escritura sin
+  que salte el conflicto (límite documentado en #182; ver
+  *Seguridad del servidor loopback*). El `baseRevision` que se envía es siempre la revisión de
   `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
 - **Aplicar router**: el botón *Aplicar router* traduce las rutas del router a
   pines por rol de `routing.json` (orquestar/planificar/ejecutar/verificar) usando
@@ -702,6 +708,35 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   `routers/` (un `.json` por router; no existe un `routers.json` consolidado) y
   reset/undo solo cambian si la petición hace eco del token por instancia
   (`X-Router-Token`) que el HTML del canvas recibe en `BOOT.routerToken`.
+- **Alcance del 412 de concurrencia optimista (issue #182)**: las mutaciones de
+  `routing.json` y de `routers/` se serializan con un mutex de promesas **dentro de
+  cada proceso** del servidor (#167): dos escrituras concurrentes del mismo proceso
+  con la misma `baseRevision` nunca se pisan, exactamente una gana y el resto recibe
+  412. **No existe lock file entre procesos**: cada ventana del canvas arranca su
+  propio servidor loopback apuntando al mismo directorio de artefactos, así que dos
+  procesos distintos pueden pasar ambos la comprobación de revisión dentro de la
+  ventana leer-escribir y el segundo puede pisar al primero sin 412. La protección
+  cross-process es de mejor esfuerzo (se detecta lo que ya estaba en disco cuando se
+  comprueba la revisión, no lo que se cruza justo después). Se documenta en lugar de
+  bloquearse con un fichero de lock porque no hay ningún test de dos procesos que
+  demuestre una pisada reproducible, y un lock obsoleto (proceso matado sin limpiar)
+  añadiría un fallo nuevo peor que la carrera estrecha que cerraría. El mismo alcance
+  tiene `reconcileRouters()`, que liquida journals de renombrado escritos por otro
+  proceso a mitad de operación.
+  EN: scope of the optimistic-concurrency 412 (issue #182). Mutations of
+  `routing.json` and `routers/` are serialised by a promise mutex **within each
+  server process** (#167): two concurrent writes with the same `baseRevision` in one
+  process can never clobber — exactly one lands, the rest get 412. There is **no
+  cross-process lock file**: every open canvas instance boots its own loopback server
+  over the same artifacts directory, so two separate processes can both pass the
+  revision check inside the read-then-write window and the second can silently
+  overwrite the first. Cross-process protection is best-effort (a write already on
+  disk when the revision is read is detected; one that lands just after the check is
+  not). This is documented rather than locked with a file because no two-process test
+  demonstrates a reproducible clobber, and a stale lock (a process killed before
+  cleanup) would add a worse failure mode than the narrow race it would close. The
+  same scope applies to `reconcileRouters()`, which settles rename journals another
+  process wrote mid-operation.
 - **`Cache-Control: no-store` en todas las respuestas GET/SSE dinámicas**
   (`/routing`, `/routers`, `/catalog`, `/data`, `/defaults`, `/events`, el HTML y
   los errores JSON): los datos de enrutado no quedan en cachés del webview ni de
