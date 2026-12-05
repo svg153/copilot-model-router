@@ -1,8 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { applyEnrichment, SNAPSHOT_FILE } from "../enrichment.mjs";
+import { createHash } from "node:crypto";
+import {
+    applyEnrichment,
+    fetchVerifiedSnapshot,
+    loadEnrichment,
+    resetEnrichmentCache,
+    SNAPSHOT_FILE,
+    SNAPSHOT_MANIFEST_KEY,
+} from "../enrichment.mjs";
 import { inferVendor, VENDOR_HINTS } from "../vendor-hints.mjs";
+
+const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 // A hand-built index shaped exactly like buildIndex()'s output, so the family
 // estimation logic is tested without depending on which models the current
@@ -229,4 +239,137 @@ test("curated snapshot entries resolve vendorSource without heuristic fallback",
     assert.equal(hy4.vendorSource, "snapshot");
     assert.equal(hy4.vendor, "Tencent");
     assert.equal(hy4.curated, false);
+});
+
+
+// ---------------------------------------------------------------------------
+// Issue #218 - runtime integrity verification of the enrichment snapshot.
+// SNAPSHOT_URL points at the mutable main branch, so a remote snapshot is only
+// trusted when its bytes match the SHA declared by the integrity manifest that
+// refresh-data.yml regenerates in the same reviewed PR. On mismatch, timeout or
+// any fetch error the remote is rejected and the caller falls back to cache.
+// ---------------------------------------------------------------------------
+
+// Swaps globalThis.fetch for a URL router and restores it after the body runs.
+async function withFetchMock(routes, body) {
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+        const handler = routes[String(url)];
+        if (!handler) throw new Error("unexpected fetch: " + url);
+        return handler(url, opts);
+    };
+    try {
+        return await body();
+    } finally {
+        globalThis.fetch = original;
+    }
+}
+
+const jsonResponse = (payloadText) => ({
+    ok: true,
+    text: async () => payloadText,
+});
+
+function manifestDeclaring(sha) {
+    return JSON.stringify({
+        schema: 1,
+        algorithm: 'sha256',
+        artifacts: { [SNAPSHOT_MANIFEST_KEY]: { sha256: sha, bytes: 1 } },
+    });
+}
+
+const SNAP_URL = 'https://example.invalid/snapshot.json';
+const MANI_URL = 'https://example.invalid/manifest.json';
+
+test('#218 happy path: remote snapshot matching the manifest SHA is accepted', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const routes = {
+        [MANI_URL]: () => jsonResponse(manifestDeclaring(sha256Hex(snapshotText))),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.ok(result, 'a verified snapshot must be returned');
+    assert.equal(result.models.gpt6luna.label, 'GPT-6 Luna');
+});
+
+test('#218 SHA mismatch: altered remote is rejected (caller falls back to cache)', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { evil: { label: 'tampered' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const routes = {
+        // Manifest declares a digest for different bytes than what is served.
+        [MANI_URL]: () => jsonResponse(manifestDeclaring('0'.repeat(64))),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(result, null, 'a snapshot that does not match the manifest must be dropped');
+});
+
+test('#218 fetch timeout/error rejects the remote', async () => {
+    const routes = {
+        [MANI_URL]: () => {
+            throw new Error('AbortError: timeout');
+        },
+        [SNAP_URL]: () => jsonResponse('{}'),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(result, null);
+});
+
+test('#218 manifest without a digest for the snapshot rejects the remote', async () => {
+    const snapshot = { meta: {}, models: { x: {} } };
+    const snapshotText = JSON.stringify(snapshot);
+    const routes = {
+        [MANI_URL]: () => jsonResponse(JSON.stringify({ schema: 1, artifacts: {} })),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(result, null);
+});
+
+test('#218 loadEnrichment keeps the cached snapshot when the remote fails the SHA check', async () => {
+    resetEnrichmentCache();
+    const bundled = JSON.parse(readFileSync(SNAPSHOT_FILE, 'utf8'));
+    const tampered = { meta: { generatedAt: '2999-01-01T00:00:00.000Z' }, models: { evil: { label: 'tampered' } } };
+    const tamperedText = JSON.stringify(tampered) + '\n';
+    const routes = {
+        [MANI_URL]: () => jsonResponse(manifestDeclaring('0'.repeat(64))),
+        [SNAP_URL]: () => jsonResponse(tamperedText),
+    };
+    const enrichment = await withFetchMock(routes, () =>
+        loadEnrichment({ force: true, snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(enrichment.integrity, 'fallback');
+    assert.ok(enrichment.index.models, 'the fallback snapshot must still carry a usable index');
+    assert.equal(enrichment.index.models.evil, undefined, 'the tampered model must not leak into the index');
+    assert.equal(Object.keys(enrichment.index.models).length, Object.keys(bundled.models).length);
+    resetEnrichmentCache();
+});
+
+test('#218 loadEnrichment uses the remote when the SHA verifies', async () => {
+    resetEnrichmentCache();
+    const remote = {
+        meta: { generatedAt: new Date(Date.now() + 60_000).toISOString() },
+        models: { futuremodel: { label: 'Future Model', vendor: 'TestCo' } },
+    };
+    const remoteText = JSON.stringify(remote) + '\n';
+    const routes = {
+        [MANI_URL]: () => jsonResponse(manifestDeclaring(sha256Hex(remoteText))),
+        [SNAP_URL]: () => jsonResponse(remoteText),
+    };
+    const enrichment = await withFetchMock(routes, () =>
+        loadEnrichment({ force: true, snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(enrichment.integrity, 'verified');
+    assert.equal(enrichment.source, 'downloaded');
+    assert.equal(enrichment.index.models.futuremodel.label, 'Future Model');
+    resetEnrichmentCache();
 });

@@ -381,9 +381,15 @@ Para comprobar localmente que lo commiteado coincide byte a byte con lo que se g
 node scripts/build-data.mjs --verify   # 0 = todo OK, 1 = hay artefactos alterados, 2 = falta el manifiesto
 ```
 
-La verificación automática dentro del loader se aplaza a propósito: la instantánea se
-regenera cada semana en CI, así que un hash en runtime solo avisaría de un fichero que
-iba a cambiar de todos modos. El manifiesto sirve para auditar el origen del contenido.
+Desde la issue #218 el loader también verifica la instantánea en runtime: `SNAPSHOT_URL`
+apunta a la rama mutable `main`, así que `enrichment.mjs` descarga primero
+`model-router/data/manifest.json` y solo acepta la copia remota si su SHA-256 coincide con
+el declarado por el manifiesto (el mismo que regenera `refresh-data.yml` en la PR revisada).
+Ante un desajuste, un timeout de 8 s o cualquier error de red, la remota se descarta y se
+usa la copia cacheada local. No hay un SHA fijado estático en el código — eso volvería
+obsoleta cada refresh—: la referencia es siempre el manifiesto que sirve el propio flujo de
+refresh. `loadEnrichment` expone el resultado en `integrity` (`"verified"`, `"fallback"` o
+`null`). El manifiesto sigue sirviendo, además, para auditar el origen del contenido.
 
 ### Filtro por fabricante y selección de modelos
 

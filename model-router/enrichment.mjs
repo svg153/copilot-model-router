@@ -12,16 +12,29 @@
 //   3. heuristics on the model id (for a model newer than the snapshot)
 
 import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const SNAPSHOT_FILE = join(HERE, "data", "models-enriched.json");
+export const MANIFEST_FILE = join(HERE, "data", "manifest.json");
 
 /** Repo the weekly Action pushes the snapshot to. */
 export const SNAPSHOT_REPO = "svg153/copilot-model-router";
 export const SNAPSHOT_URL = `https://raw.githubusercontent.com/${SNAPSHOT_REPO}/main/model-router/data/models-enriched.json`;
+// Issue #218: the integrity manifest the refresh-data.yml flow regenerates in the
+// same reviewed PR as the snapshot. At runtime we verify the served snapshot
+// against the SHA this manifest declares, so unreviewed content that never
+// passed the workflow cannot be trusted.
+export const MANIFEST_URL = `https://raw.githubusercontent.com/${SNAPSHOT_REPO}/main/model-router/data/manifest.json`;
+
+/** Manifest key under which build-data.mjs records the snapshot's own digest. */
+export const SNAPSHOT_MANIFEST_KEY = "model-router/data/models-enriched.json";
+
+/** Remote fetch budget for the snapshot and its manifest (issue #218). */
+export const SNAPSHOT_FETCH_TIMEOUT_MS = 8000;
 
 /** A week matches the Action's cadence; the file changes slowly. */
 export const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -240,14 +253,64 @@ async function readJson(file) {
     }
 }
 
-async function fetchSnapshot(url, timeoutMs = 8000) {
+const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+async function fetchText(url, timeoutMs) {
     try {
         const response = await fetch(url, {
             signal: AbortSignal.timeout(timeoutMs),
             headers: { "user-agent": "copilot-model-router" },
         });
         if (!response.ok) return null;
-        const parsed = await response.json();
+        return await response.text();
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Downloads the snapshot only if it matches the integrity manifest.
+ *
+ * Issue #218: SNAPSHOT_URL points at the mutable `main` branch, so anything
+ * pushed there (accidentally or maliciously) would otherwise reach the panel
+ * unverified. The refresh-data.yml workflow regenerates `manifest.json` in the
+ * same reviewed PR as the snapshot and runs `build-data.mjs --verify` before the
+ * PR opens, so the manifest is the trusted statement of what the snapshot bytes
+ * should hash to. We fetch the manifest first, then hash the served snapshot,
+ * and return nothing unless they agree — the caller keeps the local cached copy.
+ *
+ * There is deliberately no static SHA pin: the snapshot changes every refresh, and
+ * a fixed pin would reject every legitimate update. Any fetch error, timeout, or
+ * digest mismatch returns null so the caller falls back to the cached snapshot.
+ */
+export async function fetchVerifiedSnapshot({
+    snapshotUrl = SNAPSHOT_URL,
+    manifestUrl = MANIFEST_URL,
+    manifestKey = SNAPSHOT_MANIFEST_KEY,
+    timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
+} = {}) {
+    const manifestText = await fetchText(manifestUrl, timeoutMs);
+    if (!manifestText) return null;
+    let manifest;
+    try {
+        manifest = JSON.parse(manifestText);
+    } catch {
+        return null;
+    }
+    const expected = manifest?.artifacts?.[manifestKey]?.sha256;
+    if (typeof expected !== "string" || !expected) return null;
+
+    const snapshotText = await fetchText(snapshotUrl, timeoutMs);
+    if (!snapshotText) return null;
+    // build-data.mjs records the digest of the file as committed, which carries a
+    // trailing newline; raw.githubusercontent serves those exact bytes, so we hash
+    // the body as-is and accept a missing trailing newline for robustness.
+    const digest = sha256Hex(snapshotText);
+    const ok = digest === expected || sha256Hex(snapshotText.replace(/\n$/, "")) === expected;
+    if (!ok) return null;
+
+    try {
+        const parsed = JSON.parse(snapshotText);
         return parsed?.models ? parsed : null;
     } catch {
         return null;
@@ -269,17 +332,32 @@ function newest(candidates) {
 /**
  * Loads the snapshot, refreshing from GitHub when the copy on hand is older than
  * the TTL. Never throws: a panel with stale data beats a panel that fails.
+ *
+ * Issue #218: a remote refresh is only trusted when its bytes match the SHA
+ * declared by the integrity manifest (see fetchVerifiedSnapshot). On a mismatch,
+ * timeout, or any fetch error the remote content is discarded and the locally
+ * cached snapshot is used instead. `integrity` reports the outcome:
+ *   "verified"  the remote snapshot passed the manifest check and is being used
+ *   "fallback"  a refresh was attempted but the remote was rejected/unavailable
+ *   null        no refresh was needed (the local copy is fresh enough)
  */
-export async function loadEnrichment({ force = false, cacheFile = null } = {}) {
+export async function loadEnrichment({
+    force = false,
+    cacheFile = null,
+    snapshotUrl = SNAPSHOT_URL,
+    manifestUrl = MANIFEST_URL,
+} = {}) {
     if (cache && !force) return cache;
 
     const bundled = await readJson(SNAPSHOT_FILE);
     const downloaded = cacheFile ? await readJson(cacheFile) : null;
     let snapshot = newest([bundled, downloaded]) ?? bundled;
 
+    let integrity = null;
     const age = Date.now() - Date.parse(snapshot?.meta?.generatedAt ?? 0);
     if (force || !Number.isFinite(age) || age > SNAPSHOT_TTL_MS) {
-        const remote = await fetchSnapshot(SNAPSHOT_URL);
+        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl });
+        integrity = remote ? "verified" : "fallback";
         const better = newest([snapshot, remote]);
         if (better && better !== snapshot) {
             snapshot = better;
@@ -299,6 +377,7 @@ export async function loadEnrichment({ force = false, cacheFile = null } = {}) {
         meta: snapshot?.meta ?? null,
         snapshot,
         source: snapshot && snapshot === bundled ? "bundled" : snapshot ? "downloaded" : "none",
+        integrity,
     };
     return cache;
 }
