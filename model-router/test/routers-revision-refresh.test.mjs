@@ -244,3 +244,101 @@ test("con el refresh correcto sí se sincronizan routers y routersRevision", asy
     assert.equal(client.routersRevision, routers);
     assert.ok(client.sandbox.routers.some((router) => router.name === "fast-lane"));
 });
+
+// Issue #121: POST /routers/save devuelve {router, revision}; si el refresco
+// de la lista falla, esa respuesta canónica debe insertar/actualizar la
+// entrada local en vez de dejar la lista desincronizada.
+test("save con refresh caído inserta el router devuelto por la respuesta en la lista", async () => {
+    await rm(routing.ROUTERS_DIR, { recursive: true, force: true });
+    await routing.saveRouter(FAST_LANE);
+    const { routers } = await serverRevisions();
+
+    const client = mountRoutersClient({
+        refreshMode: "throw",
+        routers: [JSON.parse(JSON.stringify(FAST_LANE))],
+        routersRevision: routers,
+    });
+    client.setDraft({
+        name: "alfa-nuevo",
+        displayName: "Alfa",
+        description: "",
+        switching: "auto",
+        routes: [{ name: "rapid", models: "custom/flash", effort: "low", when: "", guidance: "", enforcement: "preferred" }],
+    });
+    await client.doSaveRouter(null);
+
+    // El router recién guardado aparece en la lista pese al refresh fallido,
+    // insertado en orden alfabético (igual que GET /routers por fichero).
+    assert.deepEqual(client.sandbox.routers.map((router) => router.name), ["alfa-nuevo", "fast-lane"]);
+    const inserted = client.sandbox.routers[0];
+    assert.equal(inserted.displayName, "Alfa");
+    assert.equal(inserted.switching, "auto");
+    assert.deepEqual(inserted.routes[0].models, ["custom/flash"]);
+    // El guardado se muestra como éxito con el aviso de refresco, no como error.
+    assert.match(client.status, /guardado/i);
+    assert.match(client.status, /no se pudo refrescar/i);
+    assert.doesNotMatch(client.status, /No se pudo guardar/i);
+    assert.equal(client.tone, "warn");
+    // Y la lista local coincide con lo que hay en disco.
+    const onDisk = JSON.parse(await readFile(join(routing.ROUTERS_DIR, "alfa-nuevo.json"), "utf8"));
+    assert.deepEqual(inserted, onDisk);
+});
+
+test("save con refresh dudoso actualiza la entrada editada en lugar de dejar la vieja", async () => {
+    await rm(routing.ROUTERS_DIR, { recursive: true, force: true });
+    await routing.saveRouter(FAST_LANE);
+    const { routers } = await serverRevisions();
+
+    const stale = JSON.parse(JSON.stringify(FAST_LANE));
+    stale.displayName = "Nombre obsoleto";
+    const client = mountRoutersClient({ refreshMode: "dud", routers: [stale], routersRevision: routers });
+    client.setDraft({
+        name: "fast-lane",
+        displayName: "Fast lane",
+        description: "nueva descripción",
+        switching: "manual",
+        routes: [
+            { name: "cheap-docs", models: "custom/flash", effort: "low", when: "documentación", guidance: "", enforcement: "preferred" },
+            { name: "planning", models: "custom/think", effort: "", when: "", guidance: "", enforcement: "required" }
+        ],
+    });
+    await client.doSaveRouter("fast-lane");
+
+    // Ni duplicado ni obsoleto: la respuesta del save reemplaza la entrada.
+    assert.equal(client.sandbox.routers.length, 1);
+    const entry = client.sandbox.routers[0];
+    assert.equal(entry.displayName, "Fast lane");
+    assert.equal(entry.description, "nueva descripción");
+    assert.equal(entry.switching, "manual");
+    assert.equal(entry.routes.length, 2);
+    assert.equal(entry.routes[1].enforcement, "required");
+    // La revisión avanza con la respuesta del save, fiable aunque el refresh falle.
+    const afterSave = await serverRevisions();
+    assert.equal(client.routersRevision, afterSave.routers);
+    assert.match(client.status, /no se pudo refrescar/i);
+});
+
+test("save con refresh correcto no duplica: la lista viene del servidor", async () => {
+    await rm(routing.ROUTERS_DIR, { recursive: true, force: true });
+    await routing.saveRouter(FAST_LANE);
+    const { routers } = await serverRevisions();
+
+    const client = mountRoutersClient({
+        refreshMode: "ok",
+        routers: [JSON.parse(JSON.stringify(FAST_LANE))],
+        routersRevision: routers,
+    });
+    client.setDraft({
+        name: "otra-ronda",
+        displayName: "",
+        description: "",
+        switching: "manual",
+        routes: [{ name: "base", models: "custom/flash", effort: "", when: "", guidance: "", enforcement: "preferred" }],
+    });
+    await client.doSaveRouter(null);
+
+    assert.equal(client.sandbox.routers.filter((router) => router.name === "otra-ronda").length, 1);
+    assert.equal(client.sandbox.routers.length, 2);
+    assert.equal(client.tone, "ok");
+    assert.doesNotMatch(client.status, /no se pudo refrescar/i);
+});

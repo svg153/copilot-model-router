@@ -110,6 +110,33 @@ function adoptRoutersConflict(payload) {
   renderRouters();
 }
 
+// Issue #121: /routers/save responde con el documento canónico que acaba de
+// escribir. Si el refresco posterior falla, la lista quedaba desincronizada:
+// un router nuevo no aparecía y uno editado seguía mostrando los campos
+// viejos, aunque el servidor ya hubiera guardado. Se inserta/actualiza la
+// entrada desde esa respuesta, manteniendo el orden alfabético por nombre que
+// usa GET /routers (orden de fichero). Solo se invoca cuando el refresco falló:
+// si el refresco funcionó, la lista ya viene del servidor.
+function mergeSavedRouterIntoRouters(saved) {
+  var router = saved && saved.router && typeof saved.router === "object" &&
+    typeof saved.router.name === "string" && saved.router.name ? saved.router : null;
+  if (!router) return;
+  for (var i = 0; i < routers.length; i += 1) {
+    if (routers[i] && routers[i].name === router.name) {
+      routers[i] = router;
+      return;
+    }
+  }
+  var insertAt = routers.length;
+  for (var j = 0; j < routers.length; j += 1) {
+    if (!routers[j] || String(routers[j].name) > router.name) {
+      insertAt = j;
+      break;
+    }
+  }
+  routers.splice(insertAt, 0, router);
+}
+
 // Issue #119: "Aplicar router" reemplaza todo el routing en memoria por el del
 // servidor, así que descarta sin aviso los cambios locales sin guardar y deja la
 // pestaña marcada como sucia sobre el estado del servidor (el modal de revisión
@@ -372,6 +399,10 @@ async function doSaveRouter(originalName) {
     if (saved && typeof saved.revision === "string" && saved.revision) routersRevision = saved.revision;
     routerEditorDraft = null;
     var refreshWarning = await refreshRoutersFromServer();
+    // Issue #121: con el refresh caído la lista se sincroniza con el router
+    // canónico que devolvió el propio save; sin ese respaldo el guardado no se
+    // veía hasta el siguiente refresco bueno.
+    if (refreshWarning) mergeSavedRouterIntoRouters(saved);
     renderAll();
     setRoutersStatus(
       L("Router «", "Saved router «") + name + L("» guardado.", "» saved.") + refreshWarning,

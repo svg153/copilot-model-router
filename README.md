@@ -85,7 +85,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   `activeRouter` en `routing.json` para que el workflow sepa qué router estaba activo.
   Si después de aplicar, guardar o borrar el panel no consigue refrescar la lista,
   lo dice en el estado de la pestaña (en amarillo) y sigue con la última revisión
-  conocida en vez de avanzar en silencio con datos dudosos.
+  conocida en vez de avanzar en silencio con datos dudosos. En el caso de guardar,
+  además la lista se sincroniza con el router canónico que devuelve la propia
+  respuesta de guardado, así que el router recién guardado se ve aunque el refresco
+  falle (issue #121).
 - **Switching `auto` + decisor explícito**: si el router usa `switching: "auto"`, el
   workflow *plan-then-execute* consulta en cada etapa a un modelo barato (el rol
   `execute`) con un prompt de decisión estricta en JSON; la ruta elegida fija el
