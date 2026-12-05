@@ -661,6 +661,37 @@ test("core: guardar la configuración sincroniza estado, revisión, disco y la b
     assert.ok(labels.includes("✕"), "el aviso se puede ocultar con ✕");
 });
 
+test("core: un pin por subagente viaja en el guardado del canvas y se persiste en el servidor", async () => {
+    // UI-boundary complement to scripts/e2e.mjs flow 11 (raw HTTP): proves the
+    // renderer's doSave (cloneConfig of the whole state) actually carries a
+    // per-subagent pin to POST /routing and that the server persists it. Role
+    // pins are covered by the previous test; subagent pins were not sent from a
+    // mounted client before this (issue #335).
+    const boot = await bootCore();
+    const client = mountCoreClient(boot);
+    assert.equal(boot.routing.subagents?.agents?.["e2e-pin"], undefined, "el agente único no existe antes de fijarlo");
+
+    const PIN_MODEL = "custom/think"; // exists in stubCatalog, so no model-healing
+    client.sandbox.state.subagents = client.sandbox.state.subagents || { agents: {} };
+    client.sandbox.state.subagents.agents = client.sandbox.state.subagents.agents || {};
+    client.sandbox.state.subagents.agents["e2e-pin"] = { model: PIN_MODEL, effortLevel: "high", modelPolicy: "required" };
+    client.markDirty();
+    assert.match(client.status, /Hay cambios sin guardar/);
+
+    await client.doSave(false);
+    const saved = client.posts().find((p) => p.path === "/routing");
+    assert.ok(saved, "el guardado hace POST /routing");
+    assert.equal(saved.body.subagents?.agents?.["e2e-pin"]?.model, PIN_MODEL, "doSave manda el pin por subagente al servidor");
+    assert.equal(saved.body.subagents?.agents?.["e2e-pin"]?.modelPolicy, "required", "modelPolicy viaja con el pin");
+    assert.match(client.status, /Guardado y aplicado a la sesión/, "el guardado se reporta como aplicado");
+
+    // The server persisted the pin; a fresh read (the disk, via GET) honors it.
+    const disk = await routingFromDisk();
+    assert.equal(disk.subagents?.agents?.["e2e-pin"]?.model, PIN_MODEL, "el servidor persistió el pin por subagente");
+    assert.equal(disk.subagents?.agents?.["e2e-pin"]?.modelPolicy, "required", "la política exigente sobrevive al round-trip");
+    assert.deepEqual(plain(client.sandbox.savedRouting), plain(client.sandbox.state), "tras guardar, savedRouting == state (incluye el pin)");
+});
+
 test("core: un 412 al guardar adopta la revisión del servidor y el modal permite descartar", async () => {
     const stale = await (await fetch(`${base()}routing`)).json();
     // «Otra ventana» escribe primero, sin pasar por el cliente montado.
