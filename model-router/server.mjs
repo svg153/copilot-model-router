@@ -37,9 +37,21 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** Bundled third-party assets (three.js), served to the 3D tab. See vendor/README.md. */
 const VENDOR_DIR = join(HERE, "vendor");
 
+// Issue #107: every dynamic response carries no-store so routing data (model
+// pins, provider labels, benchmarks) never persists in the webview's disk
+// cache, an intermediate cache or a Service Worker. The loopback server cannot
+// rely on a bearer token for GET/SSE: EventSource has no custom headers, and
+// the unauthenticated HTML page already embeds BOOT.routerToken, so a GET
+// token check would not raise the bar against a local process while it would
+// break SSE. Host allow-list, no CORS, CSP frame-ancestors and the POST token
+// guard stay as-is; only /vendor/* (static third-party assets, no sensitive
+// data) remains cacheable.
 function sendJson(res, status, payload) {
     const body = JSON.stringify(payload);
-    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+    });
     res.end(body);
 }
 
@@ -123,7 +135,7 @@ export async function startServer(deps) {
         if (req.method === "GET" && url.pathname === "/events") {
             res.writeHead(200, {
                 "Content-Type": "text/event-stream",
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-store",
                 Connection: "keep-alive",
             });
             res.write(": connected\n\n");
@@ -267,6 +279,8 @@ export async function startServer(deps) {
             }
             try {
                 const source = await readFile(join(VENDOR_DIR, name));
+                // Deliberate exception to the no-store rule (issue #107):
+                // immutable third-party bundle, contains no routing data.
                 res.writeHead(200, {
                     "Content-Type": "text/javascript; charset=utf-8",
                     "Cache-Control": "public, max-age=86400",
@@ -284,6 +298,9 @@ export async function startServer(deps) {
             const benchmarks = await fetchBenchmarks();
             res.writeHead(200, {
                 "Content-Type": "text/html; charset=utf-8",
+                // The page embeds the per-instance router token: caching it
+                // would outlive the server that minted it (issue #107).
+                "Cache-Control": "no-store",
                 // frame-ancestors 'none': an external page that guesses the
                 // ephemeral loopback port must not iframe the canvas and drive
                 // it with the BOOT.routerToken it can read there. The inline

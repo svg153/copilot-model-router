@@ -566,6 +566,28 @@ Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). 
 }
 ```
 
+## Seguridad del servidor loopback
+
+El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus protecciones:
+
+- **POST protegidos con token**: `routing.json`, `routers.json` y reset/undo solo
+  cambian si la petición echoes del token por instancia (`X-Router-Token`) que el
+  HTML del canvas recibe en `BOOT.routerToken`.
+- **`Cache-Control: no-store` en todas las respuestas GET/SSE dinámicas**
+  (`/routing`, `/routers`, `/catalog`, `/data`, `/defaults`, `/events`, el HTML y
+  los errores JSON): los datos de enrutado no quedan en cachés del webview ni de
+  intermediarios. Única excepción deliberada: `/vendor/*` (three.js estático, sin
+  datos sensibles) sigue cacheable 24 h.
+- Los GET **no** exigen token a propósito: `EventSource` no puede enviar headers
+  custom y la propia página HTML —que incluye el token— se sirve sin
+  autenticación, por lo que un token en GET no elevaría la barra frente a un
+  proceso local pero sí rompería el SSE. La mitigación es `no-store` más las
+  defensas de transporte.
+- **Anti DNS-rebinding**: se rechaza cualquier `Host` que no sea
+  `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
+  respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
+  incrustado por páginas externas.
+
 ## Notas
 
 - El catálogo es dinámico: si añades o quitas modelos en la app, el panel lo refleja
