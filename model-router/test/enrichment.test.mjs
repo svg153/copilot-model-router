@@ -196,8 +196,8 @@ test("curated snapshot entries resolve vendorSource without heuristic fallback",
     index.aliases = snapshot.aliases || {};
 
     const curatedIds = [
-        ["mai-code-1.1-flash", "Microsoft", false], // now carried by models.dev upstream
-        ["mai-code-2", "Microsoft", false], // now carried by models.dev upstream
+        ["mai-code-1.1-flash", "Microsoft", true], // dropped from models.dev upstream again (2026-12-05 refresh, 279 models)
+        ["mai-code-2", "Microsoft", true], // dropped from models.dev upstream again (2026-12-05 refresh, 279 models)
         ["hydrafusion", "Microsoft", true],
         ["hydrafusion-max", "Microsoft", true],
         ["hy4-flash", "Tencent", true],

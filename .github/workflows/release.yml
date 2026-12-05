@@ -26,12 +26,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
 
@@ -101,3 +101,37 @@ jobs:
           gh release create "v${NEXT}" "model-router-v${NEXT}.zip" \
             --title "model-router v${NEXT}" \
             --generate-notes
+
+      - name: Update CHANGELOG.md on main
+        # Issue #161: keep CHANGELOG.md in the tree in sync with the published
+        # release notes. Same bounded-retry shape as the bump step: main may
+        # advance between push and here, so each attempt resets to the fresh
+        # tip before prepending the new section. The commit message carries
+        # [skip ci] on purpose: test.yml runs on every push to main (and
+        # refresh-data on its own paths), and a docs-only changelog commit
+        # must not retrigger them.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            gh release view "v${NEXT}" --json body -q .body > release-notes.md
+            node scripts/update-changelog.mjs --tag "v${NEXT}" --body-file release-notes.md
+            if git diff --quiet -- CHANGELOG.md; then
+              echo "CHANGELOG.md already documents v${NEXT} — nothing to commit"
+              exit 0
+            fi
+            git add CHANGELOG.md
+            git commit -m "docs: update CHANGELOG for v${NEXT} [skip ci]"
+            if git push origin HEAD:main; then
+              echo "CHANGELOG.md updated on main for v${NEXT}"
+              exit 0
+            fi
+            echo "Push rejected — main advanced (attempt $attempt/3), retrying"
+          done
+          echo "::error::CHANGELOG update push failed after 3 attempts (release v${NEXT} itself is published)"
+          exit 1

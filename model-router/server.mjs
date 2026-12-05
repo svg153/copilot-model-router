@@ -33,6 +33,24 @@ import { renderHtml } from "./renderer/index.mjs";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+// Issue #163: SSE hardening. /events stayed an unauthenticated (by design —
+// see the #107 note above), never-ending stream with no admission control and
+// no keep-alive: any local process could pin open sockets indefinitely, idle
+// proxies could sever live streams, and an EventSource dropped by the limit or
+// a restart would reconnect instantly, hammering the loopback server.
+// Defaults below; each is overridable through startServer deps (tests, future
+// tuning) without touching the no-CORS / no-store / token-free-GET contract.
+const SSE_MAX_CONNECTIONS = 4;
+// Comment frames ("heartbeat") keep intermediaries alive; SSE clients ignore
+// lines starting with ':'.
+const SSE_HEARTBEAT_MS = 20_000;
+// Reconnect hints emitted as SSE `retry:` frames (the browser EventSource
+// honours them). A normal stream close reconnects after a few seconds; the
+// over-limit 429 carries the large hint instead, so a rejected client backs
+// off for tens of seconds instead of joining a reconnect storm.
+const SSE_RETRY_MS = 3_000;
+const SSE_OVER_LIMIT_RETRY_MS = 30_000;
+
 // Issue #108: raw Node/SDK errors (absolute paths, env-dependent text, stack
 // frames) must never reach the canvas JSON. Anything outside the closed set of
 // ClientError messages gets this generic reply, and only the extension log
@@ -176,14 +194,30 @@ export function formatErrorForLog(error) {
 /**
  * Boot a loopback server on an ephemeral port.
  *
- * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError } —
+ * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
+ *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
- * that are deliberately hidden from the HTTP client.
+ *   that are deliberately hidden from the HTTP client; the sse* overrides
+ *   (issue #163) tune the /events hardening and default to the production
+ *   policy documented in the README.
  */
 export async function startServer(deps) {
-    const { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast } = deps;
-    const entry = { server: null, url: "", clients: new Set(), token: "" };
+    const {
+        fetchCatalog,
+        fetchBenchmarks,
+        applySubagentSettings,
+        logError,
+        broadcast,
+        sseMaxConnections = SSE_MAX_CONNECTIONS,
+        sseHeartbeatMs = SSE_HEARTBEAT_MS,
+        sseRetryMs = SSE_RETRY_MS,
+        sseOverLimitRetryMs = SSE_OVER_LIMIT_RETRY_MS,
+    } = deps;
+    // Issue #163: heartbeats is the per-response interval registry backing the
+    // connection slots; it lives on the entry so tests can assert that closing
+    // a stream leaves no timer behind.
+    const entry = { server: null, url: "", clients: new Set(), token: "", heartbeats: new Map() };
     // Per-instance secret handed to the canvas only through the rendered HTML.
     // Mutations must echo it back, so other local processes or rebound DNS
     // names cannot rewrite the routing policy. No Access-Control-Allow-Origin
@@ -307,14 +341,65 @@ export async function startServer(deps) {
         }
 
         if (req.method === "GET" && url.pathname === "/events") {
+            // Issue #163 (1): admission control. entry.clients is the live-slot
+            // registry (broadcastRouting prunes dead entries on write failure),
+            // so its size is the authoritative concurrent-connection count.
+            if (entry.clients.size >= sseMaxConnections) {
+                // Issue #163 (4): anti reconnect-storm policy. EventSource
+                // reopens a closed stream using the last `retry:` hint it saw,
+                // so the over-limit reply is delivered AS an event stream: the
+                // large hint pushes the client's next attempt tens of seconds
+                // out instead of an instant hot-loop, and the one-line body
+                // states the policy (429 + no-store, no CORS headers anywhere).
+                res.writeHead(429, {
+                    "Content-Type": "text/event-stream; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    Connection: "keep-alive",
+                });
+                res.write(`retry: ${sseOverLimitRetryMs}\n\n`);
+                res.write(`: SSE connection limit reached (${sseMaxConnections}); retry after ${Math.ceil(sseOverLimitRetryMs / 1000)}s\n\n`);
+                res.end();
+                return;
+            }
             res.writeHead(200, {
                 "Content-Type": "text/event-stream",
                 "Cache-Control": "no-store",
                 Connection: "keep-alive",
+                // Issue #163 (4): normal drops (server restart, proxy blip)
+                // reconnect after a few seconds, not instantly.
+                "X-Accel-Buffering": "no",
             });
-            res.write(": connected\n\n");
+            res.write(`retry: ${sseRetryMs}\n\n: connected\n\n`);
             entry.clients.add(res);
-            const dropClient = () => entry.clients.delete(res);
+            // Issue #163 (3): one cleanup point for every exit path (client
+            // close, reset, write failure). It frees the slot AND clears the
+            // heartbeat, so a dead socket can never keep a timer running.
+            const dropClient = () => {
+                entry.clients.delete(res);
+                const timer = entry.heartbeats.get(res);
+                if (timer) {
+                    clearInterval(timer);
+                    entry.heartbeats.delete(res);
+                }
+            };
+            // Issue #163 (2): periodic comment frame keeps intermediaries warm
+            // and detects dead clients: a write that throws means the socket
+            // is gone, so the slot is released immediately instead of waiting
+            // for the next broadcast to notice.
+            const heartbeat = setInterval(() => {
+                if (!entry.clients.has(res) || res.writableEnded) {
+                    dropClient();
+                    return;
+                }
+                try {
+                    res.write(": ping\n\n");
+                } catch {
+                    dropClient();
+                }
+            }, sseHeartbeatMs);
+            // Do not keep the process alive for the keep-alive alone.
+            heartbeat.unref?.();
+            entry.heartbeats.set(res, heartbeat);
             req.on("close", dropClient);
             // Issue #127: without an 'error' listener, a write to a socket that
             // closed asynchronously emits an unhandled 'error' event that can crash
@@ -546,6 +631,13 @@ export async function startServer(deps) {
             }
             sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
         });
+    });
+
+    // Issue #163 (3): teardown belt — any heartbeat still registered when the
+    // server closes is cleared, so shutdown cannot leave intervals running.
+    server.on("close", () => {
+        for (const timer of entry.heartbeats.values()) clearInterval(timer);
+        entry.heartbeats.clear();
     });
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
