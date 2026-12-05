@@ -249,17 +249,20 @@ jobs:
     needs: release
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    # Read-only gate: the integrity script only checks out and verifies, it
+    # never pushes. Scope the job down from the workflow-level write token.
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
           # fetch-depth 0 is required: the integrity gate walks all tags and
-          # verifies reachability from HEAD. fetch-tags is NOT defaulted on
-          # actions/checkout, and without the tags the gate would see every
-          # historical bump commit as missingTag drift and fail even on a
-          # green release — same pairing as the release-integrity job in
-          # test.yml ("the script needs the full history and every tag to
-          # cross-check").
+          # verifies reachability from HEAD. A full-depth fetch already brings
+          # the tags along, so the explicit fetch-tags below is redundant
+          # belt-and-braces, not a requirement — without the full history the
+          # gate would see every historical bump commit as missingTag drift
+          # and fail even on a green release.
           fetch-depth: 0
           fetch-tags: true
 

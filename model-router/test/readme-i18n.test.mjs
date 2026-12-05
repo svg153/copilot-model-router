@@ -89,7 +89,8 @@ test('checkSections fails when a mapped pair is missing from both READMEs', () =
 test('checkSections fails when SECTION_MAP is not injective', () => {
   SECTION_MAP['Pruebas'] = 'Usage';
   try {
-    const problems = checkSections(es, en); console.error('DEBUG problems=', JSON.stringify(problems)); assert.ok(problems.some((p) => p.includes('inyectivo')));
+    const problems = checkSections(es, en);
+    assert.ok(problems.some((p) => p.includes('inyectivo')));
   } finally {
     delete SECTION_MAP['Pruebas'];
   }
