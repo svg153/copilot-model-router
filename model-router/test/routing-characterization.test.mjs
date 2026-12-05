@@ -9,6 +9,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-characterization-"));
 process.env.COPILOT_HOME = home;
@@ -35,7 +36,7 @@ const {
 } = routing;
 
 after(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
 });
 
 // --- core: formato del documento por defecto (formato de routing.json) -------

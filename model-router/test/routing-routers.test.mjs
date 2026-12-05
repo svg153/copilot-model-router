@@ -11,6 +11,7 @@ import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-routers-"));
 process.env.COPILOT_HOME = home;
@@ -56,8 +57,8 @@ before(async () => {
 });
 
 after(async () => {
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;

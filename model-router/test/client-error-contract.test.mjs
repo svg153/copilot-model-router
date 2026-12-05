@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
+import { assertNoPathLeak, closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PERSISTENCE_FILE = join(HERE, "..", "routing-persistence.mjs");
@@ -65,9 +66,8 @@ before(async () => {
 });
 
 after(async () => {
-    entry?.server?.closeAllConnections?.();
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 /**
@@ -90,7 +90,11 @@ async function expectClientError(run, label) {
     );
     assert.equal(thrown.name, "ClientError", `${label}: name debe ser "ClientError"`);
     assert.ok(thrown.message && thrown.message.trim().length > 0, `${label}: mensaje vacío`);
-    assert.doesNotMatch(thrown.message, /[A-Za-z]:[\\/]/, `${label}: un path de filesystem en el mensaje`);
+    // Issue #143: the bare /[A-Za-z]:[\\/]/ guard was environment-bound (it also
+    // matches "https://" and never fires on Linux) and could not see a leaked
+    // POSIX path. assertNoPathLeak anchors the drive letter and additionally
+    // rejects the throwaway COPILOT_HOME and the repository roots.
+    assertNoPathLeak(thrown.message, `${label}: mensaje`, [home]);
     assert.doesNotMatch(
         thrown.message,
         /ENOENT|EACCES|EPERM|TypeError|RangeError|SyntaxError/,

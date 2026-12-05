@@ -13,10 +13,11 @@
 // these regressions are caught against the actual code path.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Isolation before the import so routing.mjs resolves ARTIFACT_DIR to a throwaway dir.
 const home = await mkdtemp(join(tmpdir(), "model-router-127-sse-"));
@@ -62,9 +63,8 @@ before(async () => {
 });
 
 after(async () => {
-    entry.server.closeAllConnections?.();
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 async function post(path, body) {

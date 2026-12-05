@@ -2,10 +2,11 @@
 // conflict on stale saves, single-step undo via routing.json.bak, and the
 // /defaults preview the reset modal diffs against.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, readFile, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Same isolation as extension.test.mjs: COPILOT_HOME must be set before the
 // import so routing.mjs resolves ARTIFACT_DIR to a throwaway directory.
@@ -41,8 +42,8 @@ before(async () => {
 });
 
 after(async () => {
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;

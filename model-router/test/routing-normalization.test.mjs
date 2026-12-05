@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-normalization-"));
 process.env.COPILOT_HOME = home;
@@ -53,7 +54,7 @@ const effortCatalog = () => [
 ];
 
 after(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
 });
 
 /** Runs `body` with the given catalog installed, then clears it again. */

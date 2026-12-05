@@ -11,10 +11,11 @@
 // success (there is no CORS support to negotiate).
 import assert from "node:assert/strict";
 import { request } from "node:http";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Same isolation as get-hardening.test.mjs: COPILOT_HOME before the import so
 // routing.mjs resolves ARTIFACT_DIR to a throwaway directory.
@@ -44,9 +45,8 @@ before(async () => {
 });
 
 after(async () => {
-    entry.server.closeAllConnections?.();
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;

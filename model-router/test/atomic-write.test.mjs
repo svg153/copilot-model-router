@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -59,7 +60,7 @@ before(async () => {
 });
 
 after(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
 });
 
 async function tmpLeftovers(dir) {

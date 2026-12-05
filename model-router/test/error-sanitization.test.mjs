@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { assertNoPathLeak, closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Same isolation as get-hardening.test.mjs: COPILOT_HOME before the import.
 const home = await mkdtemp(join(tmpdir(), "model-router-108-"));
@@ -67,9 +68,8 @@ before(async () => {
 });
 
 after(async () => {
-    entry.server.closeAllConnections?.();
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;
@@ -90,7 +90,7 @@ function assertSanitized500({ res, text, body }) {
     assert.deepEqual(Object.keys(body), ["error"], "the 500 body must hold nothing but the generic error");
     assert.match(body.error, GENERIC_PATTERN);
     assert.ok(!text.includes(LEAK_MARKER), "raw internal message leaked to the client");
-    assert.doesNotMatch(text, /[A-Za-z]:[\\/]/, "a filesystem path leaked to the client");
+    assertNoPathLeak(text, "the error body", [home]);
     assert.doesNotMatch(text, /node:internal|\.mjs:\d+|\\n\s*at\s/, "a stack trace leaked to the client");
     assert.doesNotMatch(text, /ENOENT|RangeError|TypeError/, "an error class or errno leaked to the client");
 }
@@ -145,7 +145,7 @@ test("POST /routing with an unexpected applySubagentSettings failure degrades to
         assert.equal(out.body.applied, false, "apply is reported as not applied");
         assert.ok(typeof out.body.warning === "string" && out.body.warning.length > 0);
         assert.ok(!out.text.includes(LEAK_MARKER), "raw internal message leaked to the client");
-        assert.doesNotMatch(out.text, /[A-Za-z]:[\\/]/, "a filesystem path leaked to the client");
+        assertNoPathLeak(out.text, "the degraded body", [home]);
         assert.doesNotMatch(out.text, /node:internal|\.mjs:\d+|\\n\s*at\s/, "a stack trace leaked to the client");
         assert.doesNotMatch(out.text, /ENOENT|RangeError|TypeError/, "an error class or errno leaked to the client");
         // The full detail still reaches only the extension channel.

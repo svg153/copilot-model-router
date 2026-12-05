@@ -492,8 +492,10 @@ flows over HTTP: router save, config save, router apply (model pins), undo, the
 guard (`403` without `X-Router-Token`), a sanitized `GET /catalog`, and the
 canvas HTML (`BOOT.routerToken` plus all eight `client-*.mjs` modules embedded).
 It prints `ok N/N` and exits non-zero on any failure, never touches your real
-files, and never logs the token. `node scripts/smoke.mjs` (`npm run smoke`) is
-only a syntax check — this e2e run is the functional gate.
+files, and never logs the token. Teardown is best-effort: closing the server and
+removing the temp home retry, then warn — a locked directory (Windows `EBUSY`)
+can no longer turn a passing run red. `node scripts/smoke.mjs` (`npm run smoke`)
+is only a syntax check — this e2e run is the functional gate.
 
 ## Configuración
 
@@ -646,6 +648,9 @@ extremo a extremo por HTTP: guardar router, guardar configuración, aplicar rout
 `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los ocho
 módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto
 de cero si algo falla; nunca toca tus archivos reales ni registra el token.
+La limpieza es de lo mejor posible: cerrar el servidor y borrar el
+`COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
+(`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
 
 ## Notas

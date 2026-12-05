@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-102-"));
 process.env.COPILOT_HOME = home;
@@ -69,8 +70,8 @@ before(async () => {
 });
 
 after(async () => {
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;

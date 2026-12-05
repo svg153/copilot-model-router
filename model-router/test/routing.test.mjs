@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { Script } from "node:vm";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-routing-"));
 process.env.COPILOT_HOME = home;
@@ -30,7 +31,7 @@ before(async () => {
 });
 
 after(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
 });
 
 test("defaults route the four stages to the requested models and effort levels", () => {

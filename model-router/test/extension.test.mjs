@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Isolate the routing file the same way routing.test.mjs does; must be set
 // before importing server.mjs (routing.mjs resolves ARTIFACT_DIR at import).
@@ -48,8 +49,8 @@ before(async () => {
 });
 
 after(async () => {
-    await new Promise((resolve) => entry.server.close(resolve));
-    await rm(home, { recursive: true, force: true });
+    await closeServer(entry);
+    await removeTempDir(home);
 });
 
 const base = () => entry.url;

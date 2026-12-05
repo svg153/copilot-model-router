@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { resolve as stubExtensionSdk } from "./workflow-hooks.mjs";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-workflow-"));
 process.env.COPILOT_HOME = home;
@@ -22,7 +23,7 @@ if (typeof module.registerHooks === "function") {
 const { planThenExecute, routerDecide } = await import("../workflow.mjs");
 
 after(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
 });
 
 function context(args, orchestrateOutput) {

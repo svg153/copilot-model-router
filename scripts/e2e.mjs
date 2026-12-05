@@ -18,16 +18,23 @@
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
 // secrets are logged: the per-instance token is only ever printed masked. The
 // user's real files are never touched: everything runs in a temp dir that is
-// removed on exit.
+// removed on exit. Removal and server close are best-effort (issue #143) — a
+// Windows EBUSY warns instead of rejecting, so teardown cannot turn a green run
+// red nor hide the flow results behind an unhandled rejection.
 
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+// Issue #143: one source for the resilient teardown and the leak regex, shared
+// with the unit suites. Loaded before the boot so the failure path can clean up.
+const { closeServer, removeTempDir, assertNoPathLeak: assertNoLeakedPaths } = await import(
+    pathToFileURL(join(repoRoot, "model-router", "test", "suite-helpers.mjs")).href
+);
 
 // ---- 1. Isolated home + stub catalog ---------------------------------------
 //
@@ -90,7 +97,7 @@ try {
     });
 } catch (error) {
     console.error(`FAIL boot: ${error?.stack ?? error}`);
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
     process.exit(1);
 }
 
@@ -119,6 +126,16 @@ async function post(path, body, opts = {}) {
 
 function mask(secret) {
     return `${secret.slice(0, 4)}…${secret.slice(-2)}`;
+}
+
+// Issue #143: the old guard was assert.doesNotMatch(text, /[A-Za-z]:[\\/]/). That
+// shape also matches any "word:" followed by a slash (the "p:/" of "https://", a
+// data: URI), so a body leaking nothing could fail it. The shared helper keeps the
+// drive letter standalone, and the absolute paths this run owns are checked by
+// string identity — the leak that actually matters here, and the only one
+// detectable on Linux, where no drive prefix exists.
+function assertNoPathLeak(text, label) {
+    assertNoLeakedPaths(text, label, [home, repoRoot]);
 }
 
 function check(name, fn) {
@@ -189,6 +206,7 @@ report(
 
         // The response must not leak the token or any absolute path.
         assert.ok(!out.text.includes(token), "the token never appears in a response body");
+        assertNoPathLeak(out.text, "the routers/save 200 body");
     })
 );
 
@@ -268,19 +286,21 @@ report(
         assert.ok(stale.json.revision, "the conflict answer carries the current revision");
         assert.ok(stale.json.routing, "the conflict answer carries the current routing");
         assert.ok(!stale.text.includes(token), "no token leak in the 412 body");
-        assert.doesNotMatch(stale.text, /[A-Za-z]:[\\/]/, "no filesystem path in the 412 body");
+        assertNoPathLeak(stale.text, "the routing 412 body");
 
         // The routers directory has the same optimistic-concurrency contract.
         const staleRouters = await post("routers/save", { ...ROUTER, name: "e2e-other", baseRevision: "stale11111111111" });
         assert.equal(staleRouters.res.status, 412, `routers stale: ${staleRouters.text}`);
         assert.equal(staleRouters.json.conflict, true);
         assert.ok(Array.isArray(staleRouters.json.routers), "the routers 412 returns the current list");
+        assertNoPathLeak(staleRouters.text, "the routers 412 body");
 
         // Undo with no backup is a curated ClientError (issue #118), not a 500.
-        await rm(join(artifacts, "routing.json.bak"), { force: true });
+        await removeTempDir(join(artifacts, "routing.json.bak"));
         const noUndo = await post("undo", {});
         assert.equal(noUndo.res.status, 400, `undo without a backup: ${noUndo.text}`);
         assert.match(noUndo.json.error, /versión anterior/i, "curated ClientError message");
+        assertNoPathLeak(noUndo.text, "the undo 400 body");
     })
 );
 
@@ -297,6 +317,7 @@ report(
         const unauthBody = await unauth.json();
         assert.match(unauthBody.error, /X-Router-Token/, "403 explains the missing token");
         assert.ok(!JSON.stringify(unauthBody).includes(token), "the 403 body never echoes the token");
+        assertNoPathLeak(JSON.stringify(unauthBody), "the 403 body");
 
         const wrong = await fetch(`${base}reset`, {
             method: "POST",
@@ -355,15 +376,16 @@ report(
 );
 
 // ---- teardown ---------------------------------------------------------------
-if (entry) {
-    entry.server.closeAllConnections?.();
-    await new Promise((resolve) => entry.server.close(resolve));
-}
-await rm(home, { recursive: true, force: true });
+// Best-effort (issue #143): a Windows EBUSY on the temp home used to reject here
+// and mask the flow results. Close first, then remove, then report.
+await closeServer(entry);
+const cleanedUp = await removeTempDir(home);
 
 // A logged internal error means some handler threw and the client got a
 // sanitized 500 — a real failure even if the status assertions happened to pass.
-if (existsSync(home)) failures.push("temp home was not cleaned up");
+// Leftover temp directories, by contrast, are an environment nuisance: warned,
+// never a failure, so cleanup can no longer turn a green run red.
+if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
 const total = 7;
 if (failures.length) {
