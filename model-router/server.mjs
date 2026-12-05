@@ -124,6 +124,56 @@ function broadcastRouting(entry, routing, revision) {
 }
 
 /**
+ * Issue #144: the machine-local error log (extension channel + stderr
+ * fallback) must not carry full stack traces by default — traces embed the
+ * user's absolute paths (checkout, COPILOT_HOME). The default line is the
+ * error class name + message, with drive-letter and POSIX absolute paths
+ * scrubbed (an ENOENT message embeds the failing path). Setting the explicit
+ * debug flag MODEL_ROUTER_DEBUG_STACK=1 restores the full stack for local
+ * diagnostics; nothing here ever reaches the HTTP client.
+ */
+export function debugStacksEnabled() {
+    return process.env.MODEL_ROUTER_DEBUG_STACK === "1";
+}
+
+// Anchored like the DRIVE_PATH_LEAK guard in test/suite-helpers.mjs: a
+// standalone drive letter + separator starts an absolute Windows path, so the
+// "p:/" of "https://…" or prose like "time:/" never matches.
+const DRIVE_PATH_RE = /(?<![A-Za-z0-9_.-])[A-Za-z]:[\\/][^\s'"`,;)]*/g;
+// POSIX absolute path with at least one nested segment ("/tmp/x/y.json"); the
+// lookbehind excludes "://" URLs (including the second slash of "//").
+const POSIX_PATH_RE = /(?<![\w:/])\/(?:[^\s'"`,;)]+\/)+[^\s'"`,;)]*/g;
+
+/** Replace absolute filesystem paths in free-form text with "<path>". */
+export function scrubPaths(text) {
+    return String(text ?? "").replace(DRIVE_PATH_RE, "<path>").replace(POSIX_PATH_RE, "<path>");
+}
+
+/**
+ * Default machine-local log line for an unexpected error: "<name>: <message>"
+ * with absolute paths scrubbed. With MODEL_ROUTER_DEBUG_STACK=1 the original
+ * (unscrubbed) stack is appended, because the flag is an explicit opt-in to
+ * full local diagnostics.
+ */
+export function formatErrorForLog(error) {
+    const name = scrubPaths(error?.name ?? "Error");
+    let message = error?.message;
+    if (typeof message !== "string") {
+        // Non-error values (strings thrown by older code, etc.): log them as
+        // the message instead of swallowing them.
+        message =
+            typeof error === "string" || typeof error === "number" || typeof error === "boolean"
+                ? String(error)
+                : "";
+    }
+    message = scrubPaths(message);
+    const head = message ? `${name}: ${message}` : name;
+    if (!debugStacksEnabled()) return head;
+    const stack = typeof error?.stack === "string" ? error.stack : "";
+    return stack ? `${head}\n${stack}` : head;
+}
+
+/**
  * Boot a loopback server on an ephemeral port.
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError } —
@@ -143,10 +193,12 @@ export async function startServer(deps) {
     let boundPort = 0;
 
     /**
-     * Issue #108: unexpected failures go out as a generic 500; the full detail
-     * (message + stack) reaches only the extension channel, which is
-     * machine-local. Without an injected logger (tests, early boot) it falls
-     * back to stderr so nothing is silently swallowed.
+     * Issue #108: unexpected failures go out as a generic 500; the detail
+     * reaches only the extension channel, which is machine-local, and is
+     * truncated to name + message with paths scrubbed by default (issue
+     * #144) — MODEL_ROUTER_DEBUG_STACK=1 opts back into the full stack.
+     * Without an injected logger (tests, early boot) it falls back to stderr
+     * so nothing is silently swallowed.
      */
     function reportUnexpected(error) {
         try {
@@ -155,7 +207,7 @@ export async function startServer(deps) {
                 if (pending && typeof pending.catch === "function") pending.catch(() => {});
                 return;
             }
-            console.error("model-router: unexpected request error:", error?.stack ?? error);
+            console.error("model-router: unexpected request error:", formatErrorForLog(error));
         } catch {
             /* logging must never break the reply */
         }

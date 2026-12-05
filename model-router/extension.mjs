@@ -35,7 +35,7 @@ import {
     resetEnrichmentCache,
 } from "./enrichment.mjs";
 import { planThenExecute, routerDecide } from "./workflow.mjs";
-import { startServer as startHttpServer } from "./server.mjs";
+import { startServer as startHttpServer, formatErrorForLog } from "./server.mjs";
 
 /** Machine-local copy of the downloaded snapshot, so the TTL survives restarts. */
 const ENRICHMENT_CACHE_FILE = join(ARTIFACT_DIR, "models-enriched.cache.json");
@@ -143,11 +143,13 @@ async function startServer(session) {
         fetchCatalog: (opts) => fetchCatalog(session, opts),
         fetchBenchmarks,
         applySubagentSettings: (routing) => applySubagentSettings(session, routing),
-        // Issue #108: the detail of unexpected HTTP errors (message + stack)
-        // goes only to this machine-local extension log, never to the canvas.
+        // Issue #108/#144: the detail of unexpected HTTP errors goes only to
+        // this machine-local extension log, never to the canvas. Truncated to
+        // name + message with paths scrubbed; MODEL_ROUTER_DEBUG_STACK=1
+        // restores the full stack for local diagnostics.
         logError: (error) =>
             session.log(
-                `model-router: unexpected request error: ${error?.stack ?? error?.message ?? error}`,
+                `model-router: unexpected request error: ${formatErrorForLog(error)}`,
                 { level: "error" }
             ),
     });

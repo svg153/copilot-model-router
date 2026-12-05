@@ -639,9 +639,12 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   mensajes del conjunto cerrado `ClientError` (validación → 400; conflicto de
   revisión → 412 con `conflict: true` y el estado actual). Un fallo inesperado en el
   propio guardado responde un **500 genérico** —«Error interno del servidor. Revisa el
-  registro de la extensión.»— y el detalle completo (message + stack) va **solo**
-  al log de la extensión (`logError`), nunca al JSON del canvas: no se filtran
-  rutas absolutas, códigos errno ni configuración interna.
+  registro de la extensión.»— y el detalle va **solo** al log de la extensión
+  (`logError`), nunca al JSON del canvas: no se filtran rutas absolutas, códigos
+  errno ni configuración interna. Ese log queda **recortado por defecto** a
+  `nombre: mensaje` con las rutas absolutas saneadas (issue #144); define
+  `MODEL_ROUTER_DEBUG_STACK=1` para restaurar el stack completo en el log local
+  (opt-in explícito, solo para diagnóstico).
   Excepción deliberada (issue #120): si `routing.json` ya quedó escrito y falla un
   paso *post-persistencia* (empuje de ajustes a la sesión viva o difusión SSE), el
   guardado es real, así que el servidor **no** responde 500: devuelve **200 con la
@@ -653,9 +656,11 @@ EN: Sanitized error contract (issues #108/#116/#120). Only curated `ClientError`
 messages reach the canvas — validation failures as 400, revision conflicts as 412
 with `conflict: true` plus the current state. An unexpected failure during the save
 itself replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
-extensión.") while the full detail (message + stack) goes **only** to the
-machine-local extension log via `logError`, never into the canvas JSON: absolute
-paths, errno codes and internal configuration never leak. Deliberate exception (issue
+extensión.") while the detail goes **only** to the machine-local extension log via
+`logError`, never into the canvas JSON: absolute paths, errno codes and internal
+configuration never leak. That log is **truncated by default** to `Name: message`
+with absolute paths scrubbed (issue #144); set `MODEL_ROUTER_DEBUG_STACK=1` to
+restore the full stack in the local log (explicit opt-in, diagnostics only). Deliberate exception (issue
 #120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing
 settings to the live session, or the SSE broadcast) is a real write, so the server does
 NOT answer 500 — it returns **200 with the fresh revision** plus a bilingual
