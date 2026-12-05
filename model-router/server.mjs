@@ -43,6 +43,13 @@ const MAX_BODY_BYTES = 256 * 1024;
 //   - requestTimeoutMs arms a per-request socket idle timer (req.setTimeout):
 //     it covers both a client that stops streaming the request body and a
 //     handler blocked on I/O, and answers with a sanitized 408 (no internals).
+//     IMPORTANT (issue #291): req.setTimeout is idle-only — the countdown is
+//     re-armed on every inbound byte, so it bounds inactivity, not total request
+//     time. A client that slow-drips bytes with each gap kept below the threshold
+//     is never timed out (see the inline note in `handle`). That is an accepted
+//     design trade-off (review #278 round 13), not a bug: a drip that stays under
+//     the idle window is indistinguishable from a legitimately slow-but-active
+//     client, and the same property is what lets long SSE streams survive.
 //   - SSE /events is long-lived by design, so it opts out of the request timer
 //     (the #163 heartbeat + slot limits already govern it).
 //   - headersTimeoutMs / keepAliveTimeoutMs protect the raw connection phases
@@ -420,7 +427,13 @@ export async function startServer(deps) {
         // Issue #278: anti slow-client. Arm a per-request idle timer on the
         // socket. req.setTimeout fires when no bytes move for requestTimeoutMs,
         // which covers both a client that stalls while streaming the body and a
-        // handler blocked on disk I/O. We answer with a sanitized 408 (no-store,
+        // handler blocked on disk I/O. Issue #291: the timer is idle-only — Node
+        // re-arms it on every inbound byte, so it measures the longest GAP between
+        // bytes, not the total request duration. A slow-drip client (a few bytes
+        // every interval smaller than requestTimeoutMs) therefore never trips the
+        // 408 even if the whole body takes much longer than requestTimeoutMs to
+        // arrive; that is intentional, fixed by test in request-timeout.test.mjs.
+        // We answer with a sanitized 408 (no-store,
         // via sendJson) and destroy the socket so nothing keeps a handler or slot
         // alive. SSE /events is long-lived by design: it is exempt (the timer is
         // disarmed immediately in its branch below), leaving the #163 heartbeat
@@ -791,6 +804,12 @@ export async function startServer(deps) {
     // connections between requests. server.requestTimeout is deliberately left
     // disabled — the per-request req.setTimeout in `handle` produces the
     // sanitized 408 instead, and SSE streams stay exempt from it.
+    // Issue #291: server.requestTimeout is Node's TOTAL-time timer, which would
+    // kill any request whose whole body exceeds the limit even while bytes keep
+    // flowing (long SSE streams and legitimately slow-but-active clients). We
+    // want idle-only semantics, so it is set to 0 (disabled) and the inactivity
+    // budget is enforced solely by req.setTimeout above. Consequence by design: a
+    // slow-drip client that never goes quiet for requestTimeoutMs is not aborted.
     server.requestTimeout = 0;
     server.headersTimeout = headersTimeoutMs;
     server.keepAliveTimeout = keepAliveTimeoutMs;

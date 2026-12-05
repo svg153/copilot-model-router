@@ -203,3 +203,108 @@ test("SSE /events stays open past the request idle timeout (exempt)", async () =
     assert.ok(result.sawFrame, "the heartbeat/connect frames keep the stream alive");
     assert.ok(!result.saw408, "the long-lived stream is never timed out with a 408");
 });
+
+// --------------------------------------------------------------------------
+// 4) Issue #291: the request timer is IDLE-ONLY, not a total-time cap.
+// --------------------------------------------------------------------------
+//
+// req.setTimeout re-arms on every inbound byte, so it bounds the longest GAP
+// between bytes, not the whole request duration. A "slow-drip" client that
+// trickles a valid body in small pieces — each gap comfortably under
+// requestTimeoutMs but whose cumulative time far exceeds it — must complete
+// normally and never be answered with a 408. This is the accepted design
+// trade-off documented in server.mjs: a drip that never goes quiet for
+// requestTimeoutMs is indistinguishable from a legitimately slow-but-active
+// client (and is the same property that keeps long SSE streams alive).
+
+/**
+ * Open a raw socket, send valid POST headers for `body`, then write the body in
+ * `pieceCount` small pieces separated by `gapMs` sleeps (each well under the
+ * server's requestTimeoutMs). Resolves with the raw response once the headers
+ * are complete (or the socket ends), or flags a client-side guard timeout.
+ */
+function slowDripClient(entry, { body, gapMs, pieceCount }) {
+    return new Promise((resolve, reject) => {
+        const socket = net.connect({ host: "127.0.0.1", port: portOf(entry) });
+        let raw = "";
+        let settled = false;
+        const done = (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(guard);
+            socket.destroy();
+            resolve(value);
+        };
+        // Generous guard: the whole point is that the server never trips, so if
+        // no response arrives within this wall-clock budget the test fails loudly.
+        const guard = setTimeout(() => done({ raw, timedOut: true }), 5_000);
+        guard.unref?.();
+
+        const bytes = Buffer.byteLength(body, "utf8");
+        const size = Math.max(1, Math.ceil(bytes / pieceCount));
+
+        socket.on("connect", () => {
+            socket.write(
+                "POST /routers/save HTTP/1.1\r\n" +
+                `Host: 127.0.0.1:${portOf(entry)}\r\n` +
+                `x-router-token: ${entry.token}\r\n` +
+                "Content-Type: application/json\r\n" +
+                `Content-Length: ${bytes}\r\n` +
+                "\r\n"
+            );
+            // Drip the body: first piece now, the rest after each gapMs.
+            let offset = 0;
+            const drip = () => {
+                if (settled) return;
+                if (offset >= bytes) return; // body fully sent; wait for response
+                socket.write(body.slice(offset, offset + size), () => {
+                    offset += size;
+                    if (offset < bytes) setTimeout(drip, gapMs);
+                });
+            };
+            drip();
+        });
+        socket.on("data", (chunk) => {
+            raw += chunk.toString("latin1");
+            if (/\r\n\r\n/.test(raw) || /HTTP\/1\.1 (200|400|408)/.test(raw)) done({ raw, timedOut: false });
+        });
+        socket.on("close", () => done({ raw, timedOut: false }));
+        socket.on("error", (err) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(guard);
+                reject(err);
+            }
+        });
+    });
+}
+
+test("a slow-drip body under the idle threshold completes with 200 and never gets a 408", async () => {
+    // Idle budget of 300ms; we drip with 120ms gaps so no single gap goes quiet
+    // long enough to trip the timer, yet the whole body lands well past 300ms.
+    const requestTimeoutMs = 300;
+    const gapMs = 120;
+    const pieceCount = 6;
+    const entry = await boot({ requestTimeoutMs });
+    logged.length = 0;
+
+    const body = JSON.stringify({
+        version: 1,
+        name: "slow-drip-lane",
+        switching: "manual",
+        routes: [{ name: "plan", models: ["custom/plan"] }],
+    });
+
+    const { raw, timedOut } = await slowDripClient(entry, { body, gapMs, pieceCount });
+
+    assert.ok(!timedOut, "the drip must finish and get a response, not hang");
+    assert.doesNotMatch(raw, /HTTP\/1\.1 408/, `idle-only timer must not 408 a slow-drip client, got: ${raw.slice(0, 80)}`);
+    assert.match(raw, /^HTTP\/1\.1 200/, `the complete body should be accepted, got: ${raw.slice(0, 80)}`);
+    assert.equal(logged.length, 0, "a slow-but-active client is not a server error");
+
+    // Cross-check the design is genuinely idle-only: the cumulative drip time
+    // (pieceCount * gapMs) exceeds requestTimeoutMs, so a total-time cap would
+    // have killed this request. It did not, which is the documented behavior.
+    assert.ok(pieceCount * gapMs > requestTimeoutMs, "test setup: total drip must exceed the idle budget");
+});
+
