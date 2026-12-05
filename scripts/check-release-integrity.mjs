@@ -318,11 +318,26 @@ function readReleaseRecords(repoRoot) {
     return parseLogRecords(git(repoRoot, ["log", "--no-merges", "--pretty=%H%x1f%s%x1f%b%x1e"]));
 }
 
+/**
+ * Strict semver release-tag predicate: a tag name counts as a release only when
+ * it is exactly `vMAJOR.MINOR.PATCH` (issue #262). The previous `startsWith("v")`
+ * check let junk tags like `vfoo` or `v2-beta` through, which then polluted the
+ * tag-side anomaly detection (orphan / wrong-tree) and the version-keyed drift
+ * lookups. Pre-release suffixes are intentionally rejected: neither the CHANGELOG
+ * parser (`## [X.Y.Z]`) nor the release-bump matcher handles them, so accepting
+ * them here would only create half-supported entries.
+ */
+export function isReleaseTagName(name) {
+    return /^v\d+\.\d+\.\d+$/.test(String(name ?? "").trim());
+}
+
 function readTagVersions(repoRoot) {
     return new Set(
         git(repoRoot, ["tag", "--list", "v*"])
             .split(/\r?\n/)
-            .map((s) => s.trim().replace(/^v/, ""))
+            .map((s) => s.trim())
+            .filter(isReleaseTagName)
+            .map((s) => s.replace(/^v/, ""))
             .filter(Boolean)
     );
 }
@@ -337,7 +352,7 @@ function readTagCommitShas(repoRoot) {
     ]);
     for (const line of raw.split(/\r?\n/)) {
         const [name, type, oid, peeled] = line.split("\x1f").map((s) => (s ?? "").trim());
-        if (!name || !name.startsWith("v")) continue;
+        if (!isReleaseTagName(name)) continue;
         const commit = type === "tag" ? peeled : oid;
         if (commit) out[name.slice(1)] = commit;
     }

@@ -577,3 +577,29 @@ test("CLI passes on the real repository state, including the repaired v1.0.77 (i
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, /coherentes/);
 });
+
+// ── isReleaseTagName: strict semver tag filter (issue #262) ───────────────────
+// The gate used to accept any tag starting with "v", which let junk like "vfoo"
+// or "v2-beta" pollute the tag-side anomaly detection and version lookups. The
+// strict predicate keeps only vMAJOR.MINOR.PATCH.
+
+test("isReleaseTagName accepts well-formed v1.0.x release tags", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isReleaseTagName } = await import("../../scripts/check-release-integrity.mjs");
+    for (const name of ["v1.0.0", "v1.0.33", "v1.0.77", "v0.1.2", "v12.30.7"]) {
+        assert.equal(isReleaseTagName(name), true, `expected ${name} to be a release tag`);
+    }
+});
+
+test("isReleaseTagName rejects pre-release, junk and non-semver tags", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isReleaseTagName } = await import("../../scripts/check-release-integrity.mjs");
+    for (const name of ["v2-beta", "vfoo", "v1.0", "v1.0.0-beta.1", "v1.0.0+build", "release-1", "1.0.0", "v", "v1.0.0.0", ""]) {
+        assert.equal(isReleaseTagName(name), false, `expected ${JSON.stringify(name)} to be rejected`);
+    }
+});
+
+test("isReleaseTagName ignores surrounding whitespace and nullish input", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isReleaseTagName } = await import("../../scripts/check-release-integrity.mjs");
+    assert.equal(isReleaseTagName("  v1.0.5  "), true);
+    assert.equal(isReleaseTagName(null), false);
+    assert.equal(isReleaseTagName(undefined), false);
+});
