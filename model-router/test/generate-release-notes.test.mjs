@@ -3,8 +3,10 @@
 // (install.ps1) tiene model-router/test/ pero no scripts/, así que el centinela
 // de abajo salta estos tests allí y el import permanece perezoso.
 //
-// Cubren SOLO las funciones puras (parseo y agrupación/render). La capa CLI
-// (collectChanges) es la única que invoca gh y queda fuera de estos tests.
+// Cubren las funciones puras (parseo y agrupación/render) y la resolución de
+// sinceDate con su fallback de publishedAt (issue #322). La capa CLI
+// (collectChanges) es la única que invoca gh y queda fuera de estos tests;
+// su lógica de fecha se prueba vía la función pura resolveSinceDate.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -116,4 +118,70 @@ test("end-to-end pure pipeline yields deterministic output", { skip: REPO_ONLY_S
     const first = renderNotes({ version: "vX" }, groupChanges(prs, issueLabels), "en");
     const second = renderNotes({ version: "vX" }, groupChanges(prs, issueLabels), "en");
     assert.equal(first, second);
+});
+
+// --- Issue #322: resolveSinceDate / fallback de publishedAt ----------------
+
+// Captura los console.warn emitidos durante fn().
+function captureWarnings(fn) {
+    const original = console.warn;
+    const lines = [];
+    console.warn = (...args) => lines.push(args.join(" "));
+    try {
+        return { value: fn(), lines };
+    } finally {
+        console.warn = original;
+    }
+}
+
+test("resolveSinceDate: no from => null; fecha explícita pasa tal cual", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveSinceDate } = await import("../../scripts/generate-release-notes.mjs");
+    const lookup = () => { throw new Error("no debe llamarse"); };
+    assert.equal(resolveSinceDate(null, lookup), null);
+    assert.equal(resolveSinceDate("", lookup), null);
+    assert.equal(resolveSinceDate("2026-01-15", lookup), "2026-01-15");
+    assert.equal(resolveSinceDate("2026-01-15T10:00:00Z", lookup), "2026-01-15");
+});
+
+test("resolveSinceDate: tag publicado resuelve a su fecha, sin aviso", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveSinceDate } = await import("../../scripts/generate-release-notes.mjs");
+    const { value, lines } = captureWarnings(() =>
+        resolveSinceDate("v1.0.98", () => "2026-03-04T12:34:56Z", new Date("2026-12-05T00:00:00Z")));
+    assert.equal(value, "2026-03-04");
+    assert.deepEqual(lines, []);
+});
+
+test("resolveSinceDate: release no encontrada => fallback 30 días + aviso exacto", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveSinceDate, FALLBACK_WINDOW_DAYS } = await import("../../scripts/generate-release-notes.mjs");
+    assert.equal(FALLBACK_WINDOW_DAYS, 30);
+    const now = new Date("2026-12-05T00:00:00Z");
+    const { value, lines } = captureWarnings(() =>
+        resolveSinceDate("v9.9.9", () => { throw new Error("gh release view ... falló: release not found"); }, now));
+    // Nunca null: ventana acotada a los últimos 30 días (no over-inclusive).
+    assert.equal(value, "2026-11-05");
+    assert.ok(lines.includes("Warning: publishedAt lookup failed, using 30-day fallback"));
+});
+
+test("resolveSinceDate: publishedAt vacío => fallback 30 días + aviso", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveSinceDate } = await import("../../scripts/generate-release-notes.mjs");
+    const now = new Date("2026-12-05T00:00:00Z");
+    const { value, lines } = captureWarnings(() => resolveSinceDate("v1.0.0", () => "   ", now));
+    assert.equal(value, "2026-11-05");
+    assert.ok(lines.some((l) => l.includes("using 30-day fallback")));
+});
+
+test("resolveSinceDate: error inesperado se propaga (no se silencia con null)", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveSinceDate } = await import("../../scripts/generate-release-notes.mjs");
+    assert.throws(
+        () => resolveSinceDate("v1.0.0", () => { throw new Error("network timeout"); }, new Date("2026-12-05T00:00:00Z")),
+        /network timeout/,
+    );
+});
+
+test("isReleaseNotFoundError distingue not found/404 de otros fallos", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isReleaseNotFoundError } = await import("../../scripts/generate-release-notes.mjs");
+    assert.ok(isReleaseNotFoundError(new Error("gh release view ... falló: release not found")));
+    assert.ok(isReleaseNotFoundError(new Error("HTTP 404: Not Found")));
+    assert.ok(!isReleaseNotFoundError(new Error("network timeout")));
+    assert.ok(!isReleaseNotFoundError(null));
 });

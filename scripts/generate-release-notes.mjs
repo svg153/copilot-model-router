@@ -229,6 +229,61 @@ function compareUrl(repo, from, to) {
     return `https://github.com/${repo}/compare/${from}...${to ?? "HEAD"}`;
 }
 
+// Ventana (en días) que se usa cuando no se puede resolver el publishedAt del
+// tag de la última release. Evita dejar el filtro merged:>= sin acotar (#322).
+export const FALLBACK_WINDOW_DAYS = 30;
+
+// gh imprime "release not found" (o un HTTP 404) cuando el tag no tiene release
+// asociada. Solo ese caso se tolera como error esperado al resolver la fecha;
+// cualquier otro fallo se propaga en lugar de silenciarse bajo un null.
+export function isReleaseNotFoundError(err) {
+    const msg = String(err?.message ?? err ?? "").toLowerCase();
+    return msg.includes("release not found")
+        || msg.includes("could not be found")
+        || msg.includes("not found")
+        || msg.includes("no releases found")
+        || /\b404\b/.test(msg);
+}
+
+function isoDaysAgo(now, days) {
+    return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Resuelve la fecha inferior (YYYY-MM-DD) para el filtro merged:>= a partir de
+ * `from`, que puede ser una fecha explícita o un tag de release. `lookup(tag)`
+ * devuelve el publishedAt del tag (texto plano) o lanza si gh falla.
+ *
+ * Comportamiento (#322):
+ *  - sin `from`              => null (no hay release previa; es válido, no se avisa).
+ *  - fecha explícita         => esa fecha (YYYY-MM-DD).
+ *  - tag con release         => fecha de publicación del tag.
+ *  - tag sin release / vacío => ventana FALLBACK_WINDOW_DAYS días + console.warn.
+ *  - error inesperado        => se propaga (no se oculta bajo un null over-inclusivo).
+ *
+ * El fallback NUNCA es null cuando `from` es un tag: un null dejaría el buscador
+ * sin acotar y listaría TODOS los PRs mergeados (over-inclusive). Se inyecta
+ * `now` para que el fallback sea determinista y testeable.
+ */
+export function resolveSinceDate(from, lookup, now = new Date()) {
+    if (!from) return null;
+    if (/^\d{4}-\d{2}-\d{2}/.test(from)) return from.slice(0, 10);
+
+    let published = "";
+    try {
+        published = String(lookup(from) ?? "").trim();
+    } catch (err) {
+        if (!isReleaseNotFoundError(err)) throw err;
+        console.warn(`Warning: publishedAt lookup failed, using ${FALLBACK_WINDOW_DAYS}-day fallback`);
+        return isoDaysAgo(now, FALLBACK_WINDOW_DAYS);
+    }
+    if (!published) {
+        console.warn(`Warning: publishedAt lookup failed, using ${FALLBACK_WINDOW_DAYS}-day fallback`);
+        return isoDaysAgo(now, FALLBACK_WINDOW_DAYS);
+    }
+    return published.slice(0, 10);
+}
+
 /**
  * Reúne los cambios usando gh autenticado: PRs mergeados desde la última etiqueta
  * y los labels de sus issues enlazadas. Devuelve { prs, issueLabels }.
@@ -236,20 +291,13 @@ function compareUrl(repo, from, to) {
 export function collectChanges(repo, from) {
     // El buscador de GitHub filtra por FECHA, no por nombre de etiqueta: si nos
     // dan un tag, resolvemos su fecha de publicación (gh release view) para el
-    // filtro merged:>=. Si no se puede resolver, se lista sin filtro de fecha.
-    let sinceDate = null;
-    if (from) {
-        if (/^\d{4}-\d{2}-\d{2}/.test(from)) {
-            sinceDate = from.slice(0, 10);
-        } else {
-            try {
-                const published = String(ghJson(["release", "view", from, "--repo", repo, "--json", "publishedAt", "-q", ".publishedAt"])).trim();
-                sinceDate = published ? published.slice(0, 10) : null;
-            } catch {
-                sinceDate = null;
-            }
-        }
-    }
+    // filtro merged:>=. Si el tag no tiene release, caemos a una ventana de
+    // FALLBACK_WINDOW_DAYS días (nunca null) para no dejar el filtro over-inclusivo.
+    // -q emite texto plano, así que usamos runGh (no ghJson, que haría JSON.parse).
+    const sinceDate = resolveSinceDate(
+        from,
+        (tag) => String(runGh(["release", "view", tag, "--repo", repo, "--json", "publishedAt", "-q", ".publishedAt"])).trim(),
+    );
     const search = `is:merged${sinceDate ? ` merged:>=${sinceDate}` : ""}`;
     const prs = ghJson([
         "pr", "list", "--repo", repo, "--state", "merged",
