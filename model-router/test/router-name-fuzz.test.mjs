@@ -121,6 +121,7 @@ function assertFileNameSafe(name, label) {
     assert.ok(!RESERVED.has(name), `${label}: aceptado un reservado de Windows ${JSON.stringify(name)}`);
     assert.ok(!name.includes(".."), `${label}: traversal ${JSON.stringify(name)}`);
     assert.ok(!/[\\/:*?"<>|]/.test(name), `${label}: separadores/metales ${JSON.stringify(name)}`);
+    // eslint-disable-next-line no-control-regex -- el oracle comprueba a propósito que el servidor rechaza caracteres de control (#199)
     assert.ok(!/[\x00-\x1f\x7f]/.test(name), `${label}: caracteres de control ${JSON.stringify(name)}`);
     assert.ok(name === name.trim(), `${label}: espacios en bordes ${JSON.stringify(name)}`);
     const path = join(routersDir, `${name}.json`);
@@ -344,7 +345,7 @@ test("saveRouter/deleteRouter en disco: los rechazos no tocan el disco, los acep
     for (const f of expectedVisible) {
         await routing.deleteRouter(f.slice(0, -5));
     }
-    for (const [trimmed, original] of targets) {
+    for (const [, original] of targets) {
         if (oracleAccepts(original)) continue;
         await assert.rejects(
             () => routing.deleteRouter(original),

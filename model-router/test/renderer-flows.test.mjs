@@ -17,7 +17,7 @@
 // degradado #120 en inglés) contra el mismo servidor loopback real.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
@@ -628,7 +628,7 @@ const revisionFromDisk = async () => (await (await fetch(`${base()}routing`)).js
 async function until(condition, message) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
         if (await condition()) return;
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
     throw new Error(message || "la condición nunca llegó a ser verdadera");
 }

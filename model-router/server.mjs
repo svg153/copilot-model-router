@@ -711,7 +711,7 @@ export async function startServer(deps) {
         reportUnexpected(error);
     }
 
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve) => { server.listen(0, "127.0.0.1", resolve); });
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     boundPort = port;

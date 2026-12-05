@@ -122,7 +122,7 @@ test("destroying an SSE client socket does not crash the server and unregisters 
     // 'error' event and crash the test process / extension.
     connected.req.destroy();
     connected.res.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => { setTimeout(resolve, 80); });
 
     const out = await post("routing", { roles: { plan: { model: "custom/plan" } } });
     assert.equal(out.status, 200, "the server is alive and broadcasting after a dead SSE socket");

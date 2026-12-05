@@ -522,6 +522,13 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 The routing regression tests run with `npm test`, which delegates to
 `node --test model-router/test/` (the whole directory; see `package.json`).
+Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
+a correction-only rule set — the JavaScript recommended rules minus formatting,
+enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
+`node_modules/`, `model-router/data/`, `model-router/vendor/`, the generated
+`__golden__/` pins and the renderer fixtures excluded. A `lint` job in
+`.github/workflows/test.yml` gates every PR with it. There is deliberately no
+formatter: `npm run lint` never complains about style.
 After an intentional, reviewed renderer change, regenerate the pinned golden
 HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
 gets its own `__golden__/client-*.js` pin, and the suite fails if a client
@@ -861,6 +868,14 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 `COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
 (`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
+
+ES: el análisis estático se lanza con `npm run lint` (`eslint . --max-warnings 0`,
+issue #199): un conjunto de reglas de corrección — las recomendadas de JavaScript
+sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios
+del repo, dejando fuera `node_modules/`, `model-router/data/`,
+`model-router/vendor/`, los `__golden__/` generados y los fixtures del renderer.
+Un job `lint` en `.github/workflows/test.yml` lo ejecuta en cada PR. No hay
+formateador a propósito: `npm run lint` nunca se queja del estilo.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se
 monta en un sandbox `vm` (con las mismas globales que provee el canvas) y se

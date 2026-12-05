@@ -52,7 +52,7 @@ const stubCatalog = {
     fetchedAt: "2026-12-05T00:00:00.000Z",
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function waitFor(predicate, { timeoutMs = 2000, intervalMs = 20 } = {}) {
     const deadline = Date.now() + timeoutMs;
