@@ -16,7 +16,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { closeServer, removeTempDir } from "./suite-helpers.mjs";
+import { assertNoPathLeak, closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // COPILOT_HOME must be set before routing.mjs resolves ARTIFACT_DIR.
 const home = await mkdtemp(join(tmpdir(), "model-router-lifecycle-"));
@@ -103,7 +103,16 @@ async function post(path, body, urlToken) {
         headers,
         body: JSON.stringify(body ?? {}),
     });
-    return { res, json: await res.json().catch(() => null) };
+    // Issue #273: keep the raw text so the leak assertions inspect exactly what
+    // the server sent, not a re-serialisation of the parsed JSON.
+    const text = await res.text();
+    let json = null;
+    try {
+        json = JSON.parse(text);
+    } catch {
+        /* non-JSON error bodies stay null */
+    }
+    return { res, json, text };
 }
 
 test("flujo completo: guardar → aplicar → pins persisten (reload + reinicio) → undo → restore (#264)", async () => {
@@ -140,10 +149,12 @@ test("flujo completo: guardar → aplicar → pins persisten (reload + reinicio)
             applySubagentSettings: async () => true,
             logError: (error) => serverErrors.push(`(restart) ${error?.stack ?? error}`),
         });
-        const after = await fetch(`${second.url}routing`);
-        assert.equal(after.status, 200);
-        assert.equal(after.headers.get("cache-control"), "no-store", "la lectura tras reinicio es no-store");
-        const body = await after.json();
+        // Issue #273: «after» is the node:test hook imported above; the local
+        // response used to shadow it (harmless today, fragile on refactor).
+        const afterState = await fetch(`${second.url}routing`);
+        assert.equal(afterState.status, 200);
+        assert.equal(afterState.headers.get("cache-control"), "no-store", "la lectura tras reinicio es no-store");
+        const body = await afterState.json();
         assert.equal(body.routing.roles.plan.model, "custom/plan", "el pin sobrevive a un reinicio del servidor");
         assert.equal(body.routing.roles.plan.effort, "high", "el pin de effort sobrevive al reinicio");
         assert.equal(body.routing.activeRouter?.name, ROUTER.name, "activeRouter sobrevive al reinicio");
@@ -187,6 +198,10 @@ test("412 precondition con la revisión real obsoleta sobre /routing y /routers/
     assert.equal(stale.json.revision, secondWriter.json.revision, "el conflicto devuelve la revisión actual");
     assert.ok(stale.json.routing, "el conflicto devuelve el routing actual para rebase");
     assert.equal(stale.res.headers.get("cache-control"), "no-store", "la respuesta de conflicto es no-store");
+    // Issue #273: el cuerpo de conflicto no puede filtrar el token ni rutas
+    // absolutas (mismo contrato que scripts/e2e.mjs flow 9 verifica).
+    assert.ok(!stale.text.includes(entry.token), "el 412 de /routing no hace eco del token");
+    assertNoPathLeak(stale.text, "el cuerpo 412 de /routing", [home]);
 
     // Un guardado con la revisión fresca SÍ pasa (la guarda es la revisión, no el
     // endpoint): If-Match válido.
@@ -202,9 +217,19 @@ test("412 precondition con la revisión real obsoleta sobre /routing y /routers/
     assert.equal(routersStale.res.status, 412, `routers obsoleto: ${routersStale.res.status}`);
     assert.equal(routersStale.json.conflict, true, "el 412 de routers está marcado como conflicto");
     assert.ok(Array.isArray(routersStale.json.routers), "el conflicto de routers devuelve la lista actual");
+    assert.ok(!routersStale.text.includes(entry.token), "el 412 de /routers/save no hace eco del token");
+    assertNoPathLeak(routersStale.text, "el cuerpo 412 de /routers/save", [home]);
 
     const okRouters = await post("routers/save", { ...ROUTER, name: "lifecycle-conflict-2", baseRevision: routersSecond.json.revision });
     assert.equal(okRouters.res.status, 200, `routers con revisión fresca: ${okRouters.res.status}`);
+
+    // Issue #273: las respuestas 412 (y su cuerpo de conflicto) no pueden dejar
+    // conexiones SSE ni plazas/timers colgados: entry.clients es el registro
+    // autoritativo de streams vivos (#163) y ningún POST lo ocupa.
+    assert.equal(entry.clients.size, 0, "el flujo 412 no deja conexiones SSE colgadas");
+    assert.equal(entry.heartbeats.size, 0, "el flujo 412 no deja timers de heartbeat");
+    const stillResponsive = await get("routing");
+    assert.equal(stillResponsive.res.status, 200, "el servidor sigue respondiendo tras los conflictos 412");
 });
 
 test("catálogo filtrado por proveedor sin fugas entre proveedores (#264)", async () => {
