@@ -35,6 +35,24 @@ import { renderHtml } from "./renderer/index.mjs";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+// Issue #278: anti slow-client. The loopback server had zero timeout handling:
+// a stalled client could hold a connection (and, worse, an in-flight handler
+// awaiting disk I/O) open indefinitely. Defaults below; overridable through
+// startServer deps (tests, future tuning) without touching the no-CORS /
+// no-store contract.
+//   - requestTimeoutMs arms a per-request socket idle timer (req.setTimeout):
+//     it covers both a client that stops streaming the request body and a
+//     handler blocked on I/O, and answers with a sanitized 408 (no internals).
+//   - SSE /events is long-lived by design, so it opts out of the request timer
+//     (the #163 heartbeat + slot limits already govern it).
+//   - headersTimeoutMs / keepAliveTimeoutMs protect the raw connection phases
+//     that run before a request handler exists (slow headers, idle keep-alive).
+//   - server.requestTimeout is left disabled (0): req.setTimeout gives us the
+//     controlled, sanitized 408 response instead of Node's bare one.
+const REQUEST_TIMEOUT_MS = 30_000;
+const HEADERS_TIMEOUT_MS = 60_000;
+const KEEP_ALIVE_TIMEOUT_MS = 5_000;
+
 // Issue #163: SSE hardening. /events was an unauthenticated, never-ending
 // stream with no admission control and no keep-alive: any local process could
 // pin open sockets indefinitely, idle proxies could sever live streams, and an
@@ -69,6 +87,15 @@ const SSE_RETRY_MS = 3_000;
 // ClientError messages gets this generic reply, and only the extension log
 // channel receives the detail.
 const GENERIC_INTERNAL_ERROR = "Error interno del servidor. Revisa el registro de la extensión.";
+
+// Issue #278: sanitized 408 reply for a request that stalled past the idle
+// timeout. Generic, no internal detail (no path, no timer value semantics).
+const REQUEST_TIMEOUT_ERROR = "Tiempo de espera de la solicitud agotado.";
+
+// Marks a request whose socket was destroyed by the idle timeout, so the
+// handler's resulting rejection is recognised as an expected disconnect rather
+// than reported as an unexpected server failure.
+const REQUEST_TIMED_OUT = Symbol("requestTimedOut");
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -229,14 +256,16 @@ export function formatErrorForLog(error) {
  * Boot a loopback server on an ephemeral port.
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
- *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, reconcileRouters } —
+ *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, reconcileRouters,
+ *         requestTimeoutMs, headersTimeoutMs, keepAliveTimeoutMs } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
  *   (issue #163) tune the /events hardening and default to the production
  *   policy documented in the README; reconcileRouters (issue #178) is the
  *   rename-recovery hook run before the server can serve a single routers
- *   read, overridable so tests can simulate a failing recovery.
+ *   read, overridable so tests can simulate a failing recovery; the *TimeoutMs
+ *   overrides (issue #278) tune the anti slow-client limits for tests.
  */
 export async function startServer(deps) {
     const {
@@ -248,6 +277,9 @@ export async function startServer(deps) {
         sseMaxConnections = SSE_MAX_CONNECTIONS,
         sseHeartbeatMs = SSE_HEARTBEAT_MS,
         sseRetryMs = SSE_RETRY_MS,
+        requestTimeoutMs = REQUEST_TIMEOUT_MS,
+        headersTimeoutMs = HEADERS_TIMEOUT_MS,
+        keepAliveTimeoutMs = KEEP_ALIVE_TIMEOUT_MS,
         reconcileRouters: reconcile = reconcileRouters,
     } = deps;
     // Issue #163: heartbeats is the per-response interval registry backing the
@@ -385,6 +417,27 @@ export async function startServer(deps) {
     async function handle(req, res) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
+        // Issue #278: anti slow-client. Arm a per-request idle timer on the
+        // socket. req.setTimeout fires when no bytes move for requestTimeoutMs,
+        // which covers both a client that stalls while streaming the body and a
+        // handler blocked on disk I/O. We answer with a sanitized 408 (no-store,
+        // via sendJson) and destroy the socket so nothing keeps a handler or slot
+        // alive. SSE /events is long-lived by design: it is exempt (the timer is
+        // disarmed immediately in its branch below), leaving the #163 heartbeat
+        // and slot limits to govern it. Once the response finishes the timer is
+        // cleared so it can never sever a healthy keep-alive connection.
+        const isSse = req.method === "GET" && url.pathname === "/events";
+        if (!isSse && requestTimeoutMs > 0) {
+            req.setTimeout(requestTimeoutMs, () => {
+                req[REQUEST_TIMED_OUT] = true;
+                if (!res.headersSent) {
+                    sendJson(res, 408, { error: REQUEST_TIMEOUT_ERROR });
+                }
+                req.destroy();
+            });
+            res.on("finish", () => req.setTimeout(0));
+        }
+
         // DNS-rebinding guard: only answer for the loopback host we bound to.
         const host = req.headers.host ?? "";
         if (boundPort && host !== `127.0.0.1:${boundPort}`) {
@@ -397,7 +450,11 @@ export async function startServer(deps) {
             return;
         }
 
-        if (req.method === "GET" && url.pathname === "/events") {
+        if (isSse) {
+            // Issue #278: SSE streams are long-lived by design; they were left
+            // out of the request idle timer above, but disarm any socket timeout
+            // defensively so this branch never inherits one.
+            req.setTimeout(0);
             // Issue #197: SSE admission is gated on the same per-instance token
             // the POST mutations use. EventSource cannot send custom headers, so
             // the canvas passes it as ?token=… (client-actions.mjs); the compare
@@ -714,6 +771,11 @@ export async function startServer(deps) {
     // replies with the sanitized generic 500.
     const server = createServer((req, res) => {
         handle(req, res).catch((error) => {
+            // Issue #278: a timed-out request destroys its socket, which can make
+            // the in-flight handler reject with an abort/ECONNRESET-style error.
+            // That is expected: the client is already gone, so there is nothing to
+            // write and it must not be reported as an unexpected server failure.
+            if (req[REQUEST_TIMED_OUT]) return;
             reportUnexpected(error);
             if (res.headersSent) {
                 res.end();
@@ -722,6 +784,16 @@ export async function startServer(deps) {
             sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
         });
     });
+
+    // Issue #278: connection-level timeouts cover the phases that run before a
+    // request handler exists. headersTimeout severs a client that stalls while
+    // sending the request line/headers; keepAliveTimeout reaps idle pooled
+    // connections between requests. server.requestTimeout is deliberately left
+    // disabled — the per-request req.setTimeout in `handle` produces the
+    // sanitized 408 instead, and SSE streams stay exempt from it.
+    server.requestTimeout = 0;
+    server.headersTimeout = headersTimeoutMs;
+    server.keepAliveTimeout = keepAliveTimeoutMs;
 
     // Issue #163 (3): teardown belt — any heartbeat still registered when the
     // server closes is cleared, so shutdown cannot leave intervals running.
