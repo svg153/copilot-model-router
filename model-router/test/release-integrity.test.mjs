@@ -674,6 +674,49 @@ test("CLI still fails on drift belonging to the scoped version", { skip: REPO_ON
     }
 });
 
+// Issue #272: on CI (GITHUB_ACTIONS=true), out-of-scope findings are emitted as
+// ::warning:: GitHub annotations (format `::warning file=...::version=<v>
+// kind=<k>`) instead of the local readable text, so they show in the check
+// summary while the scoped run stays green (exit 0).
+test("CLI emits out-of-scope findings as ::warning:: annotations on CI", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        // 1.0.1 carries a bump commit with no tag: pre-existing drift, OUT of scope.
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"], tagged: ["1.0.2"], sections: ["1.0.1", "1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to", "1.0.2"], {
+            encoding: "utf8",
+            env: { ...process.env, GITHUB_ACTIONS: "true" },
+        });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stdout, /::warning file=scripts\/check-release-integrity\.mjs::version=1\.0\.1 kind=drift/);
+        // Local readable text is NOT used on CI.
+        assert.doesNotMatch(run.stdout, /falta tag v1\.0\.1/);
+        // The scoped version stays coherent and green.
+        assert.match(run.stdout, /v1\.0\.2 coherente/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// Issue #272: in CI mode an out-of-scope orphan/wrong-tree finding still keeps
+// its category in the annotation's kind= field.
+test("CLI annotation carries the finding kind on CI", async () => {
+    const { formatWarningAnnotation, findingKind } = await import("../../scripts/check-release-integrity.mjs");
+    assert.equal(findingKind({ version: "1.0.1", missingTag: true }), "drift");
+    assert.equal(findingKind({ kind: "orphan", version: "0.9.9" }), "orphan");
+    assert.equal(findingKind({ kind: "wrong-tree", version: "1.0.0" }), "wrong-tree");
+    assert.equal(
+        formatWarningAnnotation({ version: "1.0.1", missingTag: true }),
+        "::warning file=scripts/check-release-integrity.mjs::version=1.0.1 kind=drift",
+    );
+    assert.equal(
+        formatWarningAnnotation({ kind: "orphan", version: "0.9.9" }),
+        "::warning file=scripts/check-release-integrity.mjs::version=0.9.9 kind=orphan",
+    );
+});
+
 test("CLI rejects an invalid --scope-to value", { skip: REPO_ONLY_SKIP }, () => {
     const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
     try {

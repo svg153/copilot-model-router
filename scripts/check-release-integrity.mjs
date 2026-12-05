@@ -60,6 +60,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_CHANGELOG = resolve(REPO_ROOT, "CHANGELOG.md");
+// Issue #272: workspace-relative path used as the file= target of GitHub Actions
+// ::warning:: annotations for out-of-scope findings, so the annotation renders
+// against this script in the PR check summary.
+const SELF_FILE = "scripts/check-release-integrity.mjs";
 
 // Matches a release-bump commit subject: "chore(release): v1.2.3 [skip ci]".
 const RELEASE_SUBJECT = /^chore\(release\):\s+v(\d+\.\d+\.\d+)/;
@@ -493,6 +497,22 @@ function formatFinding(f) {
     return `  - ${f.version}${commit}: ${parts.join(" y ")}`;
 }
 
+// Issue #272: a finding's category. Drift findings (missing tag / CHANGELOG
+// section) carry no explicit `kind` field, so they normalize to "drift"; orphan
+// and wrong-tree findings set it. Kept in sync with formatFinding's branches.
+export function findingKind(f) {
+    return f?.kind ?? "drift";
+}
+
+// Issue #272: GitHub Actions workflow command that turns an out-of-scope finding
+// into a ::warning:: annotation, so it shows in the check summary/annotation
+// line and not only in the raw log. The path is relative to the workspace root
+// so the annotation attaches to this script. version/kind are plain tokens
+// (semver + category), so no workflow-command escaping is needed.
+export function formatWarningAnnotation(f) {
+    return `::warning file=${SELF_FILE}::version=${f?.version ?? ""} kind=${findingKind(f)}`;
+}
+
 if (isCli) {
     try {
         const opts = parseArgs(process.argv.slice(2));
@@ -516,9 +536,18 @@ if (isCli) {
         if (scope !== null) {
             const { scoped, warnings } = splitScopedFindings(findings, scope);
             const sortedWarnings = warnings.sort(byVersion);
+            // Issue #272: on CI (GITHUB_ACTIONS=true), render out-of-scope findings
+            // as ::warning:: GitHub annotations so they surface in the check summary,
+            // not only in the raw log. Locally, keep the human-readable text.
+            const isCI = process.env.GITHUB_ACTIONS === "true";
             if (sortedWarnings.length) {
-                console.log(`check-release-integrity: ${sortedWarnings.length} anomalía(s) fuera del scope (--scope-to v${scope}), solo aviso (issue #263):`);
-                for (const f of sortedWarnings) console.log(formatFinding(f));
+                if (isCI) {
+                    console.log(`check-release-integrity: ${sortedWarnings.length} anomalía(s) fuera del scope (--scope-to v${scope}), anotadas como ::warning:: (issue #272):`);
+                    for (const f of sortedWarnings) console.log(formatWarningAnnotation(f));
+                } else {
+                    console.log(`check-release-integrity: ${sortedWarnings.length} anomalía(s) fuera del scope (--scope-to v${scope}), solo aviso (issue #263):`);
+                    for (const f of sortedWarnings) console.log(formatFinding(f));
+                }
             }
             if (scoped.length === 0) {
                 console.log(`check-release-integrity: v${scope} coherente (tag + CHANGELOG); ${checked} versiones de release inspeccionadas, ${sortedWarnings.length} aviso(s) fuera del scope.`);
