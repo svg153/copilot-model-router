@@ -461,18 +461,33 @@ let routersLockTail = Promise.resolve();
 // crash-recovery suite arms one-shot failures at each point of the journaled
 // rename path (journal write, staging write, commit rename) to prove no point
 // of the sequence can leave visible inconsistent state.
+//
+// Hardening (issue #198): the seam is gated behind an explicit env flag
+// `COPILOT_ROUTER_FS_INJECTION === "1"`. Without it, `injectFsFailure` and
+// `clearInjectedFsFailure` are no-ops, so a direct importer of this module
+// (the seams are NOT on the public routing.mjs facade) cannot arm a failure in
+// a real user runtime. They stay exported for test compatibility; the
+// crash-recovery suite opts in via that env in its setup.
 let fsFail = null;
+
+function fsInjectionEnabled() {
+    return process.env.COPILOT_ROUTER_FS_INJECTION === "1";
+}
 
 /** Arm a one-shot failure of `fsName` for the next call whose first string
  *  argument matches `pathIncludes` (a substring, or a predicate on the path).
  *  The arm is consumed by the FIRST call that matches; it never leaks: the
- *  wrappers clear it once fired, and `fsFail` is module-private. */
+ *  wrappers clear it once fired, and `fsFail` is module-private.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
 export function injectFsFailure(fsName, pathIncludes) {
+    if (!fsInjectionEnabled()) return;
     fsFail = { fsName, pathIncludes, fired: false };
 }
 
-/** Disarm a pending injection that never matched, so it cannot leak into a later call. */
+/** Disarm a pending injection that never matched, so it cannot leak into a later call.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
 export function clearInjectedFsFailure() {
+    if (!fsInjectionEnabled()) return;
     fsFail = null;
 }
 
