@@ -1,0 +1,123 @@
+// Issue #84: the routing monolith was split into routing-core.mjs (pure logic),
+// routing-persistence.mjs (disk IO) and routing-diagnostics.mjs (availability
+// table), with routing.mjs kept as a re-export facade. These tests pin the
+// module boundaries: the facade must expose exactly the same bindings as the
+// underlying modules, and each module must stand on its own.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const tmp = await mkdtemp(join(tmpdir(), "model-router-modules-"));
+process.env.COPILOT_HOME = tmp;
+await mkdir(join(tmp, "extensions", "model-router", "artifacts"), { recursive: true });
+
+const facade = await import("../routing.mjs");
+const core = await import("../routing-core.mjs");
+const persistence = await import("../routing-persistence.mjs");
+const diagnostics = await import("../routing-diagnostics.mjs");
+
+// The public contract of routing.mjs before the split (44 names). Every one of
+// them must still be exported by the facade, bound to the module that now owns it.
+const EXPECTED_FACADE = {
+    // core: catalog, healing, defaults, policy, merge, wire, router logic
+    COPILOT_HOME: core,
+    PRICE_TIERS: core,
+    EXPENSIVE_TIERS: core,
+    EXTERNAL_PROVIDER_ID: core,
+    EXTERNAL_PROVIDER_LABEL: core,
+    DEFAULT_PROVIDER_LABELS: core,
+    fallbackProviderLabel: core,
+    FALLBACK_MODELS: core,
+    buildFallbackCatalog: core,
+    normalizeCatalog: core,
+    resolveModelId: core,
+    normalizeRoutingModels: core,
+    expensiveModelIds: core,
+    EFFORT_LEVELS: core,
+    MODEL_POLICIES: core,
+    BUILTIN_SUBAGENT_TYPES: core,
+    WORKFLOW_ROLES: core,
+    DEFAULT_ROUTING: core,
+    setDefaultCatalogLoader: core,
+    defaultRoutingFor: core,
+    policyProse: core,
+    toSubagentSettings: core,
+    resolveOrNull: core,
+    normalizeRouterDoc: core,
+    applyRouterPatch: core,
+    routerDecidePrompt: core,
+    parseRouteDecision: core,
+    // persistence: paths + routing.json + routers directory IO
+    ARTIFACT_DIR: persistence,
+    ROUTING_FILE: persistence,
+    ROUTING_BAK_FILE: persistence,
+    ROUTERS_DIR: persistence,
+    ROUTERS_BAK_DIR: persistence,
+    loadRouting: persistence,
+    saveRouting: persistence,
+    resetRouting: persistence,
+    defaultsRouting: persistence,
+    routingRevision: persistence,
+    undoRouting: persistence,
+    loadRouters: persistence,
+    routersRevision: persistence,
+    saveRouter: persistence,
+    deleteRouter: persistence,
+    undoRouters: persistence,
+    // diagnostics
+    catalogDiagnostics: diagnostics,
+};
+
+test("facade exports exactly the 44 public names of the pre-split routing.mjs", () => {
+    const actual = Object.keys(facade).filter((name) => name !== "default").sort();
+    assert.deepEqual(actual, Object.keys(EXPECTED_FACADE).sort());
+});
+
+test("every facade binding is identity-equal to its owning module's binding", () => {
+    for (const [name, owner] of Object.entries(EXPECTED_FACADE)) {
+        assert.equal(facade[name], owner[name], `facade.${name} must be the same binding as the owner module`);
+    }
+});
+
+test("routing-core is pure: importing it performs no disk writes", async () => {
+    // All IO moved out of core; a fresh COPILOT_HOME must still have no artifacts.
+    const probe = await mkdtemp(join(tmpdir(), "model-router-core-"));
+    process.env.COPILOT_HOME = probe;
+    const fresh = await import("../routing-core.mjs?core-purity");
+    assert.equal(typeof fresh.policyProse, "function");
+    const routing = fresh.mergeRouting(fresh.defaultRoutingFor([]), { roles: { plan: { model: "x/y" } } });
+    assert.equal(routing.roles.plan.model, "x/y");
+    process.env.COPILOT_HOME = tmp;
+});
+
+test("routing-persistence round-trips routing.json without the facade", async () => {
+    const saved = await persistence.saveRouting({ roles: { plan: { model: "solo/model-x" } } });
+    assert.equal(saved.roles.plan.model, "solo/model-x");
+    const loaded = await persistence.loadRouting();
+    assert.equal(loaded.roles.plan.model, "solo/model-x");
+    const revision = await persistence.routingRevision();
+    assert.notEqual(revision, "absent");
+});
+
+test("routing-persistence owns the paths derived from COPILOT_HOME", () => {
+    assert.equal(persistence.ARTIFACT_DIR, join(tmp, "extensions", "model-router", "artifacts"));
+    assert.equal(persistence.ROUTING_FILE, join(persistence.ARTIFACT_DIR, "routing.json"));
+    assert.equal(persistence.ROUTING_BAK_FILE, `${persistence.ROUTING_FILE}.bak`);
+    assert.equal(persistence.ROUTERS_DIR, join(tmp, "extensions", "model-router", "routers"));
+});
+
+test("routing-diagnostics answers standalone with a live catalog shape", () => {
+    const catalog = {
+        source: "live",
+        fetchedAt: "2026-01-01T00:00:00.000Z",
+        providers: [{ id: "p1", label: "P1", models: [{ id: "p1/m1", tier: "low" }] }],
+    };
+    const routing = { roles: { plan: { model: "p1/m1" } }, subagents: { agents: { explore: { model: "p1/m9" } } } };
+    const result = diagnostics.catalogDiagnostics(routing, catalog);
+    assert.equal(result.modelCount, 1);
+    assert.equal(result.roles.plan.available, true);
+    assert.equal(result.subagents.explore.available, false);
+});

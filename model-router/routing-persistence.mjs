@@ -1,0 +1,314 @@
+// Routing persistence (issue #84): all disk operations — load, save, reset,
+// undo, revisions, router-file read/write — on top of the pure functions in
+// routing-core.mjs. routing.mjs re-exports everything so existing consumers
+// keep importing from one module.
+
+import { copyFile, mkdir, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+
+import {
+    COPILOT_HOME,
+    DEFAULT_ROUTING,
+    ROUTER_NAME_RE,
+    detectedCatalog,
+    defaultRoutingFor,
+    mergeRouting,
+    modelsFromCatalog,
+    normalizeRouterDoc,
+    normalizeRoutingModels,
+    parseRouting,
+} from "./routing-core.mjs";
+
+export const ARTIFACT_DIR = join(COPILOT_HOME, "extensions", "model-router", "artifacts");
+export const ROUTING_FILE = join(ARTIFACT_DIR, "routing.json");
+export const ROUTING_BAK_FILE = `${ROUTING_FILE}.bak`;
+
+// ============================== Routers directory (issue #68) ================
+//
+// On-disk persistence for router definitions: per-file .json under a named
+// directory, single-step undo, optimistic 412 on stale baseRevision.
+
+export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
+export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
+
+/** Reads every *.json in a directory into { filename: content }, skipping unreadable files. */
+export async function readRouterFiles(dir) {
+    const out = {};
+    let entries;
+    try {
+        entries = await readdir(dir);
+    } catch {
+        return out;
+    }
+    for (const file of entries.filter((entry) => entry.endsWith(".json")).sort()) {
+        try {
+            out[file] = await readFile(join(dir, file), "utf8");
+        } catch {
+            /* unreadable file: skipped, the tab keeps working with the rest */
+        }
+    }
+    return out;
+}
+
+/**
+ * Valid router definitions, sorted by filename. Structurally invalid files are
+ * skipped rather than breaking the whole tab; model ids are kept as written
+ * (strictModels off) so catalog drift cannot hide a router the user saved.
+ */
+export async function loadRouters() {
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const out = [];
+    for (const raw of Object.values(await readRouterFiles(ROUTERS_DIR))) {
+        try {
+            out.push(normalizeRouterDoc(parseRouting(raw), models, { strictModels: false }));
+        } catch {
+            /* broken router file: skipped */
+        }
+    }
+    return out;
+}
+
+/**
+ * Content fingerprint of the whole routers directory (sorted filename +
+ * content), so one revision covers every router the way routingRevision
+ * covers routing.json. "absent" is the normal first-run state.
+ */
+export async function routersRevision() {
+    const files = await readRouterFiles(ROUTERS_DIR);
+    const names = Object.keys(files);
+    if (!names.length) return "absent";
+    const hash = createHash("sha256");
+    for (const name of names) {
+        hash.update(name);
+        hash.update(files[name]);
+    }
+    return hash.digest("hex").slice(0, 16);
+}
+
+/**
+ * Single-step undo backup for the whole routers directory, mirroring
+ * routing.json.bak: snapshot the current files before each mutation, and skip
+ * the snapshot when it would be identical so a no-op write cannot clobber a
+ * good backup (same lesson as backupRouting). Routers created after the
+ * snapshot are not removed by an undo; that is the documented single-step limit.
+ */
+async function snapshotRouters() {
+    const current = await readRouterFiles(ROUTERS_DIR);
+    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
+    const same =
+        Object.keys(current).length === Object.keys(backup).length &&
+        Object.keys(current).every((file) => backup[file] === current[file]);
+    if (same) return;
+    await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+    for (const file of Object.keys(backup)) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
+    for (const [file, content] of Object.entries(current)) {
+        await writeFile(join(ROUTERS_BAK_DIR, file), content, "utf8");
+    }
+}
+
+function routerConflictError(current, routers) {
+    const error = new Error("Otra ventana guardó cambios en los routers antes que tú.");
+    error.status = 412;
+    error.routers = routers;
+    error.revision = current;
+    return error;
+}
+
+export async function saveRouter(doc, { baseRevision } = {}) {
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const router = normalizeRouterDoc(doc, models);
+    if (typeof baseRevision === "string" && baseRevision) {
+        const current = await routersRevision();
+        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+    }
+    await snapshotRouters();
+    const json = `${JSON.stringify(router, null, 2)}\n`;
+    await mkdir(ROUTERS_DIR, { recursive: true });
+    const target = join(ROUTERS_DIR, `${router.name}.json`);
+    const tmp = `${target}.tmp`;
+    await writeFile(tmp, json, "utf8");
+    await rename(tmp, target);
+    return { router, revision: await routersRevision() };
+}
+
+export async function deleteRouter(name, { baseRevision } = {}) {
+    const slug = typeof name === "string" ? name.trim() : "";
+    if (!ROUTER_NAME_RE.test(slug)) throw new Error("Nombre de router inválido.");
+    if (typeof baseRevision === "string" && baseRevision) {
+        const current = await routersRevision();
+        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+    }
+    await snapshotRouters();
+    try {
+        await unlink(join(ROUTERS_DIR, `${slug}.json`));
+    } catch {
+        throw new Error(`No existe el router «${slug}».`);
+    }
+    return { revision: await routersRevision() };
+}
+
+/** Restores the snapshot taken before the last mutation, one file at a time (swap, like undoRouting). */
+export async function undoRouters() {
+    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
+    const files = Object.keys(backup);
+    if (!files.length) throw new Error("No hay una versión anterior de los routers que deshacer.");
+    for (const file of files) {
+        const prevRaw = backup[file];
+        const target = join(ROUTERS_DIR, file);
+        let curRaw = null;
+        try {
+            curRaw = await readFile(target, "utf8");
+        } catch {
+            /* deleted since the backup: undo restores it */
+        }
+        if (curRaw === prevRaw) continue;
+        await mkdir(ROUTERS_DIR, { recursive: true });
+        const tmp = `${target}.tmp`;
+        await writeFile(tmp, prevRaw, "utf8");
+        await rename(tmp, target);
+        if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
+        else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
+    }
+    return { routers: await loadRouters(), revision: await routersRevision() };
+}
+
+// ============================== routing.json persistence ======================
+
+/** Only snapshots a config we know is valid, so a bad read cannot clobber a good backup.
+ * A write identical to the current file carries no information; skipping the copy in
+ * that case keeps a good backup alive through repeated no-op saves and resets. */
+async function backupRouting(nextJson) {
+    try {
+        const raw = await readFile(ROUTING_FILE, "utf8");
+        parseRouting(raw);
+        if (typeof nextJson === "string" && raw === nextJson) return false;
+        await copyFile(ROUTING_FILE, ROUTING_BAK_FILE);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function loadBackupRouting() {
+    try {
+        return mergeRouting(DEFAULT_ROUTING, parseRouting(await readFile(ROUTING_BAK_FILE, "utf8")), {
+            replaceAgentEntries: true,
+        });
+    } catch {
+        return null;
+    }
+}
+
+export async function loadRouting() {
+    // Healing happens in memory only: the read path never writes the file, so a
+    // pre-existing routing.json with bare ids works again without being touched.
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const heal = (routing) => normalizeRoutingModels(routing, models);
+    let raw;
+    try {
+        raw = await readFile(ROUTING_FILE, "utf8");
+    } catch (error) {
+        // A missing file is the normal first-run case. Anything else (a lock held
+        // by a scanner, a permissions blip) must not silently become the new truth.
+        if (error?.code !== "ENOENT") {
+            const recovered = await loadBackupRouting();
+            if (recovered) return heal(recovered);
+        }
+        return heal(mergeRouting(defaultRoutingFor(catalog), null));
+    }
+    try {
+        return heal(mergeRouting(DEFAULT_ROUTING, parseRouting(raw), { replaceAgentEntries: true }));
+    } catch {
+        // Corrupt on disk: prefer the last known-good config over generated defaults.
+        const recovered = await loadBackupRouting();
+        if (recovered) return heal(recovered);
+        return heal(mergeRouting(defaultRoutingFor(catalog), null));
+    }
+}
+
+export async function saveRouting(patch) {
+    const merged = mergeRouting(await loadRouting(), patch);
+    const next = normalizeRoutingModels(merged, modelsFromCatalog(await detectedCatalog()));
+    const json = `${JSON.stringify(next, null, 2)}\n`;
+    await backupRouting(json);
+    await mkdir(dirname(ROUTING_FILE), { recursive: true });
+    const tmp = `${ROUTING_FILE}.tmp`;
+    await writeFile(tmp, json, "utf8");
+    await rename(tmp, ROUTING_FILE);
+    return next;
+}
+
+export async function resetRouting() {
+    const catalog = await detectedCatalog();
+    const defaults = normalizeRoutingModels(defaultRoutingFor(catalog), modelsFromCatalog(catalog));
+    const json = `${JSON.stringify(defaults, null, 2)}\n`;
+    await backupRouting(json);
+    await mkdir(dirname(ROUTING_FILE), { recursive: true });
+    await writeFile(ROUTING_FILE, json, "utf8");
+    return mergeRouting(defaults, null);
+}
+
+/**
+ * The routing document as it would look after /reset, without touching disk.
+ * The canvas uses it to preview a reset as a diff instead of a blind confirm.
+ */
+export async function defaultsRouting() {
+    const catalog = await detectedCatalog();
+    const defaults = normalizeRoutingModels(defaultRoutingFor(catalog), modelsFromCatalog(catalog));
+    return mergeRouting(defaults, null);
+}
+
+/**
+ * Content fingerprint of routing.json as stored on disk (not the healed
+ * in-memory view, so catalog drift between load and save never fakes a
+ * conflict). "absent" identifies the normal first-run state with no file.
+ */
+export async function routingRevision() {
+    try {
+        return createHash("sha256").update(await readFile(ROUTING_FILE, "utf8")).digest("hex").slice(0, 16);
+    } catch {
+        return "absent";
+    }
+}
+
+/**
+ * Single-step undo: restore the previous saved state from routing.json.bak by
+ * swapping it with the current file, so a second undo replays the swap rather
+ * than losing the state you just discarded. The backup is only trusted after
+ * parsing it, and messages are written for people, not for logs.
+ */
+export async function undoRouting() {
+    let prevRaw;
+    try {
+        prevRaw = await readFile(ROUTING_BAK_FILE, "utf8");
+    } catch {
+        throw new Error("No hay una versión anterior que deshacer.");
+    }
+    try {
+        parseRouting(prevRaw);
+    } catch {
+        throw new Error("La copia de seguridad está dañada; no se puede deshacer.");
+    }
+    let curRaw = null;
+    try {
+        curRaw = await readFile(ROUTING_FILE, "utf8");
+    } catch {
+        /* routing.json missing: undo just restores the backup */
+    }
+    if (curRaw === prevRaw) return loadRouting();
+    await mkdir(dirname(ROUTING_FILE), { recursive: true });
+    const tmp = `${ROUTING_FILE}.tmp`;
+    await writeFile(tmp, prevRaw, "utf8");
+    await rename(tmp, ROUTING_FILE);
+    if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});
+    else await writeFile(ROUTING_BAK_FILE, curRaw, "utf8");
+    return loadRouting();
+}
+
+// The availability-table diagnostics live in routing-diagnostics.mjs; the
+// facade re-exports them from there.
+export { catalogDiagnostics } from "./routing-diagnostics.mjs";
