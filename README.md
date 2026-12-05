@@ -464,7 +464,9 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 The routing regression tests run with `node --test model-router/test/*.test.mjs`.
 After an intentional, reviewed renderer change, regenerate the pinned golden
-HTML with `node scripts/regen-golden.mjs`.
+HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
+gets its own `__golden__/client-*.js` pin, and the suite fails if a client
+module is added without one or if `regen-golden.mjs` stops regenerating it.
 
 ## Configuración
 

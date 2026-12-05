@@ -5,7 +5,7 @@
 //   npm run regen-golden
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,3 +48,43 @@ for (const { spec, export: exportName, golden: goldenName } of RENDERER_MODULE_G
         assert.ok(actual === expected, `${exportName} differs from golden ${goldenName}`);
     });
 }
+
+// Issue #103: guard the pin set itself, not just the bytes it currently pins.
+// A new renderer/client-*.mjs added without a RENDERER_MODULE_GOLDENS entry
+// silently escapes the byte-level pin — exactly how client-routers.mjs went
+// unpinned until issue #113. Naming is derived from the module file, so adding
+// a client module forces its own golden pin.
+const RENDERER_DIR = join(HERE, "..", "renderer");
+const REGEN_SCRIPT = join(HERE, "..", "..", "scripts", "regen-golden.mjs");
+
+test("every renderer client module has its own byte-level golden pin", () => {
+    const clientModules = readdirSync(RENDERER_DIR)
+        .filter((name) => /^client-.+\.mjs$/.test(name))
+        .sort();
+    assert.ok(clientModules.length > 0, "no renderer client modules found");
+
+    const pinnedByGolden = new Map(RENDERER_MODULE_GOLDENS.map((entry) => [entry.golden, entry]));
+    for (const file of clientModules) {
+        const stem = file.replace(/\.mjs$/, "");
+        const golden = `${stem}.js`;
+        const exportName = stem.replace(/-/g, "_").toUpperCase();
+
+        const entry = pinnedByGolden.get(golden);
+        assert.ok(entry, `${file} has no golden pin in RENDERER_MODULE_GOLDENS`);
+        assert.equal(entry.spec, `../renderer/${file}`, `${golden} pins the wrong module`);
+        assert.equal(entry.export, exportName, `${golden} pins the wrong export`);
+
+        const expected = readFileSync(join(HERE, "__golden__", golden), "utf8");
+        assert.ok(expected.length > 0, `golden ${golden} is empty`);
+    }
+});
+
+test("regen-golden.mjs regenerates every golden pinned by RENDERER_MODULE_GOLDENS", () => {
+    const script = readFileSync(REGEN_SCRIPT, "utf8");
+    for (const { spec, export: exportName, golden } of RENDERER_MODULE_GOLDENS) {
+        const modulePath = spec.replace(/^\.\.\//, "");
+        assert.ok(script.includes(modulePath), `regen-golden.mjs never loads ${modulePath}`);
+        assert.ok(script.includes(exportName), `regen-golden.mjs never reads ${exportName}`);
+        assert.ok(script.includes(`"${golden}"`), `regen-golden.mjs never writes ${golden}`);
+    }
+});
