@@ -738,6 +738,30 @@ test("CLI exits 0 when foreign drift exists but the scoped version is clean", { 
     }
 });
 
+// Issue #276: the scoped success message must surface active exemptions, the
+// same way the unscoped success message does, so a green scoped run never hides
+// a documented rollback exemption from the reader.
+test("CLI scoped success reports active exemptions in the summary", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        // 1.0.2 was rolled back (bump reverted, tag gone): a SHA-bound exemption.
+        // Scoping to the coherent 1.0.1 leaves scoped drift empty and must pass,
+        // while naming the 1.0.2 exemption in the success line.
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+            reverted: ["1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to", "1.0.1"], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stdout, /v1\.0\.1 coherente/);
+        assert.match(run.stdout, /exenciones documentadas:.*1\.0\.2@[0-9a-f]{8}/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("CLI still fails on drift belonging to the scoped version", { skip: REPO_ONLY_SKIP }, () => {
     const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
     try {

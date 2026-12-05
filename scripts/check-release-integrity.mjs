@@ -585,7 +585,8 @@ if (isCli) {
                 }
             }
             if (scoped.length === 0) {
-                console.log(`check-release-integrity: v${scope} coherente (tag + CHANGELOG); ${checked} versiones de release inspeccionadas, ${sortedWarnings.length} aviso(s) fuera del scope.`);
+                const ex = exemptionSummary.length ? ` (exenciones documentadas: ${exemptionSummary.join(", ")})` : "";
+                console.log(`check-release-integrity: v${scope} coherente (tag + CHANGELOG); ${checked} versiones de release inspeccionadas, ${sortedWarnings.length} aviso(s) fuera del scope${ex}.`);
                 process.exit(0);
             }
             console.error(`check-release-integrity: DRIFT del bump actual v${scope} en ${scoped.length} hallazgo(s):`);

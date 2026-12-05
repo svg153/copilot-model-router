@@ -285,8 +285,9 @@ jobs:
 
       - name: Verify release integrity on main (issue #249)
         # Issue #263: scope the always() gate to the version this run bumped.
-        # When the release job produced a version (bump step succeeded, or the
-        # version is known from a prior step), only drift belonging to THAT
+        # The only source of `needs.release.outputs.version` is the bump step
+        # (`steps.bump.outputs.version`), so a version is present exactly when
+        # the bump landed. When it is present, only drift belonging to THAT
         # version fails the job — foreign findings (orphan tags from other
         # branches, manual releases, pre-existing anomalies) are reported as
         # warnings and the run stays green, so a green release is no longer
