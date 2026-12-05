@@ -1,7 +1,7 @@
 // Issue #309: deferred load of the canvas renderer.
 //
 // renderer/index.mjs pulls in ~250KB of string-builder modules (styles, body
-// and the eight client-*.mjs files). That work is only needed to serve the
+// and the ten client-*.mjs files). That work is only needed to serve the
 // "/" page, but as a static import of routes.mjs it sat on the server's boot
 // critical path: parsing it delayed the moment the loopback socket could
 // listen. Importing lazily keeps startServer() free of the renderer graph
