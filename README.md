@@ -69,13 +69,17 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
 - **Guardar / eliminar / deshacer**: cada guardado conserva una copia anterior
   (`.bak`) para el botón **Deshacer**; hay control de concurrencia (si otro proceso
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
-  pisar el cambio ajeno).
+  pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
+  `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
 - **Aplicar router**: el botón *Aplicar router* traduce las rutas del router a
   pines por rol de `routing.json` (orquestar/planificar/ejecutar/verificar) usando
   los criterios `when` y el catálogo de modelos. Los ids de modelo que no existen en
   el catálogo **se reportan, nunca se sustituyen**: la operación falla de forma
   visible en lugar de fijar un modelo inventado. Además guarda un snapshot
   `activeRouter` en `routing.json` para que el workflow sepa qué router estaba activo.
+  Si después de aplicar, guardar o borrar el panel no consigue refrescar la lista,
+  lo dice en el estado de la pestaña (en amarillo) y sigue con la última revisión
+  conocida en vez de avanzar en silencio con datos dudosos.
 - **Switching `auto` + decisor explícito**: si el router usa `switching: "auto"`, el
   workflow *plan-then-execute* consulta en cada etapa a un modelo barato (el rol
   `execute`) con un prompt de decisión estricta en JSON; la ruta elegida fija el

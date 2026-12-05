@@ -94,6 +94,12 @@ code, .mono {
     background: color-mix(in srgb, var(--true-color-red, #cf222e) 10%, transparent);
     border-color: color-mix(in srgb, var(--true-color-red, #cf222e) 35%, transparent);
 }
+/* El aviso de la pestaña de routers es un <p class="sub"> y setRoutersStatus ya
+   le fija data-tone, pero sin estas reglas el tono no se veía nunca (issue #102):
+   un fallo del refresco de routers debe notarse, no pasar desapercibido. */
+.sub[data-tone="ok"] { color: var(--true-color-green, #1a7f37); }
+.sub[data-tone="warn"] { color: var(--true-color-yellow, #9a6700); }
+.sub[data-tone="err"] { color: var(--true-color-red, #cf222e); }
 
 button, select, input {
     font: inherit;

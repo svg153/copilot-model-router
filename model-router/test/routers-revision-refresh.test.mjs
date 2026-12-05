@@ -1,0 +1,246 @@
+// Regresión issue #102: /routers/apply responde con la revisión de routing.json.
+// Si esa revisión se guarda en `routersRevision`, el siguiente /routers/save (o
+// /routers/delete) manda un `baseRevision` ajeno y el servidor responde 412 sin
+// conflicto real. El refresco silencioso (`catch` vacío) lo corregía por
+// accidente, pero si fallaba el aviso no existía.
+//
+// El cliente es una cadena que se inyecta en el HTML, así que aquí se ejecuta
+// la sección CLIENT_ROUTERS dentro de un contexto `vm` con un `fetch` apuntando
+// al servidor loopback real (mismo aislamiento de COPILOT_HOME que
+// routing-routers.test.mjs) para poder observar qué envía de verdad.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+import { createContext, runInContext } from "node:vm";
+
+const home = await mkdtemp(join(tmpdir(), "model-router-102-"));
+process.env.COPILOT_HOME = home;
+const artifacts = join(home, "extensions", "model-router", "artifacts");
+await mkdir(artifacts, { recursive: true });
+await writeFile(
+    join(artifacts, "routing.json"),
+    JSON.stringify({
+        version: 1,
+        roles: { plan: { model: "custom/plan", effort: "high" } },
+        subagents: { agents: {} },
+    })
+);
+
+const { startServer } = await import("../server.mjs");
+const routing = await import("../routing.mjs");
+const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
+
+const stubCatalog = {
+    providers: [
+        {
+            name: "custom",
+            models: [
+                { id: "custom/flash", label: "Flash", vendor: "custom", tier: "cheap" },
+                { id: "custom/think", label: "Think", vendor: "custom", tier: "mid" },
+                { id: "custom/plan", label: "Plan", vendor: "custom", tier: "mid" },
+            ],
+        },
+    ],
+    source: "fallback",
+    fetchedAt: "2026-11-12T00:00:00.000Z",
+};
+
+const FAST_LANE = {
+    version: 1,
+    name: "fast-lane",
+    displayName: "Fast lane",
+    switching: "auto",
+    routes: [
+        { name: "cheap-docs", models: ["custom/flash"], effort: "low", when: "documentación y ediciones triviales" },
+        { name: "planning", models: ["custom/think"], when: "planificar o diseñar" },
+    ],
+};
+
+let entry;
+
+before(async () => {
+    entry = await startServer({
+        fetchCatalog: async () => stubCatalog,
+        fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+        applySubagentSettings: async () => true,
+    });
+});
+
+after(async () => {
+    await new Promise((resolve) => entry.server.close(resolve));
+    await rm(home, { recursive: true, force: true });
+});
+
+const base = () => entry.url;
+
+/**
+ * Monta la sección de routers del canvas sobre el servidor real.
+ * `refreshMode`: "ok" | "throw" | "dud" (respuesta sin revisión fiable).
+ * Devuelve el estado global del cliente y las peticiones POST que emitió.
+ */
+function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision = "absent", routingRevision = "absent" }) {
+    const posts = [];
+    const statusNode = { textContent: "", dataset: {} };
+    let rendered = 0;
+
+    async function fetchImpl(path, init) {
+        if (path === "/routers" && (!init || init.method === undefined)) {
+            if (refreshMode === "throw") throw new TypeError("failed to fetch");
+            if (refreshMode === "dud") {
+                return { json: async () => ({ routers: [] }) };
+            }
+        }
+        return fetch(new URL(path, base()), init);
+    }
+
+    const sandbox = {
+        fetch: fetchImpl,
+        console,
+        document: { getElementById: (id) => (id === "routersStatus" ? statusNode : null) },
+        // El resto del canvas: `clear` sin nodo hace que renderRouters/renderRouterEditor
+        // salgan por su guarda temprana; el test no necesita DOM.
+        clear: () => null,
+        el: () => ({ append() {}, replaceChildren() {}, style: {}, dataset: {} }),
+        renderAll: () => { rendered += 1; },
+        L: (es) => es,
+        friendlyError: (error) => String(error?.message ?? error),
+        UI_LANG: "es",
+        effortLevels: ["low", "high"],
+        modelPolicies: ["required", "preferred"],
+        state: { version: 1, roles: {} },
+        savedRouting: { version: 1, roles: {} },
+        dirty: false,
+        routers,
+        routersRevision,
+        routingRevision,
+    };
+    sandbox.post = async (path, body) => {
+        posts.push({ path, body });
+        const response = await fetchImpl(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+            body: JSON.stringify(body || {}),
+        });
+        if (!response.ok) {
+            const error = new Error("HTTP " + response.status);
+            error.status = response.status;
+            try {
+                const payload = await response.json();
+                if (payload && typeof payload.error === "string") {
+                    error.serverError = payload.error;
+                    error.payload = payload;
+                }
+            } catch (_) { /* sin cuerpo JSON */ }
+            throw error;
+        }
+        return response.json();
+    };
+
+    createContext(sandbox);
+    runInContext(CLIENT_ROUTERS, sandbox);
+
+    return {
+        sandbox,
+        posts,
+        get status() { return statusNode.textContent; },
+        get tone() { return statusNode.dataset.tone ?? ""; },
+        get routersRevision() { return sandbox.routersRevision; },
+        get routingRevision() { return sandbox.routingRevision; },
+        setDraft(draft) { sandbox.routerEditorDraft = draft; },
+        doApplyRouter: (name) => sandbox.doApplyRouter(name),
+        doSaveRouter: (originalName) => sandbox.doSaveRouter(originalName),
+        refresh: () => sandbox.refreshRoutersFromServer(),
+    };
+}
+
+const serverRevisions = async () => {
+    const routersPayload = await (await fetch(`${base()}routers`)).json();
+    const routingPayload = await (await fetch(`${base()}routing`)).json();
+    return { routers: routersPayload.revision, routing: routingPayload.revision };
+};
+
+test("el apply no contamina routersRevision: el siguiente /routers/save envía el baseRevision válido aunque el refresh falle", async () => {
+    await rm(routing.ROUTERS_DIR, { recursive: true, force: true });
+    await routing.saveRouter(FAST_LANE);
+    const before = await serverRevisions();
+    // Un 412 solo es demostrable si ambas revisiones son distintas: si fueran
+    // iguales, el bug sería invisible.
+    assert.notEqual(before.routers, before.routing);
+
+    const client = mountRoutersClient({
+        refreshMode: "throw",
+        routers: [FAST_LANE],
+        routersRevision: before.routers,
+        routingRevision: before.routing,
+    });
+
+    await client.doApplyRouter("fast-lane");
+
+    assert.equal(
+        client.routersRevision,
+        before.routers,
+        "routersRevision no debe cambiar cuando el refresh falla (412 espurio en el siguiente save)"
+    );
+    assert.notEqual(client.routersRevision, before.routing);
+    // La revisión que devuelve /routers/apply es la de routing.json: va a su
+    // propia variable, no a la de routers.
+    const afterApply = await serverRevisions();
+    assert.notEqual(afterApply.routing, before.routing, "el apply cambia routing.json; la revisión debe moverse");
+    assert.equal(client.routingRevision, afterApply.routing);
+
+    // El fallo del refresh debe verse, no tragarse, y el apply no puede
+    // mostrarse como error.
+    assert.equal(client.tone, "warn", "el aviso del refresh fallido debe marcarse como warning");
+    assert.match(client.status, /aplicado/i);
+    assert.match(client.status, /plan→planning/);
+    assert.match(client.status, /no se pudo refrescar/i);
+    assert.doesNotMatch(client.status, /No se pudo aplicar/i);
+
+    // Y el guardado siguiente tiene que aterrizar: baseRevision correcto y 200.
+    client.setDraft({
+        name: "segunda-ronda",
+        displayName: "",
+        description: "",
+        switching: "manual",
+        routes: [{ name: "cheap", models: "custom/flash", effort: "low", when: "", guidance: "", enforcement: "preferred" }],
+    });
+    await client.doSaveRouter(null);
+
+    const save = client.posts.find((call) => call.path === "/routers/save");
+    assert.ok(save, "el cliente debió llamar /routers/save");
+    assert.equal(save.body.baseRevision, before.routers);
+    assert.notEqual(save.body.baseRevision, afterApply.routing);
+    assert.match(client.status, /guardado/i);
+    assert.doesNotMatch(client.status, /Conflicto de revisión/i);
+
+    const onDisk = JSON.parse(await readFile(join(routing.ROUTERS_DIR, "segunda-ronda.json"), "utf8"));
+    assert.equal(onDisk.name, "segunda-ronda");
+    const afterSave = await serverRevisions();
+    assert.notEqual(afterSave.routers, before.routers, "el guardado cambió la revisión de routers");
+    // La respuesta de /routers/save es fiable: routersRevision avanza con ella.
+    assert.equal(client.routersRevision, afterSave.routers);
+});
+
+test("un refresh con respuesta dudosa no reemplaza routersRevision y avisa", async () => {
+    const { routers } = await serverRevisions();
+    const client = mountRoutersClient({ refreshMode: "dud", routers: [FAST_LANE], routersRevision: routers });
+
+    const warning = await client.refresh();
+
+    assert.match(warning, /no se pudo refrescar/i);
+    assert.equal(client.routersRevision, routers, "una revisión dudosa no puede sobrescribir routersRevision");
+    assert.equal(client.sandbox.routers.length, 1, "y tampoco vaciar la lista en memoria");
+});
+
+test("con el refresh correcto sí se sincronizan routers y routersRevision", async () => {
+    const { routers } = await serverRevisions();
+    const client = mountRoutersClient({ refreshMode: "ok", routers: [], routersRevision: "absent" });
+
+    const warning = await client.refresh();
+
+    assert.equal(warning, "");
+    assert.equal(client.routersRevision, routers);
+    assert.ok(client.sandbox.routers.some((router) => router.name === "fast-lane"));
+});

@@ -29,6 +29,7 @@ const RENDERER_MODULE_GOLDENS = [
     { spec: "../renderer/body.mjs", export: "BODY", golden: "body.html" },
     { spec: "../renderer/client-core.mjs", export: "CLIENT_CORE", golden: "client-core.js" },
     { spec: "../renderer/client-routing.mjs", export: "CLIENT_ROUTING", golden: "client-routing.js" },
+    { spec: "../renderer/client-routers.mjs", export: "CLIENT_ROUTERS", golden: "client-routers.js" },
     { spec: "../renderer/client-catalog.mjs", export: "CLIENT_CATALOG", golden: "client-catalog.js" },
     { spec: "../renderer/client-bench.mjs", export: "CLIENT_BENCH", golden: "client-bench.js" },
     { spec: "../renderer/client-scene.mjs", export: "CLIENT_SCENE", golden: "client-scene.js" },

@@ -24,6 +24,7 @@ const { STYLES } = await load("model-router/renderer/styles.mjs");
 const { BODY } = await load("model-router/renderer/body.mjs");
 const { CLIENT_CORE } = await load("model-router/renderer/client-core.mjs");
 const { CLIENT_ROUTING } = await load("model-router/renderer/client-routing.mjs");
+const { CLIENT_ROUTERS } = await load("model-router/renderer/client-routers.mjs");
 const { CLIENT_CATALOG } = await load("model-router/renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await load("model-router/renderer/client-bench.mjs");
 const { CLIENT_SCENE } = await load("model-router/renderer/client-scene.mjs");
@@ -37,6 +38,7 @@ const MODULE_GOLDENS = [
     ["body.html", BODY],
     ["client-core.js", CLIENT_CORE],
     ["client-routing.js", CLIENT_ROUTING],
+    ["client-routers.js", CLIENT_ROUTERS],
     ["client-catalog.js", CLIENT_CATALOG],
     ["client-bench.js", CLIENT_BENCH],
     ["client-scene.js", CLIENT_SCENE],

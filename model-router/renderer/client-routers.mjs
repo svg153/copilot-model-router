@@ -79,14 +79,29 @@ function confirmDeleteRouter(button, name) {
   button.textContent = L("¿Seguro?", "Are you sure?");
 }
 
+/**
+ * Vuelve el texto de aviso cuando el refresco ha fallado (o ha devuelto una
+ * respuesta dudosa) y cadena vacía cuando todo es correcto.
+ *
+ * Issue #102: ni routers ni routersRevision se tocan si la respuesta no es
+ * fiable. Con un routersRevision dudoso, el siguiente /routers/save o
+ * /routers/delete envía un baseRevision equivocado y el servidor responde
+ * 412 sin que exista un conflicto real.
+ */
 async function refreshRoutersFromServer() {
+  var payload = null;
   try {
-    var payload = await (await fetch("/routers")).json();
-    routers = Array.isArray(payload.routers) ? payload.routers : [];
-    routersRevision = payload.revision || "absent";
+    payload = await (await fetch("/routers")).json();
   } catch (_) {
-    // Si falla el refresco, seguimos con lo que tenemos en memoria.
+    payload = null;
   }
+  if (!payload || !Array.isArray(payload.routers) || typeof payload.revision !== "string" || !payload.revision) {
+    return L(" Aviso: no se pudo refrescar la lista de routers; el próximo cambio usará la última revisión conocida.",
+             " Warning: could not refresh the routers list; the next change will use the last known revision.");
+  }
+  routers = payload.routers;
+  routersRevision = payload.revision;
+  return "";
 }
 
 function adoptRoutersConflict(payload) {
@@ -100,16 +115,24 @@ async function doApplyRouter(name) {
   try {
     var payload = await post("/routers/apply", { name: name });
     state = JSON.parse(JSON.stringify(payload.routing));
-    routersRevision = payload.revision || routersRevision;
-    await refreshRoutersFromServer();
+    // Issue #102: /routers/apply devuelve la revisión de routing.json, no la de
+    // routers/. Asignarla a routersRevision convertía el siguiente save/delete
+    // en un 412 espurio; la revisión de routers solo la fija /routers.
+    routingRevision = payload.revision || routingRevision;
+    var refreshWarning = await refreshRoutersFromServer();
     renderAll();
-    var matched = (payload.matched || []).join(", ");
-    var unresolved = (payload.unresolved || []);
+    // /routers/apply responde matched como mapa {rol: nombre de ruta}; al
+    // tratarse de un objeto, el join anterior lanzaba TypeError y el apply
+    // se mostraba como fallo aunque hubiera tenido éxito.
+    var matchMap = payload.matched && typeof payload.matched === "object" ? payload.matched : {};
+    var matched = Object.keys(matchMap).map(function (role) { return role + "→" + matchMap[role]; }).join(", ");
+    var unresolved = Array.isArray(payload.unresolved) ? payload.unresolved : [];
     var message = L("Router «" + name + "» aplicado. Roles actualizados: ", "Applied router «" + name + "». Updated roles: ") + matched;
     if (unresolved.length) {
       message += L(". Sin resolver (no se tocaron): ", ". Unresolved (untouched): ") + unresolved.join(", ");
     }
-    setRoutersStatus(message, "ok");
+    if (refreshWarning) message += refreshWarning;
+    setRoutersStatus(message, refreshWarning ? "warn" : "ok");
   } catch (error) {
     setRoutersStatus(L("No se pudo aplicar el router: ", "Could not apply the router: ") + friendlyError(error), "err");
   }
@@ -120,9 +143,12 @@ async function doDeleteRouter(name) {
     var payload = await post("/routers/delete", { name: name, baseRevision: routersRevision });
     routersRevision = payload.revision || routersRevision;
     if (routerEditorDraft && routerEditorDraft.name === name) routerEditorDraft = null;
-    await refreshRoutersFromServer();
+    var refreshWarning = await refreshRoutersFromServer();
     renderAll();
-    setRoutersStatus(L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change."), "ok");
+    setRoutersStatus(
+      L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
   } catch (error) {
     if (error.status === 412 && error.payload) {
       adoptRoutersConflict(error.payload);
@@ -297,11 +323,17 @@ async function doSaveRouter(originalName) {
     });
   doc.baseRevision = routersRevision;
   try {
-    await post("/routers/save", doc);
+    var saved = await post("/routers/save", doc);
+    // La respuesta de /routers/save trae la revisión nueva de routers/: es
+    // fiable, así que no depende del refresco posterior para acertarla.
+    if (saved && typeof saved.revision === "string" && saved.revision) routersRevision = saved.revision;
     routerEditorDraft = null;
-    await refreshRoutersFromServer();
+    var refreshWarning = await refreshRoutersFromServer();
     renderAll();
-    setRoutersStatus(L("Router «", "Saved router «") + name + L("» guardado.", "» saved."), "ok");
+    setRoutersStatus(
+      L("Router «", "Saved router «") + name + L("» guardado.", "» saved.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
   } catch (error) {
     if (error.status === 412 && error.payload) {
       adoptRoutersConflict(error.payload);
