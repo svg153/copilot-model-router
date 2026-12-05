@@ -60,7 +60,8 @@ for `main`):
    merge to `main`) and the integrity gate scan commit history, so switching
    strategies mid-stream makes that scan harder to read.
 
-Equivalent CLI (needs an admin token for the repo; run it once):
+Equivalent CLI (needs an admin token for the repo; run it once — the scripted,
+verified path below is the recommended one since #230):
 
 ```powershell
 gh api -X PUT "repos/svg153/copilot-model-router/branches/main/protection" `
@@ -89,6 +90,88 @@ not a copy-paste guarantee):
 *En español:* los contexts de status checks deben enumerarse exactamente como
 GitHub los reporta y solo después de que el workflow haya generado una ejecución
 en algún PR; el fragmento anterior es un punto de partida, no una garantía.
+
+## Applying it with the script / Aplicación con el script (issue #230)
+
+The recipe above is manual, and manual is what failed: this document landed in
+#226 while `GET .../branches/main/protection` kept answering 404.
+`scripts/apply-branch-protection.mjs` turns the recommendation into a checkable,
+applicable command with zero dependencies (global `fetch`; the token comes from
+`GITHUB_TOKEN`/`GH_TOKEN` or, as a fallback, `gh auth token`). The token is never
+printed.
+
+```powershell
+# 1. Ask GitHub what is missing. Read-only: only GETs, exit 0 even if the rule
+#    does not exist (that gap is reported, not treated as a failure).
+node scripts/apply-branch-protection.mjs --dry-run     # npm run apply:branch-protection
+
+# 2. Apply and verify. The only mode that writes; needs an admin token.
+node scripts/apply-branch-protection.mjs --apply
+
+# 3. Confirm the steady state: the dry-run now reports "ya coincide".
+node scripts/apply-branch-protection.mjs --dry-run
+```
+
+*En español:* la receta anterior es manual, y lo manual fue lo que falló: el
+documento se publicó en #226 mientras el `GET` de protección seguía devolviendo
+404. El script convierte la recomendación en un comando comprobable y aplicable,
+sin dependencias (`fetch` global; token desde `GITHUB_TOKEN`/`GH_TOKEN` o
+`gh auth token` como respaldo, nunca impreso). El `--dry-run` solo hace `GET` y
+sale 0 informando el gap; `--apply` es el único modo que escribe.
+
+What the script does:
+
+- **Contexts are enumerated from the real check-runs** of the most recently
+  updated pull request that ran CI (`GET /repos/{owner}/{repo}/pulls` →
+  `GET /commits/{sha}/check-runs`), keeping only the jobs of
+  `.github/workflows/test.yml`. GitHub matches required contexts by exact
+  check-run name, so the matrix `test` job is four names, not one. Observed on
+  this repo (issue #230):
+  `lint`, `release-integrity`, `test (ubuntu-latest, 20)`,
+  `test (ubuntu-latest, 22)`, `test (windows-latest, 20)`,
+  `test (windows-latest, 22)`. Override the discovery with `--contexts <name>`
+  (repeatable, or a JSON array — names contain commas, so a single value is one
+  context).
+- `--apply` PUTs `required_status_checks.contexts` (sorted, `strict: true`),
+  `required_pull_request_reviews: null`, `restrictions: null`,
+  `enforce_admins: true`, `allow_force_pushes: false`, `allow_deletions: false`;
+  then GETs the rule back and compares. **Exit 0 only if the live rule matches
+  the payload**; a rejected PUT or a mismatched verification exits 1, and an
+  apply with no enumerable contexts refuses to write.
+- The GET/PUT shapes differ (`{enabled: true}` vs `true`, `contexts` vs
+  `checks[].context`), so the comparison normalizes both directions.
+- Behavior is pinned without network in
+  `model-router/test/branch-protection-script.test.mjs`: exact payload, dry-run
+  performs no mutations, and every exit code.
+
+*En español:* los contexts se obtienen de los check-runs reales de un PR reciente
+(el job `test` es una matriz: cuatro nombres, no uno); `--apply` envía el
+payload, vuelve a hacer `GET` y **solo sale 0 si coinciden**; si no se pueden
+enumerar contexts se niega a escribir. La capa HTTP está mockeada en el test.
+
+### Deviation from the manual recipe / desviación de la receta manual
+
+The scripted profile sends `required_pull_request_reviews: null`, unlike the UI
+settings above. The Software Factory orchestrator squash-merges through the API,
+so requiring approving reviews would deadlock every merge. Keep the consequence
+in mind:
+
+- `.github/CODEOWNERS` (#226) still *routes* reviewers, but it stops being a hard
+  gate: a PR touching `.github/workflows/*` can merge without an `@svg153`
+  approval.
+- The compensating controls are `enforce_admins: true` plus the required checks:
+  any change to the gates must still turn `lint`, `test` and `release-integrity`
+  green on `main`, and `release-integrity` remains the detective control for the
+  release bookkeeping (#195).
+- To restore the review gate, PUT `required_pull_request_reviews` with the
+  snippet above; from then on the dry-run reports it as a gap in the opposite
+  direction, by design.
+
+*En español:* el perfil del script deshabilita los reviews porque el orquestador
+hace squash-merge por API; exigir approvals bloquearía cada merge. CODEOWNERS
+sigue dirigiendo reviewers pero deja de ser gate duro; los controles
+compensatorios son `enforce_admins` y los status checks. Si se quiere el gate de
+reviews, se aplica con el fragmento manual y el dry-run lo reportará como gap.
 
 ## What this does NOT protect / lo que esto NO protege
 

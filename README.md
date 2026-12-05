@@ -506,12 +506,35 @@ recomendado de protección de rama para que ese gate sea real (requerir review
 de CODEOWNERS en `.github/workflows/*` y `scripts/check-release-integrity.mjs`)
 está en [`docs/branch-protection.md`](docs/branch-protection.md).
 
+Desde la issue #230 esa protección además es aplicable y verificable desde la
+línea de comandos, sin dependencias:
+
+```bash
+node scripts/apply-branch-protection.mjs --dry-run   # informa el gap (solo GET)
+node scripts/apply-branch-protection.mjs --apply     # PUT + verificación post-apply
+```
+
+`npm run apply:branch-protection` es el alias del dry-run. Los
+`required_status_checks.contexts` se enumeran de los check-runs reales de un PR
+con CI (`lint`, `release-integrity` y las cuatro patas de la matriz de `test`);
+el script sale 0 en dry-run aunque falte la regla y sale 1 si `--apply` no
+consigue que el `GET` posterior coincida con el payload.
+
 *EN:* The workflows and the release integrity gate are owned via
 [`.github/CODEOWNERS`](.github/CODEOWNERS) (`@svg153`). The recommended branch
 protection procedure that turns that ownership into a real gate (require a
 CODEOWNER review for `.github/workflows/*` and
 `scripts/check-release-integrity.mjs`) lives in
 [`docs/branch-protection.md`](docs/branch-protection.md).
+
+Since issue #230 the same protection is also applicable and verifiable from the
+command line, with no dependencies:
+`node scripts/apply-branch-protection.mjs --dry-run` (read-only, reports the gap
+and exits 0 even when the rule is missing) and `--apply` (PUT followed by a
+verification GET; exit 0 only if both agree). `npm run apply:branch-protection`
+is the dry-run alias. The required status-check contexts are enumerated from the
+real check-runs of a CI-covered pull request (`lint`, `release-integrity` and the
+four `test` matrix legs).
 
 ## Uso
 
