@@ -8,6 +8,11 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.77] - 2026-12-05
+
+- perf(enrichment): fetch del snapshot y del manifest en paralelo con presupuesto comun ([#241](https://github.com/svg153/copilot-model-router/pull/241))
+- fix(renderer): sync SSE stale banner with real DOM state (#236) ([#243](https://github.com/svg153/copilot-model-router/pull/243))
+
 ## [1.0.76] - 2026-12-05
 
 - ci(release): exencion del gate de rollback indexada por SHA de bump (#232) ([#242](https://github.com/svg153/copilot-model-router/pull/242))

@@ -66,21 +66,32 @@ jobs:
             node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.NEXT;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
             git add package.json
             git commit -m "chore(release): v${NEXT} [skip ci]"
-            # Issue #195 atomicity: create the annotated tag locally and push it
-            # together with the bump commit in ONE refspec. If main advanced, the
-            # push is rejected as non-fast-forward and the retry resets to the
-            # fresh tip, so a bump commit can never land on main without its tag
-            # (the exact v1.0.33 drift: commit pushed, tag step never ran).
+            # Issue #195 atomicity, completed by the v1.0.77 incident: create the
+            # annotated tag locally and push it together with the bump commit in
+            # ONE refspec — and that refspec MUST be --atomic. A multi-refspec
+            # push without --atomic is NOT all-or-nothing: when main advanced,
+            # HEAD:main was rejected as non-fast-forward while the brand-new tag
+            # ref still landed on origin, leaving an orphan tag pointing at an
+            # unreachable commit (v1.0.77 → 275e546, not an ancestor of main).
+            # Every later attempt then failed on the already-existing remote tag,
+            # the rollback step never fired (it requires a successful bump), and
+            # main was left with the bump commit but no release and no CHANGELOG.
             git tag -a "v${NEXT}" -m "model-router v${NEXT}"
-            if git push origin HEAD:main "v${NEXT}"; then
+            if git push --atomic origin HEAD:main "v${NEXT}"; then
               echo "version=$NEXT" >> "$GITHUB_OUTPUT"
               echo "Released as v$NEXT"
               exit 0
             fi
             echo "Push rejected — main advanced (attempt $attempt/3), retrying"
             # Drop the local tag before retrying: reset --hard does not remove
-            # tags, and the next attempt may compute the same NEXT.
+            # tags, and the next attempt may compute the same NEXT. Also delete a
+            # leftover REMOTE tag for the same version (stale residue from a
+            # pre-atomicity run or a manual creation): with --atomic, an existing
+            # remote tag would make every retry fail identically. Safe to delete
+            # here because release runs are serialized by the concurrency group,
+            # so no concurrent run can own this tag.
             git tag -d "v${NEXT}" >/dev/null 2>&1 || true
+            git push origin ":refs/tags/v${NEXT}" >/dev/null 2>&1 || true
           done
           echo "::error::version bump push failed after 3 attempts"
           exit 1
