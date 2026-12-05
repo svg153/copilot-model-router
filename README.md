@@ -777,30 +777,41 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   autenticación, por lo que un token en GET no elevaría la barra frente a un
   proceso local pero sí rompería el SSE. La mitigación es `no-store` más las
   defensas de transporte.
-- **Endurecimiento del stream SSE (issue #163)**: `/events` admite como máximo
-  **4 conexiones simultáneas** por instancia del servidor; la quinta y siguientes
-  se rechazan con **429** (con `no-store`, sin CORS, sin credenciales) sin tocar
-  a las clientes ya conectadas. Para que el rechazo no degenere en tormenta de
-  reconexiones, la respuesta va **como `text/event-stream`** y su primer frame es
-  el hint `retry: 30000`: un `EventSource` del navegador reabre tras ~30 s en vez
-  de hacerlo al instante. En la conexión normal el stream abre con `retry: 3000`
-  (reconexión tranquila tras una caída). Cada stream emite un comentario de
-  heartbeat `: ping` cada ~20 s (los clientes SSE lo ignoran; mantiene vivos los
-  proxies intermedios y detecta clientes muertos: el write que falla libera la
-  plaza al momento). La limpieza es garantizada en `req.on("close")`, `error` y
-  cierre del servidor: se libera la plaza y se cancela el intervalo, sin fugas de
-  sockets ni de timers.
-  EN: SSE stream hardening (issue #163). `/events` allows at most **4 concurrent
-  connections** per server instance; further ones are refused with **429**
-  (no-store, no CORS, no credentials) while live clients keep receiving
-  broadcasts. So a refusal cannot turn into a reconnect storm, the 429 is served
-  as a `text/event-stream` whose first frame is the `retry: 30000` hint — a
-  browser `EventSource` then retries ~30 s later instead of instantly (accepted
-  streams open with `retry: 3000`). Each stream sends a `: ping` heartbeat
-  comment every ~20 s (ignored by SSE clients; keeps intermediaries alive and
-  detects dead ones — a failing write frees the slot immediately). Cleanup is
-  guaranteed on `req.on("close")`, response `error` and server close: the slot
-  is released and the interval cancelled, with no socket or timer leaks.
+- **Endurecimiento del stream SSE (issue #163, corregido en #177)**: `/events`
+  admite como máximo **4 conexiones simultáneas** por instancia del servidor; la
+  quinta y siguientes se rechazan con un **503** limpio (con `no-store`, sin CORS,
+  sin credenciales) sin tocar a las clientes ya conectadas. Antes se respondía
+  **429** como `text/event-stream` con un frame `retry: 30000`, pero eso era
+  engañoso: según la spec de EventSource cualquier status distinto de 200 es un
+  error **fatal** (la fuente pasa a CLOSED, el cuerpo no se parsea y no hay
+  reconexión automática), así que una pestaña rechazada con un
+  `new EventSource("/events")` pelado se quedaba **muerta para siempre**. Ahora el
+  servidor se limita a señalar "vuelve más tarde" con el 503, y el *backoff*
+  vive en el cliente (`client-actions.mjs`): reintento exponencial (1 s, 2 s, 4 s…
+  con tope ~60 s) que se reinicia tras una apertura correcta. En la conexión
+  normal el stream sí abre con `retry: 3000` (reconexión tranquila tras una caída
+  por reinicio o proxy). Cada stream emite un comentario de heartbeat `: ping`
+  cada ~20 s (los clientes SSE lo ignoran; mantiene vivos los proxies intermedios
+  y detecta clientes muertos: el write que falla libera la plaza al momento). La
+  limpieza es garantizada en `req.on("close")`, `error` y cierre del servidor: se
+  libera la plaza y se cancela el intervalo, sin fugas de sockets ni de timers.
+  EN: SSE stream hardening (issue #163, fixed in #177). `/events` allows at most
+  **4 concurrent connections** per server instance; further ones are refused with
+  a clean **503** (no-store, no CORS, no credentials) while live clients keep
+  receiving broadcasts. It used to answer **429** as a `text/event-stream` with a
+  `retry: 30000` frame, but that was misleading: per the EventSource spec any
+  status other than 200 is a **fatal** error (the source goes CLOSED, the body is
+  never parsed and there is no automatic reconnect), so a rejected tab opened with
+  a bare `new EventSource("/events")` stayed **dead forever**. Now the server only
+  signals "try again later" with the 503, and the backoff lives in the client
+  (`client-actions.mjs): exponential retries (1s, 2s, 4s… capped at ~60s) that
+  reset after a successful open. On a normal connection the stream still opens
+  with `retry: 3000` (a calm reconnect after a restart or proxy blip). Each stream
+  sends a `: ping` heartbeat comment every ~20 s (ignored by SSE clients; keeps
+  intermediaries alive and detects dead ones — a failing write frees the slot
+  immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and
+  server close: the slot is released and the interval cancelled, with no socket or
+  timer leaks.
 - **Anti DNS-rebinding**: se rechaza cualquier `Host` que no sea
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser

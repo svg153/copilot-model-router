@@ -46,12 +46,17 @@ const SSE_MAX_CONNECTIONS = 4;
 // Comment frames ("heartbeat") keep intermediaries alive; SSE clients ignore
 // lines starting with ':'.
 const SSE_HEARTBEAT_MS = 20_000;
-// Reconnect hints emitted as SSE `retry:` frames (the browser EventSource
-// honours them). A normal stream close reconnects after a few seconds; the
-// over-limit 429 carries the large hint instead, so a rejected client backs
-// off for tens of seconds instead of joining a reconnect storm.
+// Reconnect hint emitted as an SSE `retry:` frame on a *successfully opened*
+// stream (the browser EventSource honours it): a normal drop (restart, proxy
+// blip) reconnects after a few seconds instead of instantly.
+// Issue #177: an over-limit /events reply is now a clean 503, NOT an event
+// stream. Per the EventSource spec any non-200 status is fatal — the source
+// goes CLOSED, the body is never parsed and there is no automatic reconnect —
+// so the old "429 + retry: 30000" frame was misleading: a rejected tab (bare
+// `new EventSource("/events")`, no onerror) stayed dead forever. Backoff now
+// lives entirely in the client (client-actions.mjs): exponential with a ~60s
+// cap, reset on a successful open. The server just signals "try again later".
 const SSE_RETRY_MS = 3_000;
-const SSE_OVER_LIMIT_RETRY_MS = 30_000;
 
 // Issue #108: raw Node/SDK errors (absolute paths, env-dependent text, stack
 // frames) must never reach the canvas JSON. Anything outside the closed set of
@@ -204,8 +209,7 @@ export function formatErrorForLog(error) {
  * Boot a loopback server on an ephemeral port.
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
- *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs,
- *         reconcileRouters } —
+ *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, reconcileRouters } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
@@ -224,7 +228,6 @@ export async function startServer(deps) {
         sseMaxConnections = SSE_MAX_CONNECTIONS,
         sseHeartbeatMs = SSE_HEARTBEAT_MS,
         sseRetryMs = SSE_RETRY_MS,
-        sseOverLimitRetryMs = SSE_OVER_LIMIT_RETRY_MS,
         reconcileRouters: reconcile = reconcileRouters,
     } = deps;
     // Issue #163: heartbeats is the per-response interval registry backing the
@@ -379,20 +382,19 @@ export async function startServer(deps) {
             // registry (broadcastRouting prunes dead entries on write failure),
             // so its size is the authoritative concurrent-connection count.
             if (entry.clients.size >= sseMaxConnections) {
-                // Issue #163 (4): anti reconnect-storm policy. EventSource
-                // reopens a closed stream using the last `retry:` hint it saw,
-                // so the over-limit reply is delivered AS an event stream: the
-                // large hint pushes the client's next attempt tens of seconds
-                // out instead of an instant hot-loop, and the one-line body
-                // states the policy (429 + no-store, no CORS headers anywhere).
-                res.writeHead(429, {
-                    "Content-Type": "text/event-stream; charset=utf-8",
+                // Issue #163 (1) + #177: admission control. A non-200 status is
+                // fatal to EventSource (the source goes CLOSED, the body is not
+                // parsed, no auto-reconnect), so this MUST NOT be an event
+                // stream and MUST NOT carry a `retry:` hint: the client owns
+                // the backoff (client-actions.mjs, exponential, ~60s cap). The
+                // reply is a plain 503 with no-store and no CORS headers, and
+                // leaves the already-connected clients untouched.
+                res.writeHead(503, {
+                    "Content-Type": "text/plain; charset=utf-8",
                     "Cache-Control": "no-store",
-                    Connection: "keep-alive",
+                    Connection: "close",
                 });
-                res.write(`retry: ${sseOverLimitRetryMs}\n\n`);
-                res.write(`: SSE connection limit reached (${sseMaxConnections}); retry after ${Math.ceil(sseOverLimitRetryMs / 1000)}s\n\n`);
-                res.end();
+                res.end(`SSE connection limit reached (${sseMaxConnections}); retry later\n`);
                 return;
             }
             res.writeHead(200, {

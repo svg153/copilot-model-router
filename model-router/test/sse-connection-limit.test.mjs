@@ -1,11 +1,13 @@
 // Issue #163: SSE hardening on /events — connection limit, heartbeat and
-// guaranteed cleanup.
+// guaranteed cleanup. Issue #177: the over-limit reply is a clean 503 (NOT an
+// event stream) and the reconnect/backoff policy lives in the client.
 //
 //   1. At most sseMaxConnections (default 4) live streams: the next one is
-//      rejected with 429 (no-store, no CORS headers) delivered as an event
-//      stream whose first frame carries the large `retry:` hint — the
-//      documented anti reconnect-storm policy — while the already-connected
-//      clients keep receiving broadcasts.
+//      refused with 503 (no-store, no CORS headers). Per the EventSource spec a
+//      non-200 status is fatal (source CLOSED, no auto-reconnect), so the server
+//      must NOT pretend the client can be nudged with a `retry:` frame; the
+//      client (client-actions.mjs) owns an exponential backoff (~60s cap, reset
+//      on open) that is verified by the client-side tests below.
 //   2. req.on("close") frees the slot: connect 4, close 1, a new client gets in.
 //   3. Heartbeat comment frames (": ping") are emitted on the configured
 //      interval, and every exit path clears the interval: closing all streams
@@ -16,6 +18,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { createContext, runInContext } from "node:vm";
 import { closeServer, removeTempDir } from "./suite-helpers.mjs";
 
 // Isolation before the import so routing.mjs resolves ARTIFACTS to a throwaway dir.
@@ -119,7 +122,7 @@ after(async () => {
     await removeTempDir(home);
 });
 
-test("over-limit /events replies 429 with the non-retryable policy frame; live clients keep receiving", async () => {
+test("over-limit /events replies a clean 503 (not an event stream); live clients keep receiving", async () => {
     for (let i = 0; i < 4; i += 1) held.push(await openStream(entry));
     assert.ok(
         await waitFor(() => entry.clients.size === 4),
@@ -128,18 +131,19 @@ test("over-limit /events replies 429 with the non-retryable policy frame; live c
 
     const rejected = await openStream(entry);
     try {
-        assert.equal(rejected.status, 429, "the 5th connection is refused, not queued");
+        assert.equal(rejected.status, 503, "the 5th connection is refused, not queued");
         assert.equal(rejected.headers["cache-control"], "no-store", "#107 no-store contract holds");
-        assert.match(rejected.headers["content-type"] ?? "", /text\/event-stream/, "the refusal is an event stream so EventSource honours the retry hint");
+        // Issue #177: the refusal must NOT be an event stream and must NOT carry
+        // a `retry:` frame — a non-200 is fatal to EventSource, so the body is
+        // never parsed and any "hint" would be silently dropped.
+        assert.doesNotMatch(rejected.headers["content-type"] ?? "", /text\/event-stream/, "the refusal is not an event stream (#177)");
         for (const name of ["access-control-allow-origin", "access-control-allow-methods", "access-control-allow-headers"]) {
             assert.equal(rejected.headers[name], undefined, `no CORS header on the refusal (${name})`);
         }
 
-        const gotFrames = await waitFor(() => rejected.chunks.join("").includes("retry:"));
-        assert.ok(gotFrames, "the refusal carries an SSE frame");
-        const text = rejected.chunks.join("");
-        assert.match(text, /^retry: 30000\n\n/, "the anti-storm retry hint is 30s (issue #163 AC4)");
-        assert.match(text, /SSE connection limit reached \(4\)/, "the refusal states the policy");
+        const gotBody = await waitFor(() => rejected.chunks.join("").includes("SSE connection limit reached"));
+        assert.ok(gotBody, "the refusal states the policy");
+        assert.doesNotMatch(rejected.chunks.join(""), /retry:/, "the refusal carries no retry: hint (backoff lives in the client)");
     } finally {
         closeStream(rejected);
     }
@@ -269,4 +273,127 @@ test("dead-but-not-yet-closed clients are pruned by the heartbeat write failure"
         if (stream) closeStream(stream);
         await closeServer(fast);
     }
+});
+
+// --- Issue #177: the reconnect/backoff policy lives in the CLIENT ------------
+// A rejected /events client gets a fatal 503 (EventSource goes CLOSED, no
+// auto-reconnect). client-actions.mjs owns an exponential backoff capped at
+// ~60s, reset on a successful open. Two layers of verification:
+//   (a) the pure delay function, and
+//   (b) the full connectEvents flow against a mock EventSource: a fatal error
+//       closes the dead source and schedules a growing retry; onopen resets it.
+
+// Slice the Issue #177 block out of the embedded CLIENT_ACTIONS string so we
+// exercise the real shipped code, not a copy.
+const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
+const SSE_BLOCK_START = CLIENT_ACTIONS.indexOf("// Issue #177");
+assert.ok(SSE_BLOCK_START >= 0, "the Issue #177 SSE block must be present in CLIENT_ACTIONS");
+const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
+
+function makeSseSandbox() {
+    const state = { sources: [], scheduled: [], closedCount: 0 };
+    function EventSourceStub(url) {
+        // readyState: 0 CONNECTING, 1 OPEN, 2 CLOSED (spec constants).
+        this.url = url;
+        this.readyState = 0;
+        this.onopen = null;
+        this._listeners = {};
+        this.closed = false;
+        state.sources.push(this);
+    }
+    EventSourceStub.CONNECTING = 0;
+    EventSourceStub.OPEN = 1;
+    EventSourceStub.CLOSED = 2;
+    EventSourceStub.prototype.addEventListener = function (type, fn) {
+        this._listeners[type] = fn;
+    };
+    EventSourceStub.prototype.close = function () {
+        this.closed = true;
+        state.closedCount += 1;
+    };
+    const sandbox = {
+        EventSource: EventSourceStub,
+        setTimeout: (fn, ms) => {
+            const id = state.scheduled.length + 1;
+            state.scheduled.push({ id, fn, ms });
+            return id;
+        },
+        clearTimeout: () => {},
+        // Globals the client reads; kept inert for these reconnect tests.
+        dirty: false,
+        state: null,
+        savedRouting: null,
+        routingRevision: "",
+        cloneConfig: (x) => x,
+        renderAll: () => {},
+        console,
+    };
+    createContext(sandbox);
+    runInContext(SSE_CLIENT_CODE, sandbox);
+    return { sandbox, state };
+}
+
+test("client sseReconnectDelayMs grows exponentially and caps at 60s (#177)", () => {
+    const { sandbox } = makeSseSandbox();
+    const delay = sandbox.sseReconnectDelayMs;
+    assert.equal(typeof delay, "function", "the pure delay helper is exported on the client global");
+    assert.equal(delay(1), 1000, "first retry at 1s");
+    assert.equal(delay(2), 2000, "second retry at 2s");
+    assert.equal(delay(3), 4000, "third retry at 4s");
+    assert.equal(delay(4), 8000);
+    assert.equal(delay(5), 16000);
+    assert.equal(delay(6), 32000);
+    assert.equal(delay(7), 60000, "capped at 60s");
+    assert.equal(delay(12), 60000, "stays capped for large attempts");
+    assert.equal(delay(0), 1000, "non-positive attempts fall back to the first step");
+});
+
+test("a client rejected by the 503 closes the dead source and retries with backoff (#177)", async () => {
+    const { sandbox, state } = makeSseSandbox();
+    assert.equal(state.sources.length, 1, "the client opened the first stream on boot");
+
+    // Simulate the fatal rejection: the browser sets CLOSED and fires onerror.
+    function fatalError() {
+        const src = state.sources[state.sources.length - 1];
+        src.readyState = sandbox.EventSource.CLOSED;
+        src.onerror();
+        // Drain the one pending timer: run the scheduled reconnect (open).
+        const pending = state.scheduled[state.scheduled.length - 1];
+        pending.fn();
+    }
+
+    fatalError();
+    assert.equal(state.sources.length, 2, "a rejected client reopened (it did not die)");
+    assert.equal(state.scheduled[state.scheduled.length - 1].ms, 1000, "first backoff is 1s");
+
+    fatalError();
+    assert.equal(state.scheduled[state.scheduled.length - 1].ms, 2000, "second backoff doubles to 2s");
+
+    fatalError();
+    assert.equal(state.scheduled[state.scheduled.length - 1].ms, 4000, "third backoff is 4s");
+
+    // Each errored source was closed by the client (no orphan live socket).
+    assert.ok(state.closedCount >= 3, "every fatal source was closed before retrying");
+});
+
+test("a successful open resets the client backoff (#177)", () => {
+    const { sandbox, state } = makeSseSandbox();
+    const src = state.sources[0];
+    // Two fatal errors: attempt climbs to 2 (delays 1000 then 2000).
+    src.readyState = sandbox.EventSource.CLOSED;
+    src.onerror();
+    state.scheduled[state.scheduled.length - 1].fn(); // opens sources[1]
+    const s1 = state.sources[1];
+    s1.readyState = sandbox.EventSource.CLOSED;
+    s1.onerror();
+    assert.equal(state.scheduled[state.scheduled.length - 1].ms, 2000, "attempt 2 waits 2s");
+    state.scheduled[state.scheduled.length - 1].fn(); // opens sources[2]
+
+    // A successful open resets the counter, so the next failure is back to 1s.
+    const s2 = state.sources[2];
+    s2.readyState = sandbox.EventSource.OPEN;
+    s2.onopen();
+    s2.readyState = sandbox.EventSource.CLOSED;
+    s2.onerror();
+    assert.equal(state.scheduled[state.scheduled.length - 1].ms, 1000, "backoff reset after a successful open");
 });

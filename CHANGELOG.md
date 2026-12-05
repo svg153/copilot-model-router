@@ -8,6 +8,10 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.58] - 2026-12-05
+
+- hardening(persistence): reconcile routers at server startup ([#184](https://github.com/svg153/copilot-model-router/pull/184))
+
 ## [1.0.57] - 2026-12-05
 
 - feat(server+renderer): sync routers undo chip across tabs via SSE broadcast ([#187](https://github.com/svg153/copilot-model-router/pull/187))
