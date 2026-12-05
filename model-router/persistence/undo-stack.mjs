@@ -43,6 +43,13 @@ export const UNDO_SCAN_MAX_ITERATIONS = 50;
 // Backoff base for re-scans within one call: iteration n waits 5ms * n so the
 // loop keeps the event loop responsive under sustained invalidation pressure.
 const UNDO_SCAN_BACKOFF_BASE_MS = 5;
+// Latency bound (issue #237, documented per issue #246): the backoff sleep is
+// skipped on the final iteration, so a single routersUndoDepth call under
+// continuous invalidation waits at most sum(5ms * n, n = 1..49) = 6125 ms
+// (~6.1 s) before failing open with the last scanned depth. The issue #237
+// estimate of ~6.4 s assumed a sleep after iteration 50 too; 6125 ms is the
+// exact production bound with UNDO_SCAN_MAX_ITERATIONS = 50 and
+// UNDO_SCAN_BACKOFF_BASE_MS = 5.
 // Test seam (#233): shrinks the two bounds above so the overflow path is unit
 // testable without dozens of seconds of backoff sleeps. Production never calls it.
 let undoScanLoopLimits = { maxIterations: UNDO_SCAN_MAX_ITERATIONS, backoffBaseMs: UNDO_SCAN_BACKOFF_BASE_MS };
