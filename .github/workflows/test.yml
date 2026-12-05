@@ -111,7 +111,10 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          # #213: aligned with the primary test/release version (22); the
+          # script inspects repo text and git refs only, but consistency across
+          # workflows avoids a hidden second runtime to keep in sync.
+          node-version: "22"
 
       - name: Check release tag/CHANGELOG integrity
         shell: bash

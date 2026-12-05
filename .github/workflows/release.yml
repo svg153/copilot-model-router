@@ -33,7 +33,10 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          # #213: pinned to 22, the version the test suite primarily validates,
+          # so released code is never built/published on a different runtime
+          # than the one it was tested under (package.json engines: >=20).
+          node-version: "22"
 
       - name: Validate and commit version bump (bounded retry)
         # Another commit landing on main between checkout and push would be
