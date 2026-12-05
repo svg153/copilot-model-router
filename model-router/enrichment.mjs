@@ -324,7 +324,12 @@ export async function fetchVerifiedSnapshot({
     // Ref'd on purpose: while the pair is outstanding there genuinely is work to
     // wait for, and the timer is cleared in the finally below as soon as both
     // requests settle. An unref'd timer would let a short-lived process exit while
-    // the fetches are still in flight.
+    // the fetches are still in flight, so it was rejected (issue #247).
+    // Consequence for library consumers (issue #247): if a fetch hangs, this ref'd
+    // timer delays process exit by at most `deadlineMs` (default
+    // SNAPSHOT_PAIR_DEADLINE_MS = 10 s) — after that the deadline fires, the
+    // in-flight requests abort and the finally clears the timer. Normal callers
+    // see no delay: the timer never outlives the awaited Promise.allSettled.
     const timer = setTimeout(() => deadline.abort(new Error("snapshot fetch deadline")), deadlineMs);
     let manifestText;
     let snapshotText;
