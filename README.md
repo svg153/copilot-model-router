@@ -740,7 +740,11 @@ Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). 
 
 ## Seguridad del servidor loopback
 
-El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus protecciones:
+El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. El modelo de
+amenaza completo del token por instancia (qué protege, qué no y cómo lo maneja el
+renderer sin exponerlo) está documentado en
+[`docs/token-threat-model.md`](docs/token-threat-model.md) (ES/EN, issue #219).
+Sus protecciones:
 
 - **POST protegidos con token**: las escrituras de `routing.json`, los ficheros de
   `routers/` (un `.json` por router; no existe un `routers.json` consolidado) y
