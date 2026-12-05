@@ -45,6 +45,11 @@
 //   node scripts/check-release-integrity.mjs
 //     [--repo-root <dir>] [--changelog <path>] [--allow-drift <v1,v2>]
 //
+// Scoped mode (issue #263): `--scope-to <version>` (e.g. 1.2.3) limits the
+// failure condition to drift belonging to that version — every other finding
+// is reported as a warning and the run stays green (exit 0). When omitted the
+// gate behaves as before (any drift fails).
+//
 // Exit codes: 0 = history consistent (modulo documented baseline),
 // 1 = drift detected or the repository state could not be inspected.
 
@@ -306,6 +311,34 @@ export function findWrongTreeTags(tagShas, treeVersions) {
     return out;
 }
 
+/**
+ * Normalize a scoped version (issue #263): accepts "1.2.3" or "v1.2.3",
+ * returns the bare version or null when the value is not a plain
+ * MAJOR.MINOR.PATCH (pre-release suffixes and junk never match a finding's
+ * bare version, so they would silently scope the gate to nothing).
+ */
+export function normalizeScopeVersion(value) {
+    const v = String(value ?? "").trim().replace(/^v/i, "");
+    return /^\d+\.\d+\.\d+$/.test(v) ? v : null;
+}
+
+/**
+ * Issue #263: partition findings into those belonging to the scoped version
+ * (`scoped` — the gate must fail on them) and the rest (`warnings` — foreign
+ * or pre-existing drift, report but stay green). Findings carry a bare
+ * version; `scopeVersion` may be "1.2.3" or "v1.2.3".
+ */
+export function splitScopedFindings(findings, scopeVersion) {
+    const want = normalizeScopeVersion(scopeVersion);
+    const scoped = [];
+    const warnings = [];
+    for (const f of findings ?? []) {
+        if (want !== null && String(f?.version ?? "") === want) scoped.push(f);
+        else warnings.push(f);
+    }
+    return { scoped, warnings };
+}
+
 // ── git / file IO (only used by the CLI, not the pure helpers) ────────────────
 
 function git(repoRoot, args) {
@@ -437,6 +470,8 @@ function parseArgs(argv) {
         else if (key === "--changelog") opts.changelog = resolve(argv[++i]);
         else if (key === "--allow-drift") {
             opts.extraAllow.push(...String(argv[++i]).split(",").map((s) => s.trim()).filter(Boolean));
+        } else if (key === "--scope-to") {
+            opts.scopeTo = argv[++i];
         } else {
             throw new Error(`unknown argument: ${key}`);
         }
@@ -461,11 +496,44 @@ function formatFinding(f) {
 if (isCli) {
     try {
         const opts = parseArgs(process.argv.slice(2));
+        // Issue #263: scoped mode. The always() post-push job in release.yml
+        // passes the version this run actually bumped, so only drift belonging
+        // to THAT version can fail the job; foreign findings (tags from other
+        // branches, manual releases, pre-existing anomalies) are warnings.
+        let scope = null;
+        if (opts.scopeTo !== undefined) {
+            scope = normalizeScopeVersion(opts.scopeTo);
+            if (scope === null) {
+                throw new Error(`--scope-to expects a version like 1.2.3 (got "${opts.scopeTo}")`);
+            }
+        }
         const { findings, checked, exempted, exemptionSummary } = runIntegrity({
             repoRoot: opts.repoRoot ?? REPO_ROOT,
             changelogPath: opts.changelog ?? DEFAULT_CHANGELOG,
             extraAllow: opts.extraAllow,
         });
+        const byVersion = (a, b) => a.version.localeCompare(b.version, undefined, { numeric: true });
+        if (scope !== null) {
+            const { scoped, warnings } = splitScopedFindings(findings, scope);
+            const sortedWarnings = warnings.sort(byVersion);
+            if (sortedWarnings.length) {
+                console.log(`check-release-integrity: ${sortedWarnings.length} anomalía(s) fuera del scope (--scope-to v${scope}), solo aviso (issue #263):`);
+                for (const f of sortedWarnings) console.log(formatFinding(f));
+            }
+            if (scoped.length === 0) {
+                console.log(`check-release-integrity: v${scope} coherente (tag + CHANGELOG); ${checked} versiones de release inspeccionadas, ${sortedWarnings.length} aviso(s) fuera del scope.`);
+                process.exit(0);
+            }
+            console.error(`check-release-integrity: DRIFT del bump actual v${scope} en ${scoped.length} hallazgo(s):`);
+            for (const f of scoped.sort(byVersion)) console.error(formatFinding(f));
+            console.error("Cada commit 'chore(release): vX.Y.Z' debe tener su tag 'vX.Y.Z' y su sección '## [X.Y.Z]'.");
+            console.error("Cada tag 'vX.Y.Z' debe apuntar a un commit alcanzable desde HEAD cuyo package.json declare X.Y.Z (issue #248).");
+            if (exempted.length) {
+                console.error(`Exenciones vigentes (por commit de bump): ${exemptionSummary.join(", ")}.`);
+                console.error("Una exención no cubre un commit de bump distinto del documentado.");
+            }
+            process.exit(1);
+        }
         if (findings.length === 0) {
             const ex = exemptionSummary.length ? ` (exenciones documentadas: ${exemptionSummary.join(", ")})` : "";
             console.log(`check-release-integrity: ${checked} versiones de release coherentes (tag + CHANGELOG)${ex}`);

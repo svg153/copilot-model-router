@@ -603,3 +603,85 @@ test("isReleaseTagName ignores surrounding whitespace and nullish input", { skip
     assert.equal(isReleaseTagName(null), false);
     assert.equal(isReleaseTagName(undefined), false);
 });
+
+// --- Issue #263: scoped mode — the always() post-push gate distinguishes the
+// current bump's drift from pre-existing or foreign drift ---
+
+test("splitScopedFindings partitions findings by the scoped version", async () => {
+    const { splitScopedFindings } = await import("../../scripts/check-release-integrity.mjs");
+    const findings = [
+        { kind: "drift", version: "1.0.2", missingTag: true, missingChangelog: false, sha: "aaa" },
+        { kind: "drift", version: "1.0.1", missingTag: false, missingChangelog: true, sha: "bbb" },
+        { kind: "orphan", version: "0.9.9", sha: "ccc" },
+        { kind: "wrong-tree", version: "1.0.0", sha: "ddd", treeVersion: "1.0.1" },
+    ];
+    const { scoped, warnings } = splitScopedFindings(findings, "1.0.2");
+    assert.equal(scoped.length, 1);
+    assert.equal(scoped[0].version, "1.0.2");
+    assert.equal(warnings.length, 3);
+    assert.deepEqual(warnings.map((w) => w.version), ["1.0.1", "0.9.9", "1.0.0"]);
+});
+
+test("normalizeScopeVersion accepts bare and v-prefixed semver, rejects junk", async () => {
+    const { normalizeScopeVersion } = await import("../../scripts/check-release-integrity.mjs");
+    assert.equal(normalizeScopeVersion("1.0.85"), "1.0.85");
+    assert.equal(normalizeScopeVersion("v1.0.85"), "1.0.85");
+    assert.equal(normalizeScopeVersion("  V1.0.85 "), "1.0.85");
+    assert.equal(normalizeScopeVersion("1.0"), null);
+    assert.equal(normalizeScopeVersion("v2-beta"), null);
+    assert.equal(normalizeScopeVersion("latest"), null);
+    assert.equal(normalizeScopeVersion(null), null);
+});
+
+test("splitScopedFindings treats a nullish scope as no match (all warnings)", async () => {
+    const { splitScopedFindings } = await import("../../scripts/check-release-integrity.mjs");
+    const { scoped, warnings } = splitScopedFindings([{ version: "1.0.85" }], null);
+    assert.equal(scoped.length, 0);
+    assert.equal(warnings.length, 1);
+    assert.equal(splitScopedFindings(null, "1.0.85").scoped.length, 0);
+});
+
+test("CLI exits 0 when foreign drift exists but the scoped version is clean", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        // 1.0.1 carries a bump commit with no tag: pre-existing drift, OUT of scope.
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"], tagged: ["1.0.2"], sections: ["1.0.1", "1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to", "1.0.2"], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stdout, /fuera del scope/);
+        assert.match(run.stdout, /1\.0\.1/);
+        assert.match(run.stdout, /v1\.0\.2 coherente/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI still fails on drift belonging to the scoped version", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        // 1.0.2 is the version the release bumped and it lacks its tag: IN scope.
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"], tagged: ["1.0.1"], sections: ["1.0.1", "1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to", "v1.0.2"], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /DRIFT del bump actual v1\.0\.2/);
+        assert.match(run.stderr, /falta tag v1\.0\.2/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI rejects an invalid --scope-to value", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, { versions: ["1.0.1"], tagged: ["1.0.1"], sections: ["1.0.1"] });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to", "latest"], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /--scope-to expects a version like 1\.2\.3/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

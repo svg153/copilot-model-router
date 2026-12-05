@@ -24,6 +24,10 @@ concurrency:
 
 jobs:
   release:
+    outputs:
+      # Issue #263: downstream post-push job scopes the integrity check
+      # to the version this run actually bumped.
+      version: ${{ steps.bump.outputs.version }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -245,6 +249,15 @@ jobs:
   # so the gate passing here is the norm; a red run here means the release or
   # its rollback left main in a bad state and someone must look — no more silent
   # drift.
+  #
+  # Issue #263: the always() gate must not fail on foreign drift — a release
+  # run that bumped v1.0.85 should not go red because of an orphan tag from
+  # another branch or a manual release. So this job passes the version the
+  # release run produced (`needs.release.outputs.version`) to the script via
+  # --scope-to: drift belonging to that version still fails loudly, while
+  # foreign findings are downgraded to warnings (exit 0). When the release job
+  # produced no version (the bump never landed), it falls back to the full
+  # unscoped check, so real drift from a failed bump is never hidden.
   release-integrity-postpush:
     needs: release
     if: ${{ always() }}
@@ -271,4 +284,20 @@ jobs:
           node-version: "22"
 
       - name: Verify release integrity on main (issue #249)
-        run: node scripts/check-release-integrity.mjs
+        # Issue #263: scope the always() gate to the version this run bumped.
+        # When the release job produced a version (bump step succeeded, or the
+        # version is known from a prior step), only drift belonging to THAT
+        # version fails the job — foreign findings (orphan tags from other
+        # branches, manual releases, pre-existing anomalies) are reported as
+        # warnings and the run stays green, so a green release is no longer
+        # polluted by drift the release did not cause. When the release job
+        # failed before bumping (no version output), fall back to the full
+        # unscoped check so real drift of the failed bump is still caught.
+        env:
+          RELEASED_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          if [ -n "$RELEASED_VERSION" ]; then
+            node scripts/check-release-integrity.mjs --scope-to "$RELEASED_VERSION"
+          else
+            node scripts/check-release-integrity.mjs
+          fi
