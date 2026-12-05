@@ -143,6 +143,40 @@ test("mutations require the per-server token; 403 without it", async () => {
     assert.notEqual(routing.roles.plan.model, "evil/x");
 });
 
+// Every /routers/* mutation goes through the same generic guard, but each
+// endpoint is exercised explicitly: a future refactor that bypasses the guard
+// for one branch must fail a test, not slip through.
+const routerMutations = [
+    { path: "routers/save", body: { name: "evil", routing: {} } },
+    { path: "routers/delete", body: { name: "evil" } },
+    { path: "routers/undo", body: {} },
+    { path: "routers/apply", body: { name: "evil" } },
+];
+
+for (const { path, body } of routerMutations) {
+    test(`POST /${path} requires the per-server token; 403 without and with wrong token`, async () => {
+        const routersBefore = (await (await fetch(`${base()}routers`)).json()).routers;
+
+        for (const headers of [
+            { "Content-Type": "application/json" },
+            { "Content-Type": "application/json", "X-Router-Token": "deadbeef" },
+        ]) {
+            const res = await fetch(`${base()}${path}`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+            });
+            assert.equal(res.status, 403, `${path} ${JSON.stringify(headers)}`);
+            const payload = await res.json();
+            assert.match(payload.error, /X-Router-Token/);
+        }
+
+        // The rejected writes must not have landed.
+        const routersAfter = (await (await fetch(`${base()}routers`)).json()).routers;
+        assert.deepEqual(routersAfter, routersBefore, `${path} mutated routers`);
+    });
+}
+
 test("served html embeds the token so the canvas can echo it back", async () => {
     const text = await (await fetch(`${base()}index.html`)).text();
     assert.ok(text.includes(entry.token), "BOOT should carry the per-server token");
