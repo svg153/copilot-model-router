@@ -21,6 +21,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SNAPSHOT_FILE = join(HERE, "data", "models-enriched.json");
 export const MANIFEST_FILE = join(HERE, "data", "manifest.json");
 
+/**
+ * Issue #277: the pinned SHA-256 of the integrity manifest, written by
+ * build-data.mjs and committed alongside it. The manifest is the trusted
+ * statement #218 verifies the snapshot against, but it is served over the same
+ * mutable `main` channel as the snapshot, so an attacker who controls main can
+ * rewrite BOTH sides of that check. Pinning the manifest's own digest inside the
+ * reviewed extension package breaks the pair: the fetched manifest is only trusted
+ * when it hashes to this value, and the value itself never crosses the network.
+ */
+export const MANIFEST_PIN_FILE = join(HERE, "data", "manifest.pin.json");
+
 /** Repo the weekly Action pushes the snapshot to. */
 export const SNAPSHOT_REPO = "svg153/copilot-model-router";
 export const SNAPSHOT_URL = `https://raw.githubusercontent.com/${SNAPSHOT_REPO}/main/model-router/data/models-enriched.json`;
@@ -263,6 +274,20 @@ async function readJson(file) {
 const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 /**
+ * Issue #277: reads the build-time pinned SHA-256 of the integrity manifest from the
+ * copy bundled inside the extension package. Returns the lowercase hex digest, or
+ * null when no pin is present/valid (older package, or the pin file was stripped):
+ * in that case the caller falls back to the #218 behavior, so a package without a
+ * pin still verifies snapshots and degrades instead of crashing.
+ */
+export async function readPinnedManifestSha(pinFile = MANIFEST_PIN_FILE) {
+    const pin = await readJson(pinFile);
+    const sha = pin?.sha256;
+    if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) return null;
+    return sha.toLowerCase();
+}
+
+/**
  * Combines the per-request timeout with the pair deadline (issue #234). Both must
  * be able to abort the request, including while its body is still streaming.
  */
@@ -312,11 +337,21 @@ async function fetchText(url, timeoutMs, deadline = null) {
  * `Promise.all`) keeps the healthy response observable while the pair is bounded by
  * a single shared deadline on top of each request's own timeout. The verification
  * logic is unchanged: bytes are only trusted when they match the manifest digest.
+ *
+ * Issue #277: the pair above is still TOFU-trust-on-first-use because the manifest
+ * itself crosses the mutable channel. When a `manifestPin` (the build-time SHA-256
+ * of the manifest, read from the bundled package via readPinnedManifestSha) is
+ * supplied, the fetched manifest must hash to it BEFORE its snapshot digest is
+ * trusted; a manifest that does not match the pin is rejected outright, so an
+ * attacker who controls main can no longer rewrite both the manifest and the
+ * snapshot to pass the check. When no pin is supplied the behavior is unchanged
+ * (#218), which keeps the degraded path documented and crash-free.
  */
 export async function fetchVerifiedSnapshot({
     snapshotUrl = SNAPSHOT_URL,
     manifestUrl = MANIFEST_URL,
     manifestKey = SNAPSHOT_MANIFEST_KEY,
+    manifestPin = null,
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
 } = {}) {
@@ -345,6 +380,18 @@ export async function fetchVerifiedSnapshot({
     }
 
     if (!manifestText) return null;
+
+    // Issue #277: when a pinned manifest digest is available, the fetched manifest
+    // must hash to it before we trust anything it declares. Same trailing-newline
+    // tolerance as the snapshot check, since build-data writes the manifest with a
+    // final newline and raw.githubusercontent serves those exact bytes.
+    if (manifestPin) {
+        const manifestDigest = sha256Hex(manifestText);
+        const pinOk = manifestDigest === manifestPin
+            || sha256Hex(manifestText.replace(/\n$/, "")) === manifestPin;
+        if (!pinOk) return null;
+    }
+
     let manifest;
     try {
         manifest = JSON.parse(manifestText);
@@ -393,12 +440,17 @@ function newest(candidates) {
  *   "verified"  the remote snapshot passed the manifest check and is being used
  *   "fallback"  a refresh was attempted but the remote was rejected/unavailable
  *   null        no refresh was needed (the local copy is fresh enough)
+ *
+ * Issue #277: unless `manifestPin` is passed explicitly, the bundled manifest pin is
+ * read from the package and enforced (a fetched manifest that does not hash to it is
+ * rejected). Passing `manifestPin: null` opts out, e.g. for a package with no pin.
  */
 export async function loadEnrichment({
     force = false,
     cacheFile = null,
     snapshotUrl = SNAPSHOT_URL,
     manifestUrl = MANIFEST_URL,
+    manifestPin = undefined,
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
 } = {}) {
@@ -411,7 +463,8 @@ export async function loadEnrichment({
     let integrity = null;
     const age = Date.now() - Date.parse(snapshot?.meta?.generatedAt ?? 0);
     if (force || !Number.isFinite(age) || age > SNAPSHOT_TTL_MS) {
-        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl, timeoutMs, deadlineMs });
+        const pin = manifestPin === undefined ? await readPinnedManifestSha() : manifestPin;
+        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl, manifestPin: pin, timeoutMs, deadlineMs });
         integrity = remote ? "verified" : "fallback";
         const better = newest([snapshot, remote]);
         if (better && better !== snapshot) {

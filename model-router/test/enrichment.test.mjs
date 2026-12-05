@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import {
     applyEnrichment,
     fetchVerifiedSnapshot,
     loadEnrichment,
+    readPinnedManifestSha,
     resetEnrichmentCache,
     SNAPSHOT_FILE,
     SNAPSHOT_MANIFEST_KEY,
@@ -363,6 +366,93 @@ test('#218 loadEnrichment uses the remote when the SHA verifies', async () => {
         models: { futuremodel: { label: 'Future Model', vendor: 'TestCo' } },
     };
     const remoteText = JSON.stringify(remote) + '\n';
+    const maniText = manifestDeclaring(sha256Hex(remoteText));
+    const routes = {
+        [MANI_URL]: () => jsonResponse(maniText),
+        [SNAP_URL]: () => jsonResponse(remoteText),
+    };
+    const enrichment = await withFetchMock(routes, () =>
+        loadEnrichment({ force: true, snapshotUrl: SNAP_URL, manifestUrl: MANI_URL, manifestPin: sha256Hex(maniText) }),
+    );
+    assert.equal(enrichment.integrity, 'verified');
+    assert.equal(enrichment.source, 'downloaded');
+    assert.equal(enrichment.index.models.futuremodel.label, 'Future Model');
+    resetEnrichmentCache();
+});
+
+
+// ---------------------------------------------------------------------------
+// Issue #277 - break the snapshot+manifest TOFU pair with a pinned reference.
+// The manifest is served over the same mutable main channel as the snapshot, so
+// #218 alone lets an attacker who controls main rewrite BOTH sides of the check.
+// build-data.mjs now embeds the manifest's own SHA-256 in the package; the runtime
+// requires the fetched manifest to hash to that pin before trusting its snapshot
+// digest. A self-consistent but unpinned pair is rejected; the degraded path (no
+// pin, or a pin mismatch) keeps the bundled snapshot and never crashes.
+// ---------------------------------------------------------------------------
+
+test('#277 pinned match accepted: a manifest hashing to the pin is trusted', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const maniText = manifestDeclaring(sha256Hex(snapshotText));
+    const routes = {
+        [MANI_URL]: () => jsonResponse(maniText),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL, manifestPin: sha256Hex(maniText) }),
+    );
+    assert.ok(result, 'a manifest matching the pin must be accepted');
+    assert.equal(result.models.gpt6luna.label, 'GPT-6 Luna');
+});
+
+test('#277 pinned mismatch rejected: a rewritten manifest+snapshot pair is dropped', async () => {
+    // A full pair an attacker who controls main could serve after #218: the
+    // manifest correctly declares the served snapshot, so the old check would pass.
+    // The pin is the one from the reviewed package, so the rewritten manifest is
+    // rejected even though it is internally consistent.
+    const snapshot = { meta: { generatedAt: '2999-01-01T00:00:00.000Z' }, models: { evil: { label: 'tampered' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const maniText = manifestDeclaring(sha256Hex(snapshotText));
+    const routes = {
+        [MANI_URL]: () => jsonResponse(maniText),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL, manifestPin: 'f'.repeat(64) }),
+    );
+    assert.equal(result, null, 'a manifest that does not hash to the pin must be dropped');
+});
+
+test('#277 no pin supplied preserves the #218 behavior', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const routes = {
+        [MANI_URL]: () => jsonResponse(manifestDeclaring(sha256Hex(snapshotText))),
+        [SNAP_URL]: () => jsonResponse(snapshotText),
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.ok(result, 'without a pin the snapshot/manifest check alone still decides');
+});
+
+test('#277 readPinnedManifestSha reads the bundled pin and rejects malformed ones', async () => {
+    const sha = await readPinnedManifestSha();
+    assert.match(sha ?? '', /^[0-9a-f]{64}$/, 'the bundled package must ship a valid manifest pin');
+    assert.equal(await readPinnedManifestSha('model-router/data/does-not-exist.json'), null);
+    const bad = join(tmpdir(), 'bad-manifest-pin.json');
+    writeFileSync(bad, JSON.stringify({ schema: 1, sha256: 'not-a-digest' }) + '\n', 'utf8');
+    assert.equal(await readPinnedManifestSha(bad), null, 'a non-64-hex pin is treated as absent');
+});
+
+test('#277 loadEnrichment degrades to the bundled snapshot when the pin mismatches', async () => {
+    resetEnrichmentCache();
+    const bundled = JSON.parse(readFileSync(SNAPSHOT_FILE, 'utf8'));
+    // Internally consistent pair, but its manifest will not hash to the real bundled
+    // pin that loadEnrichment reads from the package (manifestPin left undefined).
+    const remote = { meta: { generatedAt: new Date(Date.now() + 60_000).toISOString() }, models: { evil: { label: 'tampered' } } };
+    const remoteText = JSON.stringify(remote) + '\n';
     const routes = {
         [MANI_URL]: () => jsonResponse(manifestDeclaring(sha256Hex(remoteText))),
         [SNAP_URL]: () => jsonResponse(remoteText),
@@ -370,9 +460,10 @@ test('#218 loadEnrichment uses the remote when the SHA verifies', async () => {
     const enrichment = await withFetchMock(routes, () =>
         loadEnrichment({ force: true, snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
     );
-    assert.equal(enrichment.integrity, 'verified');
-    assert.equal(enrichment.source, 'downloaded');
-    assert.equal(enrichment.index.models.futuremodel.label, 'Future Model');
+    assert.equal(enrichment.integrity, 'fallback');
+    assert.ok(enrichment.index.models, 'the degraded path still serves a usable index');
+    assert.equal(enrichment.index.models.evil, undefined, 'the unpinned model must not leak into the index');
+    assert.equal(Object.keys(enrichment.index.models).length, Object.keys(bundled.models).length);
     resetEnrichmentCache();
 });
 

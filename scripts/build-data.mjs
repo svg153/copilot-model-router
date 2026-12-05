@@ -683,11 +683,33 @@ async function main() {
     } catch {
         // No previous manifest, or it is unreadable: write a fresh one.
     }
-    await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+    const manifestText = JSON.stringify(manifest, null, 2) + "\n";
+    await writeFile(manifestFile, manifestText, "utf8");
+
+    // Issue #277: break the snapshot+manifest TOFU pair. #218 verifies the served
+    // snapshot against the SHA the manifest declares, but that manifest is fetched
+    // over the SAME mutable main channel, so a bad push that controls main can
+    // rewrite both sides of the check. The fix is a pinned reference that does not
+    // travel over the mutable channel: here we record the manifest's own SHA-256 in
+    // a separate reviewed file that ships inside the extension package. At runtime
+    // the fetched manifest must hash to this value before its snapshot digest is
+    // trusted (see enrichment.mjs fetchVerifiedSnapshot). A legitimate refresh
+    // regenerates the manifest AND this pin together in the same reviewed PR, so the
+    // pin is deterministic from the manifest bytes and carries no timestamp of its
+    // own — an unchanged build writes zero bytes of diff, exactly like the manifest.
+    const pinFile = join(dirname(OUT_FILE), "manifest.pin.json");
+    const pin = {
+        schema: 1,
+        algorithm: "sha256",
+        target: manifestKey(manifestFile),
+        sha256: sha256(manifestText),
+    };
+    await writeFile(pinFile, JSON.stringify(pin, null, 2) + "\n", "utf8");
 
     log("");
     log(`Wrote ${OUT_FILE}`);
     log(`  manifest: ${manifestFile} (${Object.keys(artifacts).length} artifacts, ${DOWNLOADS.size} downloads)`);
+    log(`  manifest pin: ${pinFile} (${pin.sha256.slice(0, 12)}…)`);
     log(`  ${counts.models} models · ${counts.withVendor} vendor · ${counts.withCost} cost · ${counts.withBenchmarks} benchmarks · ${counts.withSpeed} speed`);
     log(`  ${(json.length / 1024).toFixed(0)} KB`);
 }
@@ -715,6 +737,27 @@ async function verifyManifest() {
         log(`  ${ok ? "OK  " : "FAIL"} ${key}`);
     }
     log(bad ? `${bad} artifact(s) do not match the manifest.` : `All ${Object.keys(manifest.artifacts).length} artifacts match.`);
+
+    // Issue #277: the manifest pin must agree with the manifest bytes, otherwise the
+    // runtime would reject every legitimate fetch (or, worse, pin a stale digest).
+    const pinFile = join(dirname(OUT_FILE), "manifest.pin.json");
+    let pin = null;
+    try {
+        pin = JSON.parse(await readFile(pinFile, "utf8"));
+    } catch {
+        log(`FAIL cannot read manifest pin at ${pinFile}`);
+        process.exit(2);
+    }
+    let manifestDigest = null;
+    try {
+        manifestDigest = sha256(await readFile(manifestFile));
+    } catch {
+        // unreadable manifest counts as a failure below
+    }
+    const pinOk = manifestDigest !== null && manifestDigest === pin?.sha256;
+    if (!pinOk) bad++;
+    log(`  ${pinOk ? "OK  " : "FAIL"} manifest pin ${pin?.sha256 ?? "(none)"} vs ${manifestDigest ?? "(unreadable)"}`);
+
     process.exit(bad ? 1 : 0);
 }
 
