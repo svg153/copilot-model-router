@@ -1,23 +1,19 @@
-// Unit tests for the catalog text-search filter (issue #77).
-// The filter function is defined in client-core.mjs and embedded in the
-// renderer HTML.  Here we test the same logic in isolation.
+// Unit tests for the catalog text-search filter (issue #77). The filter is
+// embedded in the renderer HTML via renderer/catalog-filter.mjs, so these
+// tests run the embedded code itself, not a copy (issue #106): a semantic
+// regression fails below, and dropping the embedding fails the wiring test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-/**
- * Pure function: returns a new array of models whose id, label or vendor
- * contain the query text (case-insensitive).  When the query is empty the
- * original array is returned unchanged.
- */
-function catalogFilter(models, query) {
-  if (!query) return models;
-  var q = query.toLowerCase();
-  return models.filter(function (model) {
-    return (model.id && model.id.toLowerCase().indexOf(q) !== -1) ||
-           (model.label && model.label.toLowerCase().indexOf(q) !== -1) ||
-           (model.vendor && model.vendor.toLowerCase().indexOf(q) !== -1);
-  });
-}
+const { catalogFilter, CATALOG_FILTER_SRC } = await import("../renderer/catalog-filter.mjs");
+const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
+
+test("client-core embeds the shared catalog filter source verbatim", () => {
+  assert.ok(
+    CLIENT_CORE.includes(CATALOG_FILTER_SRC),
+    "client-core stopped embedding catalog-filter.mjs; the tests below no longer cover the shipped code"
+  );
+});
 
 test("catalogFilter returns all models when query is empty", () => {
   const models = [

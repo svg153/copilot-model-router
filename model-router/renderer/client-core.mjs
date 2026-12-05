@@ -1,4 +1,8 @@
 // Client section "core: boot, dom helpers, formatting, filtering, scoring" (split from renderer.mjs, issue #13).
+// CATALOG_FILTER_SRC is the single source of the catalog filter (issue #106);
+// it is interpolated mid-template so the shipped bytes stay identical.
+import { CATALOG_FILTER_SRC } from "./catalog-filter.mjs";
+
 export const CLIENT_CORE = String.raw`var state = JSON.parse(JSON.stringify(BOOT.routing));
 // Last value known to be on disk, and its content fingerprint. The review
 // modal diffs against savedRouting; saves echo routingRevision so the server
@@ -361,22 +365,7 @@ function activeModels() {
   return list;
 }
 
-/**
- * Pure function: returns a new array of group objects whose models match
- * the free-text search query (case-insensitive).  Models whose id, label or
- * vendor contain the query text are kept.  When the query is empty the
- * original groups are returned unchanged.  This function has no side
- * effects and is safe to call during render.
- */
-function catalogFilter(models, query) {
-  if (!query) return models;
-  var q = query.toLowerCase();
-  return models.filter(function (model) {
-    return (model.id && model.id.toLowerCase().indexOf(q) !== -1) ||
-           (model.label && model.label.toLowerCase().indexOf(q) !== -1) ||
-           (model.vendor && model.vendor.toLowerCase().indexOf(q) !== -1);
-  });
-}
+${CATALOG_FILTER_SRC}
 
 function filterActive() {
   return filters.provider !== "all" || filters.picked !== null;
