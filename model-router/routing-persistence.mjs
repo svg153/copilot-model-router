@@ -557,9 +557,12 @@ function parseTmpName(name) {
 }
 
 /**
- * Removes orphaned writeAtomic temporaries from `dir`. Returns the count removed.
- * Never throws on individual unlink races (a file a concurrent writer just claimed
- * is skipped via `.catch`). Call only while holding the routers lock.
+ * Removes orphaned writeAtomic temporaries from `dir`. Returns the count of
+ * files this pass actually reclaimed. Never throws: an unlink that fails (a
+ * concurrent writer re-claimed the name, a transient lock) is skipped and left
+ * uncounted. Call only while holding the routers lock. Defaults to ROUTERS_DIR;
+ * the reconcile also runs it over dirname(ROUTING_FILE) to catch routing.json
+ * temporaries stranded in ARTIFACT_DIR (#192).
  */
 export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
     let entries;
@@ -576,8 +579,16 @@ export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
         if (!meta) continue;
         if (meta.pid === process.pid) continue;
         if (now - meta.ts < maxAge) continue;
-        await unlink(join(dir, name)).catch(() => {});
-        removed += 1;
+        // Issue #192: only count a file this pass actually reclaimed. A failed
+        // unlink (a concurrent writer re-claimed the name, a transient Windows
+        // lock, or a stray non-file matching the scheme) leaves the entry on
+        // disk, so incrementing the counter there would overstate the result.
+        try {
+            await unlink(join(dir, name));
+            removed += 1;
+        } catch {
+            /* unlink failed: the file is still there, don't count it */
+        }
     }
     return { removed };
 }
@@ -681,7 +692,12 @@ async function reconcileRoutersUnlocked() {
         await finaliseRenameJournal(entry);
     }
     // Issue #179: reclaim stranded writeAtomic temporaries while we are here.
-    await gcOrphanedTmpFiles();
+    // Issue #192: routing.json is written atomically into ARTIFACT_DIR by
+    // saveRouting/resetRouting/undoRouting, so a crash between write and rename
+    // strands `routing.json.<pid>.<ts>.<seq>.tmp` there too. Reclaim both dirs;
+    // they never overlap (routers vs. artifacts), so no double-count.
+    await gcOrphanedTmpFiles(ROUTERS_DIR);
+    await gcOrphanedTmpFiles(dirname(ROUTING_FILE));
 }
 
 /**
