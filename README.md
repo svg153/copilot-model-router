@@ -80,6 +80,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   con «No hay una versión anterior de los routers que deshacer» en lugar de un éxito
   vacío; si lo que sobran son snapshots que ya coinciden con el estado actual, el aviso
   es «No hay cambios que deshacer».
+  La búsqueda del snapshot anterior usa un *backoff*
+  con tope de 50 iteraciones y 5 ms entre intentos, lo que acota la latencia máxima en
+  ≈6.4 segundos en el peor caso (issue #237). La profundidad del *undo stack* se cachea
+  para evitar reescaneos del directorio en cada lectura (issue #196).
   Hay control de concurrencia: si los routers
   cambiaron desde la revisión que conocías, el guardado se rechaza con un 412 en vez
   de pisar el cambio ajeno. Ojo con el alcance: la serialización de escrituras es
@@ -395,6 +399,9 @@ obsoleta cada refresh—: la referencia es siempre el manifiesto que sirve el pr
 refresh. `loadEnrichment` expone el resultado en `integrity` (`"verified"`, `"fallback"` o
 `null`). El manifiesto sigue sirviendo, además, para auditar el origen del contenido.
 
+  Se puede usar el SHA del manifiesto como clave de caché (issue #241): cada vez que el SHA
+  cambia, la caché se invalida automáticamente, evitando servir datos obsoletos cuando la
+  instantánea se regenera.
 ### Filtro por fabricante y selección de modelos
 
 La pestaña **Comparativa** tiene una barra de filtros que afecta a las seis tarjetas de
@@ -864,6 +871,10 @@ Sus protecciones:
   `/events?token=<BOOT.routerToken>`, y lo conserva también en las reconexiones con
   *backoff*. El token nunca se registra: el formateador de logs del servidor
   (`formatErrorForLog` → `redactToken`) sustituye `?token=...` y `&token=...` por
+  El renderer desiste de reconectar tras rechazos repetidos de token obsoleto (issue #214),
+  evitando bucles infinitos de reconexión fallidas. Cuando el servidor cambia de estado
+  y los streams SSE quedan obsoletos, el renderer sincroniza el banner de estado con el
+  DOM real (issue #236), evitando duplicados o textos desactualizados.
   `token=<redacted>` en nombre, mensaje y stack, de modo que una URL con credenciales
   citada por un error no acaba en el log local.
   EN: SSE stream authentication (issue #197). `/events` requires the per-instance
@@ -1062,3 +1073,5 @@ by session configuration. GitHub CLI (`gh`) does not choose the workflow models.
 
 The workflow does not use `modelPolicy`: each `ctx.agent` call explicitly sets its
 model, and `WorkflowAgentOptions` does not accept `modelPolicy`.
+
+
