@@ -16,7 +16,7 @@
 // this itself.
 
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { preservePreviousTimestamp } from "./timestamps.mjs";
@@ -24,19 +24,52 @@ import { inferVendor } from "../model-router/vendor-hints.mjs";
 import { normalizeId } from "../model-router/normalize.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = join(HERE, "..");
-const OUT_FILE =
-    process.env.MODEL_ROUTER_DATA_OUT || join(HERE, "..", "model-router", "data", "models-enriched.json");
+const REPO_ROOT = resolve(HERE, "..");
+// Config-supplied output path is resolved to an absolute path against the repo
+// root so a relative MODEL_ROUTER_DATA_OUT can never make the build write (or a
+// later verify read) relative to an arbitrary cwd. Containment inside the repo
+// is enforced by the build entry point (see main); --verify deliberately points
+// OUT_FILE at throwaway dirs to exercise the missing-manifest path.
+const OUT_FILE = resolve(REPO_ROOT, process.env.MODEL_ROUTER_DATA_OUT || join("model-router", "data", "models-enriched.json"));
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 // sha256 of every third-party payload downloaded during this run, keyed by URL.
 const DOWNLOADS = new Map();
 
+/**
+ * True when `target` resolves to a location contained inside `baseDir` (the
+ * directory itself counts as contained). Both sides are fully resolved first,
+ * so an interior traversal such as `expected/foo/../../outside` normalises away
+ * and is correctly reported as outside. The escape test uses the platform
+ * separator (`..` + sep, or a bare `..`), never a bare `startsWith("..")`, so a
+ * legitimate sibling entry literally named `..cache` is not misread as an
+ * escape, and a path on another drive/root (an absolute `relative()` result on
+ * Windows) is rejected too.
+ */
+export function isWithinDir(baseDir, target) {
+    const rel = relative(resolve(baseDir), resolve(target));
+    if (rel === "") return true;
+    return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Resolve a config-supplied path to an absolute path and fail loudly when it
+ * escapes `baseDir`. Used for every input/ouput the caller can point at from
+ * config so a hostile or mistyped path is rejected before any file I/O, with a
+ * clear message and (via the entry-point catch) a non-zero exit code.
+ */
+export function resolveContained(unsafePath, baseDir, label) {
+    const absolute = resolve(baseDir, unsafePath);
+    if (!isWithinDir(baseDir, absolute)) {
+        throw new Error(`${label} path escapes its expected directory: "${unsafePath}" (resolved to ${absolute})`);
+    }
+    return absolute;
+}
+
 /** Repo-root-relative posix path for manifest keys (absolute when outside). */
 function manifestKey(filePath) {
-    const rel = relative(REPO_ROOT, filePath);
-    if (rel.startsWith("..") || isAbsolute(rel)) return filePath;
-    return rel.split("\\").join("/");
+    if (!isWithinDir(REPO_ROOT, filePath)) return filePath;
+    return relative(REPO_ROOT, filePath).split("\\").join("/");
 }
 
 // Third-party raw sources are pinned to commit SHAs so a rebuild downloads
@@ -605,6 +638,15 @@ function merge({ modelsDev, showdown, benchmarks }) {
 }
 
 async function main() {
+    // Config gate: the build writes its snapshot/manifest/pin under the repo, so
+    // the (possibly caller-supplied) output directory must stay inside REPO_ROOT.
+    // Fail before any network I/O with a clear message and non-zero exit.
+    if (!isWithinDir(REPO_ROOT, OUT_FILE)) {
+        throw new Error(
+            `MODEL_ROUTER_DATA_OUT must stay inside the repo root: "${process.env.MODEL_ROUTER_DATA_OUT}" ` +
+                `resolves to ${OUT_FILE}`
+        );
+    }
     log("Collecting sources…");
     const results = {};
 
@@ -745,7 +787,15 @@ async function verifyManifest() {
     }
     let bad = 0;
     for (const [key, info] of Object.entries(manifest.artifacts)) {
+        // Manifest keys are untrusted input (the manifest ships over the same
+        // mutable channel as the snapshot): a key must not name a path outside
+        // the repo root, or --verify would hash arbitrary files off-disk.
         const file = isAbsolute(key) ? key : join(REPO_ROOT, key);
+        if (!isWithinDir(REPO_ROOT, file)) {
+            bad++;
+            log(`  FAIL ${key} (resolves outside the repo root; not read)`);
+            continue;
+        }
         let digest = null;
         try {
             digest = sha256(await readFile(file));
@@ -785,9 +835,14 @@ async function verifyManifest() {
 // tested via import without triggering a live build.
 const isEntry = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntry) {
-    if (process.argv.includes("--verify")) {
-        await verifyManifest();
-    } else {
-        await main();
+    try {
+        if (process.argv.includes("--verify")) {
+            await verifyManifest();
+        } else {
+            await main();
+        }
+    } catch (error) {
+        log(`ERROR ${error.message}`);
+        process.exit(1);
     }
 }

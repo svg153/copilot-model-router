@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -181,5 +181,61 @@ test("fetchJson propagates a non-OK HTTP status with the URL", { skip: REPO_ONLY
         await assert.rejects(() => fetchJson(stub.url), /404 Not Found for /);
     } finally {
         stub.restore();
+    }
+});
+
+// ============================== path validation (issue #361) ==============================
+// The build reads and writes files whose paths can come from config (the
+// MODEL_ROUTER_DATA_OUT env) and from an untrusted manifest (the --verify key
+// loop). A naive `rel.startsWith("..")` check misses an interior traversal like
+// `data/../../outside`, and a bare `..` prefix also misreads a legitimate entry
+// named `..cache`. These tests pin the robust containment helper and the two
+// call sites that use it.
+
+test("isWithinDir keeps legitimate in-repo paths", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isWithinDir } = await import("../../scripts/build-data.mjs");
+    assert.equal(isWithinDir(REPO_ROOT, join(REPO_ROOT, "model-router", "data", "models-enriched.json")), true);
+    assert.equal(isWithinDir(REPO_ROOT, REPO_ROOT), true);
+    // A dotted sibling entry is NOT an escape even though it starts with "..".
+    assert.equal(isWithinDir(join(REPO_ROOT, "model-router"), join(REPO_ROOT, "model-router", "..cache")), true);
+});
+
+test("isWithinDir rejects an interior traversal and an out-of-repo path", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isWithinDir } = await import("../../scripts/build-data.mjs");
+    assert.equal(isWithinDir(join(REPO_ROOT, "model-router"), join(REPO_ROOT, "model-router", "..", "..", "outside")), false);
+    assert.equal(isWithinDir(REPO_ROOT, tmpdir()), false);
+});
+
+test("resolveContained returns an absolute path inside the base and throws outside it", { skip: REPO_ONLY_SKIP }, async () => {
+    const { resolveContained } = await import("../../scripts/build-data.mjs");
+    const abs = resolveContained(join("model-router", "data", "x.json"), REPO_ROOT, "out");
+    assert.ok(isAbsolute(abs) || abs === join(REPO_ROOT, "model-router", "data", "x.json"));
+    assert.throws(
+        () => resolveContained(join("..", "escape.json"), REPO_ROOT, "out"),
+        /escapes its expected directory/
+    );
+});
+
+test("--verify refuses a manifest key that resolves outside the repo root", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = join(tmpdir(), `mr-verify-escape-${process.pid}`);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    try {
+        writeFileSync(
+            join(dir, "manifest.json"),
+            JSON.stringify({
+                schema: 1,
+                algorithm: "sha256",
+                artifacts: { "data/../../outside-secret.json": { sha256: "0".repeat(64), bytes: 1 } },
+                sources: {},
+            }),
+            "utf8"
+        );
+        writeFileSync(join(dir, "manifest.pin.json"), JSON.stringify({ sha256: "0".repeat(64) }), "utf8");
+        const res = run(["--verify"], { MODEL_ROUTER_DATA_OUT: join(dir, "models-enriched.json") });
+        assert.notEqual(res.status, 0);
+        assert.match(res.stdout + res.stderr, /outside the repo root/i);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
     }
 });
