@@ -346,20 +346,6 @@ export const DEFAULT_ROUTING = {
     },
 };
 
-/**
- * Rough ordering by what this machine actually pays: external models by their
- * reference API price, Copilot models by their price category. Copilot models
- * are pushed behind any priced external model on purpose, because Copilot
- * billing is quota-based rather than per-token.
- */
-const TIER_CHEAPNESS = { low: 0, byok: 0, medium: 1, high: 2, very_high: 3 };
-
-function cheapness(model) {
-    if (model.external && typeof model.blendedCost === "number") return model.blendedCost;
-    const rank = TIER_CHEAPNESS[model.tier];
-    return typeof rank === "number" ? 10 + rank * 10 : 999;
-}
-
 let defaultCatalogLoader = null;
 
 /** Lets the extension supply the detected catalog, so first-run defaults can be derived from it. */
@@ -388,15 +374,6 @@ export function defaultRoutingFor(catalog = []) {
     const models = modelsFromCatalog(catalog);
     if (!models.length) return DEFAULT_ROUTING;
 
-    const ranked = [...models].sort((a, b) => cheapness(a) - cheapness(b));
-    /*
-     * Deuda latente destapada por eslint (#199): el ranking por coste se
-     * calcula pero nunca se consume; cada rol se resuelve vía stageModel()
-     * justo debajo. Se reporta en el PR y NO se altera la lógica de enrutado
-     * para satisfacer el linter.
-     */
-    // eslint-disable-next-line no-unused-vars -- ver comentario superior (#199)
-    const execute = ranked[0].id;
     const stageModel = (role) => resolveModelId(DEFAULT_ROUTING.roles[role].model, models);
     const executeModel = stageModel("execute");
 
