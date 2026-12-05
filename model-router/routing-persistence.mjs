@@ -151,11 +151,17 @@ export async function deleteRouter(name, { baseRevision } = {}) {
     return { revision: await routersRevision() };
 }
 
-/** Restores the snapshot taken before the last mutation, one file at a time (swap, like undoRouting). */
+/**
+ * Restores the snapshot taken before the last mutation, one file at a time (swap, like undoRouting).
+ * The swap only carries a second step when the last change was a save: undoing a delete puts the
+ * file back and leaves nothing to swap, so a follow-up undo would be a silent no-op. That case now
+ * raises a ClientError instead of returning an empty success (issue #118).
+ */
 export async function undoRouters() {
     const backup = await readRouterFiles(ROUTERS_BAK_DIR);
     const files = Object.keys(backup);
     if (!files.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
+    let changed = false;
     for (const file of files) {
         const prevRaw = backup[file];
         const target = join(ROUTERS_DIR, file);
@@ -166,6 +172,7 @@ export async function undoRouters() {
             /* deleted since the backup: undo restores it */
         }
         if (curRaw === prevRaw) continue;
+        changed = true;
         await mkdir(ROUTERS_DIR, { recursive: true });
         const tmp = `${target}.tmp`;
         await writeFile(tmp, prevRaw, "utf8");
@@ -173,6 +180,11 @@ export async function undoRouters() {
         if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
         else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
     }
+    // Every backed-up file already matches the current state (the restored delete
+    // is back, the rest were never touched): there is nothing to swap. Report it
+    // explicitly instead of returning 200 with an unchanged directory.
+    if (!changed)
+        throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.");
     return { routers: await loadRouters(), revision: await routersRevision() };
 }
 

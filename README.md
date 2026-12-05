@@ -69,7 +69,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
 - **Guardar / eliminar / deshacer**: cada guardado conserva una copia anterior
   (`.bak`) para el botón **Deshacer**, que restaura el snapshot completo de
   `routers/` tal y como estaba justo antes del último cambio (es una reversión de
-  un paso: los routers creados después del snapshot no se borran al deshacer).
+  un paso: los routers creados después del snapshot no se borran al deshacer). El
+  intercambio solo tiene un segundo paso si el último cambio fue un guardado; tras
+  deshacer un borrado ya no queda nada que intercambiar, así que un segundo deshacer
+  responde `400` con «No hay cambios que deshacer» en lugar de un éxito vacío.
   Hay control de concurrencia (si otro proceso
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
   pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de

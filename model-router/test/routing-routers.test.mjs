@@ -232,6 +232,36 @@ test("undoRouters tras dos mutaciones consecutivas restaura el snapshot completo
     assert.equal(back.description, "primera");
 });
 
+test("undoRouters tras delete→undo→undo: el segundo undo avisa en vez de devolver un éxito vacío (#118)", async () => {
+    // Estado determinista: dos routers presentes, sin backup residual.
+    await rm(routersDir, { recursive: true, force: true });
+    await rm(routersBakDir, { recursive: true, force: true });
+    await routing.saveRouter({ ...FAST_LANE, name: "alfa" });
+    await routing.saveRouter({ ...FAST_LANE, name: "beta" });
+
+    await routing.deleteRouter("alfa");
+    assert.deepEqual((await routing.loadRouters()).map((r) => r.name), ["beta"]);
+
+    // Primer undo: restaura el fichero borrado (hay un cambio real).
+    const undone = await routing.undoRouters();
+    assert.deepEqual(undone.routers.map((r) => r.name).sort(), ["alfa", "beta"]);
+
+    // Segundo undo: tras restaurar un borrado el backup restante es idéntico al
+    // estado actual, así que no queda nada que intercambiar. Debe informar de forma
+    // explícita (ClientError) en lugar de devolver un 200 de éxito vacío, como
+    // prometía la copia de #117.
+    const err = await routing.undoRouters().catch((e) => e);
+    assert.ok(err instanceof routing.ClientError);
+    assert.match(err.message, /No hay cambios que deshacer/);
+
+    // El directorio en disco no cambió: ambos routers siguen restaurados.
+    assert.deepEqual((await routing.loadRouters()).map((r) => r.name).sort(), ["alfa", "beta"]);
+
+    // Deja el directorio limpio para los tests HTTP que siguen (comparten estado).
+    await rm(routersDir, { recursive: true, force: true });
+    await rm(routersBakDir, { recursive: true, force: true });
+});
+
 // --- applyRouterPatch ---------------------------------------------------------
 
 const CATALOG = [{ models: [{ id: "custom/flash" }, { id: "custom/think" }, { id: "custom/quick" }] }];
