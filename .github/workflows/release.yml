@@ -233,3 +233,33 @@ jobs:
             fi
           done
           echo "::warning::release v${NEXT} was rolled back (tag deleted, bump commit reverted) because a post-bump step failed; re-run this workflow to retry the release"
+
+  # Issue #249: the bump commit carries [skip ci], so test.yml (and its gates)
+  # never run on the very commit that changes package.json and the tag state —
+  # exactly the commit that broke main in round 10 without any CI signal. This
+  # post-push job closes that detection gap: after EVERY release run (success
+  # or failure, hence `always()`), it checks out the fresh main tip and runs
+  # scripts/check-release-integrity.mjs, which fails on any drift: latest tag
+  # not published, tag/package.json/CHANGELOG disagreement, orphan tags or tags
+  # pointing at the wrong tree. A green release run must leave main consistent,
+  # so the gate passing here is the norm; a red run here means the release or
+  # its rollback left main in a bad state and someone must look — no more silent
+  # drift.
+  release-integrity-postpush:
+    needs: release
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          # fetch-depth 0 is required: the integrity gate walks all tags and
+          # verifies reachability from HEAD.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Verify release integrity on main (issue #249)
+        run: node scripts/check-release-integrity.mjs
