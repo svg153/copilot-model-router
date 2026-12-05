@@ -247,6 +247,14 @@ test("undoRouting rechaza un backup dañado con mensaje en español", async () =
     await assert.rejects(() => undoRouting(), /dañada/);
 });
 
+test("undoRouting rechaza un no-op (backup igual al actual) en vez de devolverlo", async () => {
+    await rm(routingFile, { force: true });
+    await saveRouting({ roles: { plan: { model: "custom/plan" } } });
+    const curRaw = await readFile(routingFile, "utf8");
+    await writeFile(backupFile, curRaw, "utf8");
+    await assert.rejects(() => undoRouting(), /No hay cambios que deshacer/);
+});
+
 test("resetRouting escribe los defaults por defecto y defaultsRouting no toca disco", async () => {
     await saveRouting({ roles: { plan: { model: "custom/plan" } } });
     const preview = await defaultsRouting();

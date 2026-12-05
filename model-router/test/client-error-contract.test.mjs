@@ -187,6 +187,19 @@ test("undoRouting with a corrupt backup throws a ClientError, not the parse Synt
     }
 });
 
+// Issue #141: an undo whose backup already equals the current file is a no-op.
+// It must raise a ClientError (→ 400), not silently return 200 unchanged.
+test("undoRouting with a backup identical to the current file throws a ClientError", async () => {
+    const curRaw = readFileSync(join(artifacts, "routing.json"));
+    try {
+        await writeFile(ROUTING_BAK_FILE, curRaw);
+        const error = await expectClientError(undoRouting, "undoRouting(no-op)");
+        assert.match(error.message, /No hay cambios que deshacer/i);
+    } finally {
+        await rm(ROUTING_BAK_FILE, { force: true });
+    }
+});
+
 test("undoRouters without a snapshot throws a ClientError", async () => {
     const error = await expectClientError(undoRouters, "undoRouters(sin snapshot)");
     assert.match(error.message, /versión anterior de los routers/i);
@@ -235,6 +248,17 @@ test("POST /routers/delete with a missing name replies 400, not 500", async () =
 test("POST /undo without a backup replies 400 with the curated message", async () => {
     await rm(ROUTING_BAK_FILE, { force: true });
     await assertCurated400("undo", {}, /versión anterior/i);
+});
+
+// Issue #141: the HTTP undo must mirror the routers undo — a no-op backup is a
+// curated 400, never a silent 200 with an unchanged document.
+test("POST /undo with a backup identical to the current file replies 400", async () => {
+    await writeFile(ROUTING_BAK_FILE, readFileSync(join(artifacts, "routing.json")));
+    try {
+        await assertCurated400("undo", {}, /No hay cambios que deshacer/i);
+    } finally {
+        await rm(ROUTING_BAK_FILE, { force: true });
+    }
 });
 
 test("POST /routers/undo without a snapshot replies 400 with the curated message", async () => {

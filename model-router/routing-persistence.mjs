@@ -315,6 +315,11 @@ export async function routingRevision() {
  * swapping it with the current file, so a second undo replays the swap rather
  * than losing the state you just discarded. The backup is only trusted after
  * parsing it, and messages are written for people, not for logs.
+ *
+ * Issue #141: when the backup already matches the current file there is nothing
+ * to undo. That no-op now raises a ClientError (surfaced as 400) instead of
+ * silently returning 200 with an unchanged document, aligning undoRouting with
+ * undoRouters and the repo's ClientError policy (#118/#124).
  */
 export async function undoRouting() {
     let prevRaw;
@@ -334,7 +339,8 @@ export async function undoRouting() {
     } catch {
         /* routing.json missing: undo just restores the backup */
     }
-    if (curRaw === prevRaw) return loadRouting();
+    if (curRaw === prevRaw)
+        throw new ClientError("No hay cambios que deshacer: el enrutado ya está en esa versión.");
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
     await writeAtomic(ROUTING_FILE, prevRaw);
     if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});

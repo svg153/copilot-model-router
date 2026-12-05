@@ -509,6 +509,18 @@ se recupera automáticamente el `.bak` en lugar de caer a los valores por defect
 que un *Restaurar por defecto* accidental o un archivo corrupto se puede deshacer a
 mano copiando el `.bak` sobre el `.json`.
 
+Los dos endpoints de deshacer comparten semántica (issue #141): `POST /undo`
+(`routing.json`) y `POST /routers/undo` (`routers/`) responden `400` con un mensaje
+`ClientError` legible tanto cuando no hay copia anterior como cuando la copia ya
+coincide con el estado actual (no-op), en lugar de devolver un `200` en silencio sin
+haber cambiado nada. El canvas muestra ese aviso en rojo y no marca un éxito falso.
+
+EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
+(`routing.json`) and `POST /routers/undo` (`routers/`) reply `400` with a readable
+`ClientError` message both when there is no previous copy and when the copy already
+matches the current state (a no-op), instead of silently returning `200` with nothing
+changed. The canvas shows that notice in red and never reports a false success.
+
 El parser tolera un BOM UTF-8 inicial (`\uFEFF`). No es un detalle menor: `JSON.parse`
 lo rechaza, y hay editores y herramientas de Windows que lo añaden sin avisar. Sin esa
 tolerancia, un archivo perfectamente válido se interpretaba como corrupto y el panel
