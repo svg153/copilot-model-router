@@ -601,7 +601,9 @@ is always a deliberate act: without `--yes` (or `UPDATE_GOLDENS=1`) the script
 exits 1 and writes nothing, `npm run goldens:check` only reports drift, and
 `.github/workflows/test.yml` runs that check — so a plain `npm test` still fails
 on drift instead of healing it. `npm run regen-golden` survives only as a
-deprecated alias that forwards to the same guarded script.
+deprecated alias that forwards to the same guarded script. The full golden-file
+workflow — commands, the CI gate and the regeneration steps — lives in
+`docs/golden-files.md`.
 
 Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
 ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
