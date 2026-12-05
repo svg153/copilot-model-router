@@ -58,13 +58,19 @@ jobs:
           # No --scope-to: any drift in any release version is a finding, so a
           # scheduled run going red is the signal that external drift slipped in
           # since the last scoped release gate.
-          out="$(node scripts/check-release-integrity.mjs 2>&1)"
-          code=$?
+          # errexit (bash -eo pipefail): a bare `out="$(...)"` followed by
+          # `code=$?` aborts before the code is captured, so the failure branch
+          # below would be dead code (issue #288). `|| code=$?` survives errexit;
+          # initializing code=0 covers the success case.
+          code=0
+          out="$(node scripts/check-release-integrity.mjs 2>&1)" || code=$?
           printf '%s\n' "$out"
           if [ "$code" -ne 0 ]; then
             # One ::error:: annotation per reported anomaly (script prints each
             # finding as an indented "  - v..." line) so they render in the UI.
-            printf '%s\n' "$out" | grep '^  - ' | sed 's/^  - /::error::release integrity drift: /'
+            # `|| true`: grep exits 1 when no line matches, which under pipefail
+            # would abort this pipeline instead of just emitting no annotations.
+            printf '%s\n' "$out" | { grep '^  - ' || true; } | sed 's/^  - /::error::release integrity drift: /'
             echo "::error::full release integrity check failed on main (issue #271) — inspect orphan/misplaced tags and missing tag or CHANGELOG sections."
             exit 1
           fi
