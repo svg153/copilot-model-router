@@ -589,19 +589,26 @@ let renameJournalSeq = 0;
  * - files from another pid are removed once their age reaches the threshold
  *   (strictly younger files are kept), so a concurrent write in a live process
  *   (which stamps a fresh timestamp) is safe. A dead process stops refreshing
- *   its timestamps, so its orphans age out. A threshold of 0 reclaims even a
- *   same-millisecond foreign tmp, which keeps the test deterministic on fast
- *   CI runners (the old `<=` comparison raced against Date.now granularity).
+ *   its timestamps, so its orphans age out.
  *
  * The threshold defaults to 2 minutes (writeAtomic completes in milliseconds) and
- * is overridable via COPILOT_ROUTER_TMP_GC_MS for tests.
+ * is overridable via COPILOT_ROUTER_TMP_GC_MS for tests. Issue #193: any override
+ * is clamped to a small floor (TMP_GC_MIN_AGE_MS) so a test threshold of 0 cannot
+ * reclaim a foreign tmp being written in the same instant — the race flagged in
+ * the PR #190 review. Reclaiming an in-flight tmp requires the writer to have
+ * stopped refreshing it, which the floor guarantees is observed.
  */
 const TMP_SUFFIX = ".tmp";
 const DEFAULT_TMP_MAX_AGE_MS = 120_000;
+// Issue #193: minimum age a foreign tmp must reach before the GC may reclaim it,
+// even when COPILOT_ROUTER_TMP_GC_MS is configured lower. Protects a tmp another
+// live process is writing right now (its fresh ts lands inside this window).
+const TMP_GC_MIN_AGE_MS = 1_000;
 
 function tmpMaxAgeMs() {
     const raw = Number(process.env.COPILOT_ROUTER_TMP_GC_MS);
-    return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_TMP_MAX_AGE_MS;
+    const configured = Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_TMP_MAX_AGE_MS;
+    return Math.max(configured, TMP_GC_MIN_AGE_MS);
 }
 
 /** Parses `${base}.${pid}.${tsBase36}.${seqBase36}.tmp` into { pid, ts } or null. */

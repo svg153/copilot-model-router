@@ -23,6 +23,7 @@ const routing = await import("../routing.mjs");
 
 const oldTs = () => (Date.now() - 999_999).toString(36); // claramente pasado
 const nowTs = () => Date.now().toString(36);
+const agedTs = (ms) => (Date.now() - ms).toString(36); // ts con `ms` de antigüedad
 
 // Directorio aislado por test: evita que el contador `removed` acumule ficheros
 // de otros casos y que el umbral 0 reborre tmp dejados a propósito más arriba.
@@ -82,17 +83,23 @@ test("ignora ficheros que no siguen el esquema writeAtomic", async () => {
     assert.ok(remaining.includes("real-router.json"));
 });
 
-test("COPILOT_ROUTER_TMP_GC_MS=0 recluta también los tmp recientes de otros PIDs", async () => {
+// Issue #193: COPILOT_ROUTER_TMP_GC_MS=0 ya no recluye un tmp recien escrito por
+// otro proceso. El suelo TMP_GC_MIN_AGE_MS (1s) protege un tmp en vuelo cuyo
+// timestamp cae dentro de esa ventana (la race del review del PR #190). Un tmp
+// claramente mas viejo que el suelo si se recluye, manteniendo el override util.
+test("suelo minimo: umbral 0 no recluye tmp en vuelo, si tmp pasados", async () => {
     const dir = await scratchDir("zero");
     process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
-    await touch(dir, `fast.json.999997.${nowTs()}.0.tmp`);
-    await touch(dir, `ownfast.json.${process.pid}.${nowTs()}.0.tmp`);
+    await touch(dir, `fresh.json.999997.${nowTs()}.0.tmp`); // en vuelo (dentro del suelo)
+    await touch(dir, `past.json.999996.${agedTs(5000)}.0.tmp`); // pasado el suelo
+    await touch(dir, `ownfresh.json.${process.pid}.${nowTs()}.0.tmp`); // propio, siempre intacto
     const { removed } = await routing.gcOrphanedTmpFiles(dir);
-    // El de otro pid cuenta como huérfano con umbral 0; el propio se preserva.
+    // Solo el tmp extranjero ya envejecido cuenta; el en vuelo y el propio se conservan.
     assert.equal(removed, 1);
     const remaining = await list(dir);
-    assert.equal(remaining.length, 1);
-    assert.ok(remaining[0].startsWith("ownfast.json."));
+    assert.ok(remaining.some((n) => n.startsWith("fresh.json.")), "tmp en vuelo no debe borrarse");
+    assert.ok(remaining.some((n) => n.startsWith("ownfresh.json.")), "tmp propio no debe borrarse");
+    assert.ok(!remaining.some((n) => n.startsWith("past.json.")), "tmp pasado el suelo si se recluye");
     delete process.env.COPILOT_ROUTER_TMP_GC_MS;
 });
 
