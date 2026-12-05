@@ -98,6 +98,12 @@ jobs:
           node scripts/check-readme.mjs
           node scripts/check-readme-i18n.mjs
 
+      - name: Verify internal markdown links in docs/ (#350)
+        # Catches broken relative links (e.g. docs/docs/...) before merge.
+        # Only checks internal links; external URLs are skipped.
+        if: matrix.os == 'ubuntu-latest'
+        run: node scripts/check-links.mjs
+
       - name: Verify golden pins match the renderer (#261)
         # The __golden__ pins are only rewritten by a human running
         # `npm run goldens:update -- --yes`; CI never writes them. This is the
