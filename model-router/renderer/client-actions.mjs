@@ -528,10 +528,26 @@ function sseReconnectDelayMs(attempt) {
 (function connectEvents() {
   var sseAttempt = 0;
   var sseTimer = null;
+  var sseSource = null;
+  var sseStopped = false;
   function scheduleReconnect() {
     if (sseTimer) clearTimeout(sseTimer);
     sseAttempt = sseAttempt + 1;
     sseTimer = setTimeout(open, sseReconnectDelayMs(sseAttempt));
+  }
+  // Issue #194: el backoff de #177 deja un setTimeout pendiente que sobrevivía
+  // al cierre del panel. stop() cancela el timer y cierra la fuente viva; es
+  // idempotente porque pagehide y unload pueden dispararse ambos en el mismo
+  // cierre de página.
+  function stop() {
+    if (sseTimer) {
+      clearTimeout(sseTimer);
+      sseTimer = null;
+    }
+    if (sseSource) {
+      try { sseSource.close(); } catch (ignored) {}
+      sseSource = null;
+    }
   }
   function open() {
     var events;
@@ -540,6 +556,7 @@ function sseReconnectDelayMs(attempt) {
     } catch (error) {
       return; /* SSE unsupported: the page still works, just not live */
     }
+    sseSource = events;
     // Apertura correcta: el stream esta vivo, se resetea el backoff.
     events.onopen = function () { sseAttempt = 0; };
     events.addEventListener("routing", function (event) {
@@ -566,9 +583,28 @@ function sseReconnectDelayMs(attempt) {
       // duplicamos.
       if (events.readyState === EventSource.CLOSED) {
         try { events.close(); } catch (ignored) {}
-        scheduleReconnect();
+        if (sseSource === events) sseSource = null;
+        // Issue #194: tras el cierre de pagina no se rearma nada.
+        if (!sseStopped) scheduleReconnect();
       }
     };
   }
   open();
+  // Issue #194: ciclo de vida de la pagina. pagehide cubre el cierre del panel
+  // y el paso a bfcache; unload es el respaldo en navegadores sin pagehide.
+  // leavePage marca el cierre para que un onerror tardio no rearma el backoff.
+  // pageshow con persisted reabre el stream: la pagina vuelta del bfcache ya
+  // tiene la fuente cerrada por el navegador y el timer cancelado aqui.
+  function leavePage() {
+    sseStopped = true;
+    stop();
+  }
+  window.addEventListener("pagehide", leavePage);
+  window.addEventListener("unload", leavePage);
+  window.addEventListener("pageshow", function (event) {
+    if (!event || !event.persisted) return;
+    sseStopped = false;
+    sseAttempt = 0;
+    open();
+  });
 })();`;

@@ -291,7 +291,7 @@ assert.ok(SSE_BLOCK_START >= 0, "the Issue #177 SSE block must be present in CLI
 const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 
 function makeSseSandbox() {
-    const state = { sources: [], scheduled: [], closedCount: 0 };
+    const state = { sources: [], scheduled: [], cleared: [], closedCount: 0, listeners: {} };
     function EventSourceStub(url) {
         // readyState: 0 CONNECTING, 1 OPEN, 2 CLOSED (spec constants).
         this.url = url;
@@ -318,7 +318,13 @@ function makeSseSandbox() {
             state.scheduled.push({ id, fn, ms });
             return id;
         },
-        clearTimeout: () => {},
+        clearTimeout: (id) => {
+            state.cleared.push(id);
+            const timer = state.scheduled.find((t) => t.id === id);
+            if (timer) timer.cancelled = true;
+        },
+        // Issue #194: connectEvents registra sus handlers de ciclo de vida aqui.
+        window: { addEventListener: (type, fn) => { state.listeners[type] = fn; } },
         // Globals the client reads; kept inert for these reconnect tests.
         dirty: false,
         state: null,
@@ -396,4 +402,15 @@ test("a successful open resets the client backoff (#177)", () => {
     s2.readyState = sandbox.EventSource.CLOSED;
     s2.onerror();
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 1000, "backoff reset after a successful open");
+});
+
+// Issue #194: the page lifecycle handlers must cancel the pending backoff timer.
+// The detailed behavioural tests live in test/renderer-flows.test.mjs; this one
+// pins that the handlers are registered on window from the shipped code.
+test("connectEvents registers pagehide/unload lifecycle handlers (#194)", () => {
+    const { state } = makeSseSandbox();
+    const handlers = ["pagehide", "unload", "pageshow"];
+    for (const type of handlers) {
+        assert.equal(typeof state.listeners[type], "function", `${type} handler was never registered`);
+    }
 });

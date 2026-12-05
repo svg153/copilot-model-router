@@ -812,6 +812,19 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and
   server close: the slot is released and the interval cancelled, with no socket or
   timer leaks.
+- **Cancelación del backoff SSE al cerrar la página (issue #194)**: el backoff de
+  #177 dejaba un `setTimeout` de reconexión en el aire cuando se cerraba el panel,
+  con su `EventSource` viva asociada. `connectEvents` ahora registra handlers de
+  `pagehide` y `unload` que cancelan el timer pendiente y cierran la fuente, y
+  marcan el cierre para que un `onerror` tardío no rearma nada. Como `pagehide`
+  también dispara al entrar en el bfcache, un `pageshow` con `persisted` reabre el
+  stream para no perder las actualizaciones en vivo. Fuga menor, pero evitable.
+  EN: the #177 backoff left a pending reconnect `setTimeout` (and its live
+  `EventSource`) behind when the panel closed. `connectEvents` now handles
+  `pagehide` and `unload` to clear the pending timer and close the source, and
+  flags the page as leaving so a late `onerror` cannot re-arm the backoff. Because
+  `pagehide` also fires on bfcache entry, a `pageshow` with `persisted` reopens the
+  stream so live updates are not lost.
 - **Anti DNS-rebinding**: se rechaza cualquier `Host` que no sea
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
