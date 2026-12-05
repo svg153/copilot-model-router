@@ -465,7 +465,8 @@ args: {
 
 All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
-The routing regression tests run with `node --test model-router/test/*.test.mjs`.
+The routing regression tests run with `npm test`, which delegates to
+`node --test model-router/test/` (the whole directory; see `package.json`).
 After an intentional, reviewed renderer change, regenerate the pinned golden
 HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
 gets its own `__golden__/client-*.js` pin, and the suite fails if a client
@@ -579,9 +580,10 @@ Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). 
 
 El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus protecciones:
 
-- **POST protegidos con token**: `routing.json`, `routers.json` y reset/undo solo
-  cambian si la petición echoes del token por instancia (`X-Router-Token`) que el
-  HTML del canvas recibe en `BOOT.routerToken`.
+- **POST protegidos con token**: las escrituras de `routing.json`, los ficheros de
+  `routers/` (un `.json` por router; no existe un `routers.json` consolidado) y
+  reset/undo solo cambian si la petición hace eco del token por instancia
+  (`X-Router-Token`) que el HTML del canvas recibe en `BOOT.routerToken`.
 - **`Cache-Control: no-store` en todas las respuestas GET/SSE dinámicas**
   (`/routing`, `/routers`, `/catalog`, `/data`, `/defaults`, `/events`, el HTML y
   los errores JSON): los datos de enrutado no quedan en cachés del webview ni de
@@ -596,6 +598,22 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
   incrustado por páginas externas.
+- **Contrato de errores sanado (issues #108/#116)**: al canvas solo llegan los
+  mensajes del conjunto cerrado `ClientError` (validación → 400; conflicto de
+  revisión → 412 con `conflict: true` y el estado actual). Cualquier otro fallo
+  inesperado responde un **500 genérico** —«Error interno del servidor. Revisa el
+  registro de la extensión.»— y el detalle completo (message + stack) va **solo**
+  al log de la extensión (`logError`), nunca al JSON del canvas: no se filtran
+  rutas absolutas, códigos errno ni configuración interna.
+
+EN: Sanitized error contract (issues #108/#116). Only curated `ClientError`
+messages reach the canvas — validation failures as 400, revision conflicts as 412
+with `conflict: true` plus the current state. Every other unexpected failure
+replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
+extensión.") while the full detail (message + stack) goes **only** to the
+machine-local extension log via `logError`, never into the canvas JSON: absolute
+paths, errno codes and internal configuration never leak. Test command note: run
+the suite with `npm test` (`node --test model-router/test/`).
 
 ## Notas
 
