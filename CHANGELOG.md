@@ -8,6 +8,10 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.55] - 2026-12-05
+
+- fix(renderer): define isPicked in client-core instead of a test stub ([#185](https://github.com/svg153/copilot-model-router/pull/185))
+
 ## [1.0.54] - 2026-12-05
 
 - hardening(persistence): serializar mutaciones + rename transaccional (#167) ([#175](https://github.com/svg153/copilot-model-router/pull/175))
