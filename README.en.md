@@ -893,6 +893,57 @@ bytes que entra por el socket, de modo que mide tiempo sin movimiento, no la dur
 408 con un cuerpo JSON saneado y `Cache-Control: no-store` y destruye el socket. Las conexiones SSE quedan exentas
 a propósito (`server.requestTimeout = 0`); el cliente debe tratar el 408 como recuperable y reintentar.
 
+### Modular server architecture (round 14)
+
+Round 14 split the monolithic `server.mjs` handler (~781 lines) into focused
+modules under `model-router/server/`, wired by the `model-router/server.mjs` entry
+point (`startServer(deps)`), which mints the per-instance token, arms the
+connection limits, runs the startup `reconcile()` and listens on an ephemeral
+`127.0.0.1` port. The dependency graph (an arrow means "imports") is acyclic:
+
+```mermaid
+graph TD
+    SRV["server.mjs — entry: token, limits, listen"] --> RT["server/routes.mjs — GET/POST dispatcher"]
+    SRV --> SSE["server/sse.mjs — broadcast + /events"]
+    SRV --> PERS["server/persistence.mjs — post-persist degradation"]
+    SRV --> HTTP["server/http.mjs — HTTP primitives + sanitization"]
+    RT --> SSE
+    RT --> HTTP
+    PERS --> SSE
+    SSE --> HTTP
+```
+
+Module responsibilities:
+
+- **`routes.mjs` — HTTP handlers**: `createRequestHandler(ctx)` returns the
+  `handle(req, res)` that applies the transport guards (`Host` → 403, POST token →
+  403, idle timer → 408) and dispatches every endpoint; it delegates `GET /events`
+  to `sse.mjs`.
+- **`sse.mjs` — Server-Sent Events**: `broadcastRouting` pushes the `event: routing`
+  frame to live clients; `connect` opens `/events` with a token gate (403), slot
+  admission (503, max 4) and a ~20 s `: ping` heartbeat.
+- **`persistence.mjs` — routing.json post-persist I/O**: `notifyAfterPersist` runs
+  the settings push and the broadcast after `routing.json` is written; a failure
+  degrades to a 200 with `warning`/`warningCode` instead of a 500 (issue #120).
+- **`http.mjs` — shared primitives**: `sendJson` (always `no-store`), `tokenMatches`
+  (constant-time compare), `readBody` (256 KiB cap) and the error sanitizers
+  (`formatErrorForLog`, `redactToken`, `scrubPaths`).
+
+Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
+`persistence.mjs` sit on top of it; `routes.mjs` composes them; `server.mjs` wires
+everything (**http → sse/persistence → routes → server**). The full server
+contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
+lives in [`docs/architecture.md`](docs/architecture.md).
+
+ES: en la ronda 14 el manejador monolítico de `server.mjs` (~781 líneas) se dividió
+en módulos bajo `model-router/server/` conectados por el punto de entrada
+`model-router/server.mjs`: `routes.mjs` (manejadores y despacho HTTP, aplica `Host`
+403 / token 403 / inactividad 408), `sse.mjs` (Server-Sent Events: `broadcastRouting`
+y `connect` con guardián de token 403 y admisión por plazas 503), `persistence.mjs`
+(I/O post-persistencia de `routing.json`, degrada a 200 con `warning`) y `http.mjs`
+(primitivas y saneo). El estrato es acíclico (**http → sse/persistence → routes →
+server**) y el contrato completo está en [`docs/architecture.md`](docs/architecture.md).
+
 ## Notes
 
 - The catalog is dynamic: if you add or remove models in the app, the panel reflects it on
