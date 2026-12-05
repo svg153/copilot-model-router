@@ -12,7 +12,7 @@ import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** Upper bound for server.close(); a hung connection must not hang the suite. */
 const CLOSE_TIMEOUT_MS = 3000;

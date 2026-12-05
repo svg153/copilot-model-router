@@ -84,7 +84,6 @@ const base = () => entry.url;
 function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision = "absent", routingRevision = "absent" }) {
     const posts = [];
     const statusNode = { textContent: "", dataset: {} };
-    let rendered = 0;
 
     async function fetchImpl(path, init) {
         if (path === "/routers" && (!init || init.method === undefined)) {
@@ -104,7 +103,7 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
         // salgan por su guarda temprana; el test no necesita DOM.
         clear: () => null,
         el: () => ({ append() {}, replaceChildren() {}, style: {}, dataset: {} }),
-        renderAll: () => { rendered += 1; },
+        renderAll: () => {},
         L: (es) => es,
         friendlyError: (error) => String(error?.message ?? error),
         UI_LANG: "es",

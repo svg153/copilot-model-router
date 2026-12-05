@@ -522,6 +522,13 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 The routing regression tests run with `npm test`, which delegates to
 `node --test model-router/test/` (the whole directory; see `package.json`).
+Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
+a correction-only rule set — the JavaScript recommended rules minus formatting,
+enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
+`node_modules/`, `model-router/data/`, `model-router/vendor/`, the generated
+`__golden__/` pins and the renderer fixtures excluded. A `lint` job in
+`.github/workflows/test.yml` gates every PR with it. There is deliberately no
+formatter: `npm run lint` never complains about style.
 After an intentional, reviewed renderer change, regenerate the pinned golden
 HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
 gets its own `__golden__/client-*.js` pin, and the suite fails if a client
@@ -847,6 +854,19 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and
   server close: the slot is released and the interval cancelled, with no socket or
   timer leaks.
+- **Cancelación del backoff SSE al cerrar la página (issue #194)**: el backoff de
+  #177 dejaba un `setTimeout` de reconexión en el aire cuando se cerraba el panel,
+  con su `EventSource` viva asociada. `connectEvents` ahora registra handlers de
+  `pagehide` y `unload` que cancelan el timer pendiente y cierran la fuente, y
+  marcan el cierre para que un `onerror` tardío no rearma nada. Como `pagehide`
+  también dispara al entrar en el bfcache, un `pageshow` con `persisted` reabre el
+  stream para no perder las actualizaciones en vivo. Fuga menor, pero evitable.
+  EN: the #177 backoff left a pending reconnect `setTimeout` (and its live
+  `EventSource`) behind when the panel closed. `connectEvents` now handles
+  `pagehide` and `unload` to clear the pending timer and close the source, and
+  flags the page as leaving so a late `onerror` cannot re-arm the backoff. Because
+  `pagehide` also fires on bfcache entry, a `pageshow` with `persisted` reopens the
+  stream so live updates are not lost.
 - **Anti DNS-rebinding**: se rechaza cualquier `Host` que no sea
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
@@ -897,6 +917,14 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 `COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
 (`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
+
+ES: el análisis estático se lanza con `npm run lint` (`eslint . --max-warnings 0`,
+issue #199): un conjunto de reglas de corrección — las recomendadas de JavaScript
+sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios
+del repo, dejando fuera `node_modules/`, `model-router/data/`,
+`model-router/vendor/`, los `__golden__/` generados y los fixtures del renderer.
+Un job `lint` en `.github/workflows/test.yml` lo ejecuta en cada PR. No hay
+formateador a propósito: `npm run lint` nunca se queja del estilo.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se
 monta en un sandbox `vm` (con las mismas globales que provee el canvas) y se

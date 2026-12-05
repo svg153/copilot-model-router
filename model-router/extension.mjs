@@ -291,7 +291,7 @@ const session = await joinSession({
                 if (!entry) return;
                 servers.delete(ctx.instanceId);
                 for (const client of entry.clients) client.end();
-                await new Promise((resolve) => entry.server.close(() => resolve()));
+                await new Promise((resolve) => { entry.server.close(() => resolve()); });
             },
         }),
     ],

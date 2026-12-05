@@ -56,7 +56,7 @@ const stubCatalog = {
     fetchedAt: "2026-12-05T00:00:00.000Z",
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** Textual content of every extension-channel log line produced in this file. */
 const logLines = [];
@@ -447,7 +447,7 @@ assert.ok(SSE_BLOCK_START >= 0, "the Issue #177 SSE block must be present in CLI
 const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 
 function makeSseSandbox() {
-    const state = { sources: [], scheduled: [], closedCount: 0 };
+    const state = { sources: [], scheduled: [], cleared: [], closedCount: 0, listeners: {} };
     function EventSourceStub(url) {
         // readyState: 0 CONNECTING, 1 OPEN, 2 CLOSED (spec constants).
         this.url = url;
@@ -474,7 +474,13 @@ function makeSseSandbox() {
             state.scheduled.push({ id, fn, ms });
             return id;
         },
-        clearTimeout: () => {},
+        clearTimeout: (id) => {
+            state.cleared.push(id);
+            const timer = state.scheduled.find((t) => t.id === id);
+            if (timer) timer.cancelled = true;
+        },
+        // Issue #194: connectEvents registra sus handlers de ciclo de vida aqui.
+        window: { addEventListener: (type, fn) => { state.listeners[type] = fn; } },
         // Globals the client reads; kept inert for these reconnect tests.
         // Issue #197: the SSE URL now carries the instance token, which the
         // client reads from the ROUTER_TOKEN global set by CLIENT_CORE.
@@ -587,4 +593,15 @@ test("the client URL-encodes the token so a future secret cannot break the query
     // sseUrl() is the pure builder the IIFE calls on every open.
     assert.equal(sandbox.sseUrl(), `/events?token=${encodeURIComponent("a b/c?d=e&f")}`);
     assert.equal(state.sources.length, 1, "booting with a plain token still opened a stream");
+});
+
+// Issue #194: the page lifecycle handlers must cancel the pending backoff timer.
+// The detailed behavioural tests live in test/renderer-flows.test.mjs; this one
+// pins that the handlers are registered on window from the shipped code.
+test("connectEvents registers pagehide/unload lifecycle handlers (#194)", () => {
+    const { state } = makeSseSandbox();
+    const handlers = ["pagehide", "unload", "pageshow"];
+    for (const type of handlers) {
+        assert.equal(typeof state.listeners[type], "function", `${type} handler was never registered`);
+    }
 });

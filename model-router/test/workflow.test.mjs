@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as module from "node:module";
-import { mkdtemp, mkdir, rm, writeFile, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";

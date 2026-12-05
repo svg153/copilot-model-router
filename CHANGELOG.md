@@ -139,6 +139,25 @@ release, so its entries mirror the published release notes.
 - test(renderer): pin every client module to its own golden (#103) ([#115](https://github.com/svg153/copilot-model-router/pull/115))
 - fix(server): sanear los errores HTTP de las APIs del canvas (#108) ([#116](https://github.com/svg153/copilot-model-router/pull/116))
 
+## [1.0.33] - 2026-12-05
+
+**Anomalía de release (drift): versión bumps que nunca llegó a publicarse.** El
+commit de bump `1bca440 chore(release): v1.0.33` llegó a `main` y subió
+`package.json` a `1.0.33`, pero `release.yml` interrumpió su ejecución justo
+después de ese push: nunca se creó el tag `v1.0.33` ni su GitHub release. El
+único cambio que debía componer v1.0.33 —el PR #115, `test(renderer): pin every
+client module to its own golden (#103)`— quedó absorbido por las notas generadas
+de v1.0.34, porque `gh release create --generate-notes` compara contra el último
+tag existente (`v1.0.32`) y por tanto lista #115 bajo v1.0.34.
+
+Se documenta el hueco aquí en lugar de mover #115 fuera de `[1.0.34]`: moverlo
+sería **menos honesto**, porque este archivo refleja las notas realmente
+publicadas, y la release v1.0.34 sí incluyó #115. Duplicar el bullet en una
+sección `[1.0.33]` inventaría cambios de una release que nunca existió. Esta
+sección existe solo para dejar constancia del drift y como baseline explícito del
+gate de integridad `scripts/check-release-integrity.mjs`, que exime `1.0.33` de
+exigir tag y notas propias para que CI pase. Ver issue #195.
+
 ## [1.0.32] - 2026-12-05
 
 - fix(security): reject prototype keys in mergeRouting patch merges ([#114](https://github.com/svg153/copilot-model-router/pull/114))

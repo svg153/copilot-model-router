@@ -2,7 +2,7 @@
 // absolute paths by default — only "<name>: <message>" with paths scrubbed.
 // MODEL_ROUTER_DEBUG_STACK=1 explicitly opts back into the full stack.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
