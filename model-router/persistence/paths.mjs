@@ -1,0 +1,25 @@
+// Persistence paths (issue #200, extracted verbatim from routing-persistence.mjs).
+//
+// Single source of the on-disk layout derived from COPILOT_HOME. Every other
+// persistence submodule imports its directories and marker names from here, so
+// the whole tree reads and writes exactly the same paths. Kept free of any fs
+// import so it stays a leaf the whole DAG can depend on without a cycle.
+
+import { join } from "node:path";
+
+import { COPILOT_HOME } from "../routing-core.mjs";
+
+export const ARTIFACT_DIR = join(COPILOT_HOME, "extensions", "model-router", "artifacts");
+export const ROUTING_FILE = join(ARTIFACT_DIR, "routing.json");
+export const ROUTING_BAK_FILE = `${ROUTING_FILE}.bak`;
+
+export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
+export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
+
+/**
+ * Sidecar that marks the last mutation as a rename (issue #146). Deliberately
+ * without the .json extension so readRouterFiles ignores it; undoRouters uses it
+ * to remove the file a rename created, which the backup swap alone cannot delete
+ * (the new name has no counterpart in the snapshot).
+ */
+export const RENAME_MARKER = ".last-rename";

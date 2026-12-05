@@ -87,7 +87,7 @@ function routerDoc(name) {
 }
 
 test("the source gates the fsync path behind COPILOT_ROUTER_FSYNC", () => {
-    const src = readFileSync(join(here, "..", "routing-persistence.mjs"), "utf8");
+    const src = readFileSync(join(here, "..", "persistence", "atomic-write.mjs"), "utf8");
     assert.match(src, /COPILOT_ROUTER_FSYNC/, "the flag is read by writeAtomic");
     assert.match(src, /handle\.sync\(\)/, "the tmp handle is synced before the rename");
 });

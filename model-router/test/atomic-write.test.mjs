@@ -84,7 +84,7 @@ function assertTransientOnly(results) {
 }
 
 test("the source uses writeAtomic and no fixed ${target}.tmp path remains", () => {
-    const src = readFileSync(join(here, "..", "routing-persistence.mjs"), "utf8");
+    const src = readFileSync(join(here, "..", "persistence", "atomic-write.mjs"), "utf8");
     assert.match(src, /async function writeAtomic/, "the unified writeAtomic helper is defined");
     assert.doesNotMatch(src, /`\$\{\s*(?:target|ROUTING_FILE)\s*\}\.tmp`/, "no fixed .tmp path literal");
     assert.doesNotMatch(src, /writeFile\(\s*ROUTING_FILE\b/, "resetRouting no longer writes the live file directly");

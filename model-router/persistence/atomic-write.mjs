@@ -1,0 +1,113 @@
+// Atomic write + fs-failure injection seam (issue #200, extracted verbatim from
+// routing-persistence.mjs).
+//
+// Everything that touches the disk through the injactable wrappers lives here so
+// the seam's `fsFail` module-state stays a single shared instance: writeAtomic,
+// the journaled-rename commit, and recovery all resolve the SAME fsRename /
+// fsWriteFile / fsUnlink, which is what makes the crash-recovery suite able to
+// arm one failure per call site.
+
+import { open, rename, unlink, writeFile } from "node:fs/promises";
+
+// Test-only fault-injection seam (issue #180). Production code never arms it:
+// `fsFail` stays null, every wrapped call falls through to the original fs
+// binding, and the wrappers below are byte-for-byte the same operations. The
+// crash-recovery suite arms one-shot failures at each point of the journaled
+// rename path (journal write, staging write, commit rename) to prove no point
+// of the sequence can leave visible inconsistent state.
+//
+// Hardening (issue #198): the seam is gated behind an explicit env flag
+// `COPILOT_ROUTER_FS_INJECTION === "1"`. Without it, `injectFsFailure` and
+// `clearInjectedFsFailure` are no-ops, so a direct importer of this module
+// (the seams are NOT on the public routing.mjs facade) cannot arm a failure in
+// a real user runtime. They stay exported for test compatibility; the
+// crash-recovery suite opts in via that env in its setup.
+let fsFail = null;
+
+function fsInjectionEnabled() {
+    return process.env.COPILOT_ROUTER_FS_INJECTION === "1";
+}
+
+/** Arm a one-shot failure of `fsName` for the next call whose first string
+ *  argument matches `pathIncludes` (a substring, or a predicate on the path).
+ *  The arm is consumed by the FIRST call that matches; it never leaks: the
+ *  wrappers clear it once fired, and `fsFail` is module-private.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
+export function injectFsFailure(fsName, pathIncludes) {
+    if (!fsInjectionEnabled()) return;
+    fsFail = { fsName, pathIncludes, fired: false };
+}
+
+/** Disarm a pending injection that never matched, so it cannot leak into a later call.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
+export function clearInjectedFsFailure() {
+    if (!fsInjectionEnabled()) return;
+    fsFail = null;
+}
+
+function maybeFail(fsName, args) {
+    if (fsFail && !fsFail.fired && fsFail.fsName === fsName) {
+        const target = String(args[0] ?? "");
+        const hit = typeof fsFail.pathIncludes === "function"
+            ? fsFail.pathIncludes(target)
+            : target.includes(fsFail.pathIncludes);
+        if (hit) {
+            fsFail.fired = true;
+            return Promise.reject(Object.assign(new Error(`inyección de fallo #180 en ${fsName}`), { code: "EIO" }));
+        }
+    }
+    return undefined;
+}
+
+export const fsWriteFile = (...args) => maybeFail("writeFile", args) ?? writeFile(...args);
+export const fsRename = (...args) => maybeFail("rename", args) ?? rename(...args);
+export const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlink(...args);
+
+/**
+ * Writes data to `target` atomically via a uniquely named tmp file + rename.
+ *
+ * Issue #127: the old fixed "target + .tmp" suffix was shared by two concurrent
+ * writers of the same file (the same router open in two windows). One writer's
+ * `rename` can move
+ * the tmp out from under the other's still-in-progress `writeFile`, or clobber the
+ * half-written bytes — an integrity race against the user's own session. A unique
+ * tmp name per write (pid + timestamp + counter) makes every write independent:
+ * neither writer can rename the other's tmp away, and the live file is only ever
+ * replaced by a complete rename.
+ *
+ * Issue #164: with COPILOT_ROUTER_FSYNC=1 the tmp is additionally flushed to disk
+ * (filehandle sync, FlushFileBuffers on Windows) before the rename, so a power
+ * loss cannot leave a target whose bytes never reached the platter. The flag is
+ * read per write; without it the write keeps the fast writeFile+rename path with
+ * no extra disk round-trip.
+ */
+let tmpSeq = 0;
+
+function fsyncRequested() {
+    return process.env.COPILOT_ROUTER_FSYNC === "1";
+}
+
+export async function writeAtomic(target, data) {
+    tmpSeq = (tmpSeq + 1) % 1_000_000;
+    const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.${tmpSeq.toString(36)}.tmp`;
+    let landed = false;
+    try {
+        if (fsyncRequested()) {
+            const handle = await open(tmp, "w");
+            try {
+                await handle.writeFile(data, "utf8");
+                await handle.sync();
+            } finally {
+                await handle.close();
+            }
+        } else {
+            await writeFile(tmp, data, "utf8");
+        }
+        await fsRename(tmp, target);
+        landed = true;
+    } finally {
+        // Only a transient lock (Windows EPERM/EBUSY) reaches here: drop our own
+        // unique tmp so a failed write never strands a stale file next to the target.
+        if (!landed) await unlink(tmp).catch(() => {});
+    }
+}

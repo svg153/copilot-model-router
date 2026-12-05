@@ -195,7 +195,7 @@ test("el rename no deja coexistencia: el nombre nuevo aparece al desaparecer el 
     assert.notEqual(betaRaw, prevRaw, "el rename mueve el contenido nuevo, no el viejo");
     // El swap se hizo por la ruta vieja (writeAtomic(alfa)+rename(alfa→beta)): la
     // secuencia "crear beta, luego borrar alfa" ya no existe en el código (#167).
-    const src = await readFile(new URL("../routing-persistence.mjs", import.meta.url), "utf8");
+    const src = await readFile(new URL("../persistence/rename-journal.mjs", import.meta.url), "utf8");
     assert.match(src, /await writeAtomic\(fromFile, json\);\s*\n\s*await fsRename\(fromFile, toFile\);/);
 });
 
