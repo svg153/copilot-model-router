@@ -93,6 +93,45 @@ test("routing-core is pure: importing it performs no disk writes", async () => {
     process.env.COPILOT_HOME = tmp;
 });
 
+test("mergeRouting rejects __proto__/constructor/prototype patch keys without polluting the result (issue #109)", () => {
+    // JSON.parse materializes "__proto__" as an own data property, which is
+    // exactly how a hostile routing.json or request body reaches mergeRouting.
+    const patch = JSON.parse(`{
+        "providerLabels": { "__proto__": { "polluted": true }, "constructor": "evil", "prototype": "evil", "copilot": "Copilot Alt" },
+        "subagents": {
+            "agents": {
+                "__proto__": { "model": "evil/model" },
+                "constructor": { "model": "evil/model" },
+                "prototype": { "model": "evil/model" },
+                "explore": { "__proto__": { "polluted": true }, "constructor": "evil", "model": "custom/explore" }
+            }
+        }
+    }`);
+    const result = core.mergeRouting(core.defaultRoutingFor([]), patch);
+
+    // Object.prototype and every merged object keep their real prototype.
+    assert.equal(Object.prototype.polluted, undefined);
+    assert.equal(Object.getPrototypeOf(result), Object.prototype);
+    assert.equal(Object.getPrototypeOf(result.providerLabels), Object.prototype);
+    assert.equal(Object.getPrototypeOf(result.subagents.agents), Object.prototype);
+    assert.equal(Object.getPrototypeOf(result.subagents.agents.explore), Object.prototype);
+    // None of the hostile keys lands on the result, not even as a shadow.
+    for (const obj of [result.providerLabels, result.subagents.agents, result.subagents.agents.explore]) {
+        for (const key of ["__proto__", "constructor", "prototype"]) {
+            assert.equal(Object.hasOwn(obj, key), false, `${key} must not become an own key`);
+        }
+    }
+    assert.equal(result.subagents.agents.model, undefined); // no phantom inherited entry
+    // Legitimate keys keep merging exactly as before.
+    assert.equal(result.providerLabels.copilot, "Copilot Alt");
+    assert.deepEqual(result.subagents.agents.explore, {
+        model: "custom/explore",
+        effortLevel: "low",
+        contextTier: "inherit",
+        modelPolicy: "required",
+    });
+});
+
 test("routing-persistence round-trips routing.json without the facade", async () => {
     const saved = await persistence.saveRouting({ roles: { plan: { model: "solo/model-x" } } });
     assert.equal(saved.roles.plan.model, "solo/model-x");

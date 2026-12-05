@@ -512,6 +512,13 @@ export function policyProse(routing, catalog = []) {
     ].join("\n");
 }
 
+// Patch keys that must never be written with a computed index: `obj[key] = v`
+// with key `__proto__` hits the prototype setter (rewriting the merged object's
+// prototype instead of creating a plain property), and `constructor`/`prototype`
+// would shadow Object.prototype members on the result. Patches carrying them
+// are filtered out (issue #109).
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /**
  * Field-level merge for one agent entry; a null field unsets it.
  *
@@ -521,6 +528,7 @@ export function policyProse(routing, catalog = []) {
 function mergeAgentEntry(current, patch) {
     const merged = { ...current };
     for (const [field, value] of Object.entries(patch ?? {})) {
+        if (PROTOTYPE_KEYS.has(field)) continue;
         if (value === null) delete merged[field];
         else if (field === "fallback" && Array.isArray(value)) {
             merged.fallback = value.filter(Boolean);
@@ -549,6 +557,7 @@ export function mergeRouting(base, patch, { replaceAgentEntries = false } = {}) 
     };
     if (patch.providerLabels && typeof patch.providerLabels === "object") {
         for (const [id, label] of Object.entries(patch.providerLabels)) {
+            if (PROTOTYPE_KEYS.has(id)) continue;
             if (label === null) delete out.providerLabels[id];
             else if (typeof label === "string" && label.trim()) out.providerLabels[id] = label.trim();
         }
@@ -566,6 +575,7 @@ export function mergeRouting(base, patch, { replaceAgentEntries = false } = {}) 
         }
     if (patch.subagents?.agents) {
         for (const [type, entry] of Object.entries(patch.subagents.agents)) {
+            if (PROTOTYPE_KEYS.has(type)) continue;
             if (entry === null) {
                 delete out.subagents.agents[type];
                 continue;
