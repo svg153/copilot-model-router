@@ -189,7 +189,13 @@ export async function startServer(deps) {
         if (degraded.length > DEGRADED_MAX) degraded.shift();
     }
 
-    /** Curated, bilingual-safe user note keyed by the failing step (no internals). */
+    /**
+     * Issue #142: the server stays locale-agnostic. It ships a stable, machine
+     * readable code (the failing step) next to the curated Spanish fallback so
+     * the canvas can translate the note through its own bilingual L(es, en)
+     * helper (client-core.mjs) keyed on UI_LANG. The ES text remains for older
+     * clients and any code the client does not recognize.
+     */
     function degradedWarning(step) {
         return step === "applySubagentSettings"
             ? "Guardado, pero no se pudo aplicar a la sesión activa. Reintenta la aplicación o revisa el registro de la extensión."
@@ -199,25 +205,31 @@ export async function startServer(deps) {
     /**
      * Runs the post-persist notification steps, isolating each so a throw becomes
      * a recorded degradation instead of an HTTP 500. Returns the resolved
-     * `applied` flag and a user-facing warning ("" when nothing degraded).
+     * `applied` flag, a user-facing warning ("" when nothing degraded) and the
+     * stable code identifying which step degraded ("" when nothing did).
      */
     async function notifyAfterPersist({ endpoint, routing, revision }) {
         let applied = false;
         let warning = "";
+        let warningCode = "";
         try {
             applied = await applySubagentSettings(routing);
         } catch (error) {
             recordDegraded({ endpoint, step: "applySubagentSettings", error });
             applied = false;
             warning = degradedWarning("applySubagentSettings");
+            warningCode = "applySubagentSettings";
         }
         try {
             (broadcast ?? broadcastRouting)(entry, routing, revision);
         } catch (error) {
             recordDegraded({ endpoint, step: "broadcastRouting", error });
-            if (!warning) warning = degradedWarning("broadcastRouting");
+            if (!warning) {
+                warning = degradedWarning("broadcastRouting");
+                warningCode = "broadcastRouting";
+            }
         }
-        return { applied, warning };
+        return { applied, warning, warningCode };
     }
 
     /** Merges the runtime degraded events into a catalog diagnostics object. */
@@ -320,9 +332,12 @@ export async function startServer(deps) {
                     const revision = await routingRevision();
                     // Issue #120: routing.json already changed, so a subagent-settings
                     // or broadcast failure degrades to a 200 carrying the new revision.
-                    const { applied, warning } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
+                    const { applied, warning, warningCode } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
                     result = { routing, revision, applied, unresolved, matched };
-                    if (warning) result.warning = warning;
+                    if (warning) {
+                        result.warning = warning;
+                        if (warningCode) result.warningCode = warningCode;
+                    }
                 } else {
                     sendJson(res, 404, { error: "not found" });
                     return;
@@ -385,9 +400,12 @@ export async function startServer(deps) {
                 // or broadcast failure degrades to a 200 that still carries the
                 // fresh revision, so the canvas never retries against a stale one.
                 const revision = await routingRevision();
-                const { applied, warning } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
+                const { applied, warning, warningCode } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
                 const payload = { routing, revision, applied };
-                if (warning) payload.warning = warning;
+                if (warning) {
+                    payload.warning = warning;
+                    if (warningCode) payload.warningCode = warningCode;
+                }
                 sendJson(res, 200, payload);
             } catch (error) {
                 // Issue #108: only curated ClientError messages reach the client.

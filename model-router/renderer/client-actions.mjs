@@ -261,13 +261,32 @@ async function discardPending() {
 }
 
 /**
+ * Issue #142: the degraded-200 warning (issue #120) reaches the canvas with a
+ * stable code and a Spanish fallback. Translation lives here, on the client,
+ * through the bilingual L(es, en) helper keyed on UI_LANG; the server never
+ * builds an i18n layer. Unknown codes fall back to the raw server text, so a
+ * version skew between server and canvas can never blank the warning out.
+ */
+function degradedWarningText(result) {
+  if (result.warningCode === "applySubagentSettings") {
+    return L("Guardado, pero no se pudo aplicar a la sesión activa. Reintenta la aplicación o revisa el registro de la extensión.", "Saved, but it couldn't be applied to the active session. Retry the apply or check the extension log.");
+  }
+  if (result.warningCode === "broadcastRouting") {
+    return L("Guardado, pero no se pudo notificar a las ventanas abiertas. Reabre el canvas para ver el estado actualizado.", "Saved, but the open windows couldn't be notified. Reopen the canvas to see the updated state.");
+  }
+  return result.warning || "";
+}
+
+/**
  * Estado de la barra tras un guardado: mensaje + "Deshacer último cambio",
  * borrable con ✕.
  */
 function setSavedStatus(text) {
+  // Issue #142: reuse setStatus for the base clear + message + tone write, so
+  // every save-status path shares one implementation. The undo/close affordance
+  // is layered on top and the rendered bar is identical to the previous output.
+  setStatus(text ? text + " " : "");
   var node = document.getElementById("status");
-  node.replaceChildren();
-  if (text) node.append(document.createTextNode(text + " "));
   var undo = el("button", {
     type: "button",
     className: "toggle",
@@ -290,7 +309,7 @@ function setSavedStatus(text) {
     }
   });
   node.append(close);
-  delete node.dataset.tone;
+  // setStatus wrote the text with no tone; the save bar is always "ok".
   node.dataset.tone = "ok";
 }
 
@@ -308,7 +327,7 @@ async function doUndo(button) {
     routingRevision = result.revision || "absent";
     dirty = false;
     renderAll();
-    if (result.warning) setStatus(result.warning, "warn");
+    if (result.warning) setStatus(degradedWarningText(result), "warn");
     else setStatus(L("Último cambio deshecho.", "Last change undone."), "ok");
   } catch (error) {
     setStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
@@ -329,7 +348,7 @@ async function doSave(force) {
     // Issue #120: a post-persist failure (settings/broadcast) comes back as a 200
     // carrying the new revision, so the client is no longer left stale; surface
     // the partial-success warning instead of claiming a clean apply.
-    if (result.warning) setStatus(result.warning, "warn");
+    if (result.warning) setStatus(degradedWarningText(result), "warn");
     else setSavedStatus(result.applied ? L("Guardado y aplicado a la sesión.", "Saved and applied to the session.") : L("Guardado.", "Saved."));
   } catch (error) {
     if (error.status === 412 && error.payload && error.payload.routing) {
@@ -369,7 +388,7 @@ async function doReset() {
         routingRevision = result.revision || "absent";
         dirty = false;
         renderAll();
-        if (result.warning) setStatus(result.warning, "warn");
+        if (result.warning) setStatus(degradedWarningText(result), "warn");
         else setSavedStatus(L("Valores por defecto restaurados.", "Default values restored."));
       }).catch(function (error) {
         if (error.status === 412 && error.payload && error.payload.routing) {

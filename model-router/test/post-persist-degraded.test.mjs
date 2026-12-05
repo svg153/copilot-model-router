@@ -101,6 +101,9 @@ test("POST /routing: save-ok + apply-fail degrades to 200 with the new revision 
         assert.equal(out.res.status, 200);
         assert.equal(out.body.applied, false);
         assert.ok(out.body.warning, "a warning note is returned");
+        // Issue #142: the server ships a stable code next to the ES fallback so
+        // the client can translate; the ES text itself stays for old canvases.
+        assert.equal(out.body.warningCode, "applySubagentSettings", "an apply failure carries a stable i18n code");
         assertNoLeak(out.text);
         // The write actually landed and the response carries the matching revision.
         const onDisk = await routing.routingRevision();
@@ -197,6 +200,7 @@ test("a broadcast failure also degrades to 200 and is recorded in diagnostics", 
         assert.equal(out.res.status, 200, "a failed broadcast must not turn a real write into a 500");
         assert.equal(out.body.applied, true, "settings applied fine; only the broadcast degraded");
         assert.ok(out.body.warning, "the broadcast failure carries a warning");
+        assert.equal(out.body.warningCode, "broadcastRouting", "a broadcast failure carries its own stable i18n code (#142)");
         assert.equal(out.body.revision, await routing.routingRevision());
         assertNoLeak(out.text);
         const diag = await (await fetch(`${base()}catalog`)).json();

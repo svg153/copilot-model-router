@@ -621,21 +621,32 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
   incrustado por páginas externas.
-- **Contrato de errores sanado (issues #108/#116)**: al canvas solo llegan los
+- **Contrato de errores sanado (issues #108/#116/#120)**: al canvas solo llegan los
   mensajes del conjunto cerrado `ClientError` (validación → 400; conflicto de
-  revisión → 412 con `conflict: true` y el estado actual). Cualquier otro fallo
-  inesperado responde un **500 genérico** —«Error interno del servidor. Revisa el
+  revisión → 412 con `conflict: true` y el estado actual). Un fallo inesperado en el
+  propio guardado responde un **500 genérico** —«Error interno del servidor. Revisa el
   registro de la extensión.»— y el detalle completo (message + stack) va **solo**
   al log de la extensión (`logError`), nunca al JSON del canvas: no se filtran
   rutas absolutas, códigos errno ni configuración interna.
+  Excepción deliberada (issue #120): si `routing.json` ya quedó escrito y falla un
+  paso *post-persistencia* (empuje de ajustes a la sesión viva o difusión SSE), el
+  guardado es real, así que el servidor **no** responde 500: devuelve **200 con la
+  revisión nueva** y un `degradedWarning` bilingüe (un código estable más un texto ES
+  de respaldo que el canvas traduce al idioma de la UI), y registra el fallo en los
+  **diagnósticos de enrutado**.
 
-EN: Sanitized error contract (issues #108/#116). Only curated `ClientError`
+EN: Sanitized error contract (issues #108/#116/#120). Only curated `ClientError`
 messages reach the canvas — validation failures as 400, revision conflicts as 412
-with `conflict: true` plus the current state. Every other unexpected failure
-replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
+with `conflict: true` plus the current state. An unexpected failure during the save
+itself replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
 extensión.") while the full detail (message + stack) goes **only** to the
 machine-local extension log via `logError`, never into the canvas JSON: absolute
-paths, errno codes and internal configuration never leak. Test command note: run
+paths, errno codes and internal configuration never leak. Deliberate exception (issue
+#120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing
+settings to the live session, or the SSE broadcast) is a real write, so the server does
+NOT answer 500 — it returns **200 with the fresh revision** plus a bilingual
+`degradedWarning` (a stable code and a Spanish fallback the canvas renders in the UI
+language), and records the failure in the routing diagnostics. Test command note: run
 the suite with `npm test` (`node --test model-router/test/`).
 
 ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
