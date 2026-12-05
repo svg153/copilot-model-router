@@ -1,7 +1,15 @@
 // Core release-integrity gate logic (issue #195, split out of
-// scripts/check-release-integrity.mjs by issue #295). Pure-ish helpers plus the
-// git/file IO the gate needs; presentation lives in lib/release-formatters.mjs
-// and the CLI entry point is scripts/check-release-integrity.mjs.
+// scripts/check-release-integrity.mjs by issue #295). Presentation lives in
+// lib/release-formatters.mjs and the CLI entry point is
+// scripts/check-release-integrity.mjs.
+//
+// Layering (issue #295 purity requirement, follow-up to PR #301 review):
+//   - checkReleaseIntegrity(...) is PURE: it only consumes already-read data
+//     (changelog text, commit records, tag maps, reachability, tree versions)
+//     and returns findings. No readFileSync, no git.
+//   - collectReleaseIntegrityInput(...) is the I/O adapter: it reads the
+//     CHANGELOG and asks git everything the core needs.
+//   - runIntegrity(...) = collect + pure core; the stable entry used by the CLI.
 //
 // Every `chore(release): vX.Y.Z` commit that lands on main is supposed to be a
 // real published release: the release workflow pushes the bump commit together
@@ -302,7 +310,8 @@ export function splitScopedFindings(findings, scopeVersion) {
     return { scoped, warnings };
 }
 
-// ── git / file IO (only used by the CLI, not the pure helpers) ────────────────
+// ── git / file IO (used only by collectReleaseIntegrityInput; the pure core
+//    checkReleaseIntegrity never touches the filesystem or spawns git) ─────────
 function git(repoRoot, args) {
     return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
 }
@@ -381,19 +390,44 @@ function readTreeVersion(repoRoot, sha) {
 }
 
 /**
- * Run the gate against a repository, returning { findings, checked, exempted,
- * exemptionSummary, rollbackExemptions }. `findings` mixes release-commit drift
- * with tag-side anomalies (issue #248: orphan tags and wrong-tree tags). Throws
- * if git or the CHANGELOG cannot be read, so the caller fails loudly.
+ * Pure core of the gate (issue #295): consumes already-read repository data and
+ * returns the integrity report. NO filesystem and NO git access here — every
+ * input arrives as a parameter, so the logic is deterministic and directly
+ * testable with synthetic fixtures.
+ *
+ * Inputs:
+ *   changelogText   raw CHANGELOG.md content (versions parsed from it).
+ *   records         git log commit records ({ sha, subject, body }); release
+ *                   commits and rollback exemptions are derived from them.
+ *   releaseCommits  optional pre-derived { version, sha } list (else derived
+ *                   from `records`).
+ *   tagVersions     iterable/Set of bare versions covered by `vX.Y.Z` tags.
+ *   tagShas         version -> commit the `vX.Y.Z` tag points at (peeled).
+ *   headShas        iterable/Set of commit shas reachable from HEAD.
+ *   treeVersions    commit sha -> package.json version declared by that tree
+ *                   (null/absent = unreadable tree, never flagged).
+ *   extraAllow      version-bound escape hatch from `--allow-drift`.
+ *   knownDrift      documented-drift exemption table (defaults to KNOWN_DRIFT).
+ *
+ * Returns { findings, checked, exempted, exemptionSummary, rollbackExemptions }.
+ * `findings` mixes release-commit drift with tag-side anomalies (issue #248:
+ * orphan tags and wrong-tree tags). The wrong-tree check only runs for
+ * reachable tags so an orphan is reported once, as an orphan, not twice.
  */
-export function checkReleaseIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG, extraAllow = [] } = {}) {
-    const changelogText = readFileSync(changelogPath, "utf8");
-    const records = readReleaseRecords(repoRoot);
-    const releaseCommits = extractReleaseCommits(records);
-    const tagVersions = readTagVersions(repoRoot);
-    const tagShas = readTagCommitShas(repoRoot);
+export function checkReleaseIntegrity({
+    changelogText = "",
+    records = [],
+    releaseCommits = null,
+    tagVersions = [],
+    tagShas = {},
+    headShas = [],
+    treeVersions = {},
+    extraAllow = [],
+    knownDrift = KNOWN_DRIFT,
+} = {}) {
+    const commits = releaseCommits ?? extractReleaseCommits(records);
     const changelogVersions = parseChangelogVersions(changelogText);
-    const exempt = cloneExemptionTable(KNOWN_DRIFT);
+    const exempt = cloneExemptionTable(knownDrift);
     // Rolled-back releases (issue #211): the bump commit is still in history, but
     // the workflow deleted its tag on purpose, so it is not drift. The exemption
     // is bound to that bump commit's SHA (issue #232): a version rolled back and
@@ -409,29 +443,51 @@ export function checkReleaseIntegrity({ repoRoot = REPO_ROOT, changelogPath = DE
         if (!entry.bumpShas.includes(bumpSha)) entry.bumpShas.push(bumpSha);
     }
     for (const v of extraAllow) if (v) exempt[v] = "(allowed via --allow-drift)";
-    const findings = findDrift(releaseCommits, tagVersions, changelogVersions, exempt, tagShas);
-    // Issue #248: the tag side. Reachability comes from `git rev-list HEAD`; the
-    // tree check only runs for reachable tags so an orphan is reported once, as
-    // an orphan, instead of twice.
-    const headShas = new Set(git(repoRoot, ["rev-list", "HEAD"]).split(/\r?\n/).filter(Boolean));
-    const treeVersions = {};
-    for (const sha of Object.values(tagShas)) {
-        if (headShas.has(sha)) treeVersions[sha] = readTreeVersion(repoRoot, sha);
+    const findings = findDrift(commits, tagVersions, changelogVersions, exempt, tagShas);
+    // Issue #248: the tag side. Reachability gates the tree check so an orphan
+    // is reported once, as an orphan, instead of twice.
+    const reachable = headShas instanceof Set ? headShas : new Set(headShas ?? []);
+    const reachableTreeVersions = {};
+    for (const [sha, declared] of Object.entries(treeVersions ?? {})) {
+        if (reachable.has(sha)) reachableTreeVersions[sha] = declared;
     }
-    findings.push(...findOrphanTags(tagShas, headShas), ...findWrongTreeTags(tagShas, treeVersions));
+    findings.push(...findOrphanTags(tagShas, reachable), ...findWrongTreeTags(tagShas, reachableTreeVersions));
     return {
         findings,
-        checked: releaseCommits.length,
+        checked: commits.length,
         exempted: Object.keys(exempt),
         exemptionSummary: describeExemptions(exempt),
         rollbackExemptions,
     };
 }
 
-// Backwards-compatible alias: the gate was historically exported as runIntegrity,
-// and tests/CLI import it by that name. checkReleaseIntegrity is the new, clearer
-// name required by issue #295.
-export { checkReleaseIntegrity as runIntegrity };
+/**
+ * I/O adapter: read everything the pure core needs from a repository working
+ * tree (CHANGELOG text, log records, tags, rev-list reachability, per-tag tree
+ * versions). Throws if git or the CHANGELOG cannot be read, so the caller fails
+ * loudly.
+ */
+export function collectReleaseIntegrityInput({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG } = {}) {
+    const changelogText = readFileSync(changelogPath, "utf8");
+    const records = readReleaseRecords(repoRoot);
+    const tagVersions = readTagVersions(repoRoot);
+    const tagShas = readTagCommitShas(repoRoot);
+    const headShas = new Set(git(repoRoot, ["rev-list", "HEAD"]).split(/\r?\n/).filter(Boolean));
+    const treeVersions = {};
+    for (const sha of Object.values(tagShas)) {
+        if (headShas.has(sha)) treeVersions[sha] = readTreeVersion(repoRoot, sha);
+    }
+    return { changelogText, records, tagVersions, tagShas, headShas, treeVersions };
+}
+
+/**
+ * Stable entry point: collect the repository data (git + filesystem) and run
+ * the pure gate on it. Same public signature as before the purity refactor
+ * (issue #295 follow-up), so the CLI and existing tests keep working.
+ */
+export function runIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG, extraAllow = [] } = {}) {
+    return checkReleaseIntegrity({ ...collectReleaseIntegrityInput({ repoRoot, changelogPath }), extraAllow });
+}
 
 function cloneExemptionTable(table) {
     const out = {};
