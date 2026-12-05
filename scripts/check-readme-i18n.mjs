@@ -5,8 +5,10 @@
 //   1. the model-count managed block (same markers as scripts/check-readme.mjs)
 //      exists and matches `meta.counts` in model-router/data/models-enriched.json,
 //      plus the derived figures quoted in prose outside the block;
-//   2. the first-level (`##`) sections are in parity: same count, same order, and
-//      each Spanish heading maps to its declared English counterpart.
+//   2. the first-level (`##`) sections are in parity by NAME: each Spanish
+//      heading maps to its declared English counterpart and both sides of every
+//      mapped pair must be present (issue #250). Order is irrelevant — a coherent
+//      reorder in both READMEs keeps the pairs mapped.
 // Sub-level heading counts (###/####) must also match, so a whole subsection
 // cannot be dropped from one language without failing the check.
 
@@ -150,6 +152,12 @@ export function checkSections(esText, enText) {
   const esNames = Object.keys(SECTION_MAP);
   const enValues = new Set(Object.values(SECTION_MAP));
 
+  // The name-based mapping must stay injective: two ES keys sharing one EN
+  // heading would silently collapse the parity check (issue #250 review).
+  if (esNames.length !== enValues.size) {
+    problems.push('SECTION_MAP interno: hay valores EN duplicados; el mapeo por nombre debe ser inyectivo.');
+  }
+
   for (const sec of esSections) {
     if (!Object.prototype.hasOwnProperty.call(SECTION_MAP, sec)) {
       problems.push(`README.md: sección «${sec}» no está declarada en SECTION_MAP (mapeo por nombre).`);
@@ -168,6 +176,9 @@ export function checkSections(esText, enText) {
     }
     if (inEn && !inEs) {
       problems.push(`Paridad de secciones roto: «${enName}» (EN) está presente pero falta «${esName}» (ES).`);
+    }
+    if (!inEs && !inEn) {
+      problems.push(`Paridad de secciones roto: «${esName}» (ES) y «${enName}» (EN) están declaradas en SECTION_MAP pero faltan en ambos READMEs.`);
     }
   }
   for (const [label, sections] of [['README.md', esSections], ['README.en.md', enSections]]) {

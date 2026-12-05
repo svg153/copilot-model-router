@@ -77,6 +77,24 @@ test('checkSections fails when a section is dropped from the English README', ()
   assert.ok(problems.some((p) => p.includes('Paridad de secciones roto')));
 });
 
+test('checkSections fails when a mapped pair is missing from both READMEs', () => {
+  const esBoth = es.replace(/^## Notas$/m, '');
+  const enBoth = en.replace(/^## Notes$/m, '');
+  assert.notEqual(esBoth, es, 'fixture mutation must remove the ES heading');
+  assert.notEqual(enBoth, en, 'fixture mutation must remove the EN heading');
+  const problems = checkSections(esBoth, enBoth);
+  assert.ok(problems.some((p) => p.includes('faltan en ambos READMEs') && p.includes('Notas')));
+});
+
+test('checkSections fails when SECTION_MAP is not injective', () => {
+  SECTION_MAP['Pruebas'] = 'Usage';
+  try {
+    const problems = checkSections(es, en); console.error('DEBUG problems=', JSON.stringify(problems)); assert.ok(problems.some((p) => p.includes('inyectivo')));
+  } finally {
+    delete SECTION_MAP['Pruebas'];
+  }
+});
+
 test('checkSections fails when a heading breaks the ES/EN mapping', () => {
   const renamed = en.replace("## What's included", '## Included');
   assert.notEqual(renamed, en, 'fixture mutation must rename the section heading');
