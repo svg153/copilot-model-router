@@ -196,7 +196,7 @@ test("el rename no deja coexistencia: el nombre nuevo aparece al desaparecer el 
     // El swap se hizo por la ruta vieja (writeAtomic(alfa)+rename(alfa→beta)): la
     // secuencia "crear beta, luego borrar alfa" ya no existe en el código (#167).
     const src = await readFile(new URL("../routing-persistence.mjs", import.meta.url), "utf8");
-    assert.match(src, /await writeAtomic\(fromFile, json\);\s*\n\s*await rename\(fromFile, toFile\);/);
+    assert.match(src, /await writeAtomic\(fromFile, json\);\s*\n\s*await fsRename\(fromFile, toFile\);/);
 });
 
 test("rename interrumpido entre staging y move: recovery completa el swap", async () => {

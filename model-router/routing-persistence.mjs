@@ -82,7 +82,7 @@ async function writeAtomic(target, data) {
         } else {
             await writeFile(tmp, data, "utf8");
         }
-        await rename(tmp, target);
+        await fsRename(tmp, target);
         landed = true;
     } finally {
         // Only a transient lock (Windows EPERM/EBUSY) reaches here: drop our own
@@ -455,6 +455,45 @@ function routerConflictError(current, routers) {
 
 let routersLockTail = Promise.resolve();
 
+// Test-only fault-injection seam (issue #180). Production code never arms it:
+// `fsFail` stays null, every wrapped call falls through to the original fs
+// binding, and the wrappers below are byte-for-byte the same operations. The
+// crash-recovery suite arms one-shot failures at each point of the journaled
+// rename path (journal write, staging write, commit rename) to prove no point
+// of the sequence can leave visible inconsistent state.
+let fsFail = null;
+
+/** Arm a one-shot failure of `fsName` for the next call whose first string
+ *  argument matches `pathIncludes` (a substring, or a predicate on the path).
+ *  The arm is consumed by the FIRST call that matches; it never leaks: the
+ *  wrappers clear it once fired, and `fsFail` is module-private. */
+export function injectFsFailure(fsName, pathIncludes) {
+    fsFail = { fsName, pathIncludes, fired: false };
+}
+
+/** Disarm a pending injection that never matched, so it cannot leak into a later call. */
+export function clearInjectedFsFailure() {
+    fsFail = null;
+}
+
+function maybeFail(fsName, args) {
+    if (fsFail && !fsFail.fired && fsFail.fsName === fsName) {
+        const target = String(args[0] ?? "");
+        const hit = typeof fsFail.pathIncludes === "function"
+            ? fsFail.pathIncludes(target)
+            : target.includes(fsFail.pathIncludes);
+        if (hit) {
+            fsFail.fired = true;
+            return Promise.reject(Object.assign(new Error(`inyección de fallo #180 en ${fsName}`), { code: "EIO" }));
+        }
+    }
+    return undefined;
+}
+
+const fsWriteFile = (...args) => maybeFail("writeFile", args) ?? writeFile(...args);
+const fsRename = (...args) => maybeFail("rename", args) ?? rename(...args);
+const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlink(...args);
+
 /** Serialises routers mutations: `task` starts once every earlier one settled. */
 function withRoutersLock(task) {
     const run = routersLockTail.then(() => task());
@@ -479,7 +518,10 @@ async function listRenameJournals() {
 
 /**
  * Settles one rename marker. The staged-new-content case completes the move
- * (that is the committed intent of a write-ahead marker); a create-only intent
+ * (that is the committed intent of a write-ahead marker) — but only when the
+ * target is absent or already holds the staged bytes: a marker whose target
+ * was rewritten with newer content in the meantime is abandoned, never renamed
+ * over (#180). A create-only intent
  * whose target never appeared is replayed; every other case (the old file still
  * holds the pre-rename bytes, a later external write owns the directory, the
  * move already landed) abandons the marker and leaves the current bytes alone,
@@ -526,12 +568,29 @@ async function finaliseRenameJournal(entry) {
     }
     if (fromRaw === content) {
         // Crashed between staging the content and moving it: complete the swap.
-        try {
-            await rename(fromFile, toFile);
-        } catch {
-            await writeAtomic(toFile, content).catch(() => {});
-            await unlink(fromFile).catch(() => {});
+        // Issue #180 (newer-truth guard): rename() replaces an existing target,
+        // so before replaying it the target must be absent or already carry the
+        // staged bytes. A stale or tampered journal whose new name now holds a
+        // DIFFERENT, newer truth must be abandoned instead of destroying it —
+        // the same invariant the abandon branches above rely on.
+        let toIsStagedTruth = !toExists;
+        if (toExists) {
+            try {
+                toIsStagedTruth = (await readFile(toFile, "utf8")) === content;
+            } catch {
+                toIsStagedTruth = false;
+            }
         }
+        if (toIsStagedTruth) {
+            try {
+                await fsRename(fromFile, toFile);
+            } catch {
+                await writeAtomic(toFile, content).catch(() => {});
+                await fsUnlink(fromFile).catch(() => {});
+            }
+        }
+        // When the target holds newer bytes the swap is abandoned: the staged
+        // old name keeps its bytes untouched and only the journal is retired.
     } else if (fromRaw === null && !toExists) {
         // The old name was already absent when the rename started: the intent
         // was a plain create under the new name; replay it.
@@ -582,7 +641,7 @@ async function commitJournaledRename({ from, to, json }) {
     } catch {
         /* the old name is already gone: the rename degrades into a create */
     }
-    await writeFile(journalPath, JSON.stringify({ from, to, content: json, previous }), "utf8");
+    await fsWriteFile(journalPath, JSON.stringify({ from, to, content: json, previous }), "utf8");
     let landed = false;
     try {
         if (previous === null) {
@@ -592,7 +651,7 @@ async function commitJournaledRename({ from, to, json }) {
             // the name. rename() (uv_rename) replaces an existing target with
             // POSIX semantics on Windows too.
             await writeAtomic(fromFile, json);
-            await rename(fromFile, toFile);
+            await fsRename(fromFile, toFile);
         }
         landed = true;
     } finally {
