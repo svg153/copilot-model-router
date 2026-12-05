@@ -1,0 +1,14 @@
+# CODEOWNERS (issue #216)
+#
+# The CI gates are only meaningful if the files that define them cannot be
+# silently edited from the same PR they are supposed to review. These pins
+# require an owner review for any change to the workflows and to the release
+# integrity script, and are the precondition for the branch protection
+# described in docs/branch-protection.md.
+
+# Every GitHub Actions workflow (test, release, data refresh).
+.github/workflows/* @svg153
+
+# Release tag/CHANGELOG integrity gate: emptying KNOWN_DRIFT or removing the
+# job from test.yml would neutralize it, so the script itself needs an owner.
+scripts/check-release-integrity.mjs @svg153

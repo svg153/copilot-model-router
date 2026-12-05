@@ -500,6 +500,19 @@ the tag/release and **reverts the bump commit with `git revert`** — never by r
 `main`'s history — so no drift is left between `package.json`, the tags and CHANGELOG
 (issue #211).
 
+Los workflows y el gate de integridad de releases están protegidos por
+[`.github/CODEOWNERS`](.github/CODEOWNERS) (`@svg153`). El procedimiento
+recomendado de protección de rama para que ese gate sea real (requerir review
+de CODEOWNERS en `.github/workflows/*` y `scripts/check-release-integrity.mjs`)
+está en [`docs/branch-protection.md`](docs/branch-protection.md).
+
+*EN:* The workflows and the release integrity gate are owned via
+[`.github/CODEOWNERS`](.github/CODEOWNERS) (`@svg153`). The recommended branch
+protection procedure that turns that ownership into a real gate (require a
+CODEOWNER review for `.github/workflows/*` and
+`scripts/check-release-integrity.mjs`) lives in
+[`docs/branch-protection.md`](docs/branch-protection.md).
+
 ## Uso
 
 Abre el panel **Model Router** desde el canvas, cambia lo que quieras y pulsa
