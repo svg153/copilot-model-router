@@ -60,6 +60,15 @@ jobs:
         # Catch invalid ESM syntax before merge (#79).
         run: node scripts/smoke.mjs
 
+      - name: Server lifecycle integration (save/apply/undo/pin/catalog, #293)
+        # #293: boots the real loopback server from the repo against a throwaway
+        # COPILOT_HOME and drives the packaging lifecycle over HTTP (save router,
+        # apply, undo, pin model, 412 on a stale unpin, /catalog), then kills the
+        # server. Complements the broad `npm run e2e` suite below and runs on both
+        # OS: the teardown is EBUSY-safe and the path-leak guards are OS-independent.
+        shell: bash
+        run: node scripts/test-packaging.mjs
+
       - name: Verify artifact manifest (SHA-256)
         # Fails fast on byte drift in data/ or vendor/ against manifest.json
         # (#22), before any test can mask a supply-chain change as a test bug.
