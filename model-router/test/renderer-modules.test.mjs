@@ -4,6 +4,9 @@
 // JSON escaping must never let a payload close the <script> block.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
 
 const { renderHtml, escapeJsonForScript } = await import("../renderer/index.mjs");
 const { STYLES } = await import("../renderer/styles.mjs");
@@ -32,6 +35,20 @@ const CLIENT_MODULES = {
 
 function firstLine(src) {
     return src.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+}
+
+// Issue #122: the golden guard pins every client-*.mjs on disk, but a module
+// could be pinned and still never embedded (missing from the CLIENT join in
+// renderer/index.mjs) and a hand-maintained list could drift. These guards
+// derive the client module set from the filesystem so that adding a
+// client-*.mjs without embedding it (or without listing it here) fails loudly.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const RENDERER_DIR = join(HERE, "..", "renderer");
+
+function diskClientModules() {
+    return readdirSync(RENDERER_DIR)
+        .filter((name) => /^client-.+\.mjs$/.test(name))
+        .sort();
 }
 
 test("escapeJsonForScript escapes angle brackets so a value cannot close the inline script", () => {
@@ -82,4 +99,38 @@ test("renderHtml BOOT payload cannot break out of the inline script", () => {
     });
     assert.ok(!html.includes("</script><img"), "raw script-close payload leaked into the html");
     assert.ok(html.includes("\\u003c/script"), "escaped payload missing from the BOOT json");
+});
+
+// Issue #122 — CLIENT_MODULES is listed by hand; without this it could silently
+// drop or gain an entry relative to what actually lives in renderer/. Fails if a
+// client-*.mjs is added to disk but not listed here, or vice versa.
+test("CLIENT_MODULES covers exactly the client-*.mjs files on disk", () => {
+    const onDisk = diskClientModules().map((file) => file.replace(/\.mjs$/, ""));
+    const listed = Object.keys(CLIENT_MODULES);
+    const missing = onDisk.filter((name) => !listed.includes(name));
+    const extra = listed.filter((name) => !onDisk.includes(name));
+    assert.deepEqual(
+        listed.slice().sort(),
+        onDisk.slice().sort(),
+        `CLIENT_MODULES is out of sync with renderer/ (missing=${missing.join(",") || "-"} extra=${extra.join(",") || "-"})`
+    );
+});
+
+// Issue #122 — a pinned module could be absent from the index.mjs CLIENT join,
+// so it would never reach the browser. Derive the set from disk and assert the
+// rendered document actually embeds each one, closing the composition gap.
+test("renderHtml embeds every client module present on disk", async () => {
+    const html = renderHtml(FIXTURE);
+    const modules = diskClientModules();
+    assert.ok(modules.length > 0, "no renderer client modules found on disk");
+    for (const file of modules) {
+        const name = file.replace(/\.mjs$/, "");
+        const exportName = name.replace(/-/g, "_").toUpperCase();
+        const mod = await import(pathToFileURL(join(RENDERER_DIR, file)).href);
+        const src = mod[exportName];
+        assert.equal(typeof src, "string", `${name} must export a ${exportName} string`);
+        const marker = firstLine(src);
+        assert.ok(marker.length > 0, `${name} exports empty content`);
+        assert.ok(html.includes(marker), `renderHtml is missing the ${name} section (not embedded in the CLIENT join)`);
+    }
 });
