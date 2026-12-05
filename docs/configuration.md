@@ -1,0 +1,159 @@
+# Configuration reference / Referencia de configuración
+
+> Bilingual reference (ES/EN) split out of the README by issue #337.
+> The parts of `artifacts/routing.json` and of the Copilot CLI configuration that need more than a table row: permanent pins without the extension, the Auto profile, external providers and fallback chains.
+>
+> Referencia bilingüe (ES/EN) separada del README por la issue #337.
+> Las partes de `artifacts/routing.json` y de la configuración de Copilot CLI que dan más de sí que una fila de tabla: fijación permanente sin la extensión, perfil Auto, proveedores externos y cadenas de fallback.
+
+---
+
+## 1. Permanent pinning without the extension / Fijación permanente sin la extensión
+
+The `copilot config` command **cannot** write these settings (it replies *"Edit
+settings.json directly"*). The persisted form, verified against the CLI, is:
+
+```json
+"subagents": {
+  "agents": {
+    "explore": { "model": "<id>", "effortLevel": "low", "modelPolicy": "required" }
+  },
+  "maxConcurrency": 4
+}
+```
+
+Inside a session, `/subagents` is the interactive route.
+
+El comando `copilot config` **no** puede escribir estos ajustes (responde *"Edit
+settings.json directly"*). La forma persistida, verificada contra el CLI, es:
+
+```json
+"subagents": {
+  "agents": {
+    "explore": { "model": "<id>", "effortLevel": "low", "modelPolicy": "required" }
+  },
+  "maxConcurrency": 4
+}
+```
+
+Dentro de una sesión, `/subagents` es la vía interactiva.
+
+## 2. Auto / Auto
+
+`Auto` has no configurable threshold, but it does have a routing profile:
+
+```powershell
+copilot config autoTier efficiency
+```
+
+`efficiency` makes `Auto` prefer cheap models instead of escalating.
+
+`Auto` no tiene umbral configurable, pero sí perfil de enrutado:
+
+```powershell
+copilot config autoTier efficiency
+```
+
+`efficiency` hace que `Auto` prefiera modelos baratos en lugar de escalar.
+
+## 3. Another provider / Otro proveedor
+
+External provider models are detected by the shape of their id (`<uuid>/model` or
+`<hostname>/model`), so no id has to be configured. The only configurable thing is the
+**visible name** of the group, in `providerLabels` inside `artifacts/routing.json`:
+
+```json
+"providerLabels": {
+  "copilot": "GitHub Copilot",
+  "<provider-id>": "Mi proveedor"
+}
+```
+
+If you do not name it, the panel shows the truncated id: UUIDs render as `BYOK · a1b2c3d4`
+and long names as `BYOK · hostname…`; an empty label renders as `BYOK · (sin etiqueta)`.
+From the panel, in the **Catalog** tab, the "label" column shows the opaque id of these
+groups and a pre-filled ✎ button to name them; you can also see the full id by clicking the
+truncated text.
+
+On a new machine you can seed it without editing the JSON:
+
+```powershell
+setx MODEL_ROUTER_PROVIDER_ID "<provider-id>"
+setx MODEL_ROUTER_PROVIDER_LABEL "Nombre visible"
+```
+
+Los modelos del proveedor externo se detectan por la forma de su id (`<uuid>/model` o
+`<hostname>/model`), así que no hay que configurar ningún id. Lo único configurable es el
+**nombre visible** del grupo, en `providerLabels` dentro de `artifacts/routing.json`:
+
+```json
+"providerLabels": {
+  "copilot": "GitHub Copilot",
+  "<id-del-proveedor>": "Mi proveedor"
+}
+```
+
+Si no le asignas nombre, el panel muestra el id truncado: los UUID se renderizan como
+`BYOK · a1b2c3d4` y los nombres largos como `BYOK · hostname…`; una etiqueta vacía se
+renderiza como `BYOK · (sin etiqueta)`. Desde el panel, en la
+pestaña **Catalog**, la columna "label" muestra el id opaco de estos grupos y un botón
+de ✎ pre-llenado para nombrarlos; también puedes ver el id completo haciendo clic
+en el texto truncado.
+
+En una máquina nueva se puede sembrar sin editar el JSON:
+
+```powershell
+setx MODEL_ROUTER_PROVIDER_ID "<id-del-proveedor>"
+setx MODEL_ROUTER_PROVIDER_LABEL "Nombre visible"
+```
+
+## 4. Fallback chains / Cadenas de fallback
+
+Each role and subagent can have a list of secondary models (`fallback`). **There is no
+automatic runtime retry**: the chain is projected as a permission inside the policy the
+session receives (`policyProse`), which adds «si no responde, puedes usar: …» next to the
+pinned model. The agent decides to use it when the primary fails or is unavailable. They
+are configured from the panel in the **Routing** tab (the "fallback" section under each
+model) or manually in `routing.json`:
+
+```json
+"roles": {
+  "orchestrate": {
+    "model": "deepseek-v4-flash",
+    "fallback": ["glm5.3-flash", "qwen3.8-flash"],
+    "effort": "high"
+  }
+},
+"subagents": {
+  "agents": {
+    "explore": {
+      "model": "qwen3.8-flash",
+      "fallback": ["deepseek-v4-flash"],
+      "effortLevel": "low",
+      "modelPolicy": "required"
+    }
+  }
+}
+```
+
+Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). **No existe reintento automático del runtime**: la cadena se proyecta como permiso dentro de la política que recibe la sesión (`policyProse`), que añade «si no responde, puedes usar: …» junto al modelo fijado. El agente decide usarla cuando el principal falla o no está disponible. Se configuran desde el panel en la pestaña **Routing** (sección "fallback" bajo cada modelo) o manualmente en `routing.json`:
+
+```json
+"roles": {
+  "orchestrate": {
+    "model": "deepseek-v4-flash",
+    "fallback": ["glm5.3-flash", "qwen3.8-flash"],
+    "effort": "high"
+  }
+},
+"subagents": {
+  "agents": {
+    "explore": {
+      "model": "qwen3.8-flash",
+      "fallback": ["deepseek-v4-flash"],
+      "effortLevel": "low",
+      "modelPolicy": "required"
+    }
+  }
+}
+```

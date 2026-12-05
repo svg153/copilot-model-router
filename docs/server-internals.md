@@ -1,0 +1,188 @@
+# Loopback server internals / Interior del servidor loopback
+
+> Bilingual reference (ES/EN) split out of the README by issue #337.
+> Implementation-level behaviour of the local server that is not needed to use the extension: the per-request idle timeout added by issue #278 and the round-14 module split.
+>
+> Referencia bilingüe (ES/EN) separada del README por la issue #337.
+> Comportamiento de nivel de implementación del servidor local que no hace falta para usar la extensión: el timeout de inactividad por petición de la issue #278 y la división modular de la ronda 14.
+
+---
+
+## 1. Per-request timeout and slow-client defense (issue #278) / Timeout por solicitud y defensa anti *slow-client* (issue #278)
+
+The loopback server applies a per-request timeout so a stalled client cannot hold a connection
+open indefinitely. The semantics are **idle-only**: the timer re-arms on every chunk that arrives on
+the socket (`req.setTimeout`), so it measures "time without movement", not the total request duration.
+On expiry it answers **408** with a sanitized JSON body (`{ "error": "..." }`, no path, no timer
+internals) and `Cache-Control: no-store`, then destroys the socket. Default threshold: 30 s of inactivity.
+
+- **SSE connections (`/events`) are deliberately exempt**: the server keeps
+  `server.requestTimeout = 0` (Node's native timeout disabled) and the handler does not arm the idle
+  timer for `text/event-stream` responses, since a live stream is idle by design between heartbeats and a
+  timeout would sever it. The stream is protected instead by its own rules: the 4-slot cap, the ~20 s
+  `: ping` heartbeat and release on `close`/`error`.
+- `headersTimeoutMs` (60 s) and `keepAliveTimeoutMs` (5 s) additionally cover the connection phases that
+  run before a request handler exists (slow headers, idle keep-alive).
+- **What the client should do**: treat the 408 as recoverable and retry. A stalled request is not a data
+  failure; the body is a generic JSON, not a route-dependent internal detail.
+
+ES: timeout por solicitud y defensa anti *slow-client* (issue #278). El servidor loopback aplica un timeout
+por petición con semántica de solo inactividad (*idle-only*): el temporizador se rearma con cada bloque de
+bytes que entra por el socket, de modo que mide tiempo sin movimiento, no la duración total. Al vencer responde
+408 con un cuerpo JSON saneado y `Cache-Control: no-store` y destruye el socket. Las conexiones SSE quedan exentas
+a propósito (`server.requestTimeout = 0`); el cliente debe tratar el 408 como recuperable y reintentar.
+
+El servidor loopback aplica un timeout por petición para que un cliente lento o
+estancado no pueda retener indefinidamente una conexión. La semántica es de
+**solo inactividad** (*idle-only*): el temporizador se rearma con cada bloque de
+bytes que entra por el socket (`req.setTimeout`), así que mide «tiempo sin
+movimiento», no la duración total de la petición. Cuando vence, responde un
+**408** con un cuerpo JSON saneado (`{ "error": "..." }`, sin ruta ni valores
+internos del temporizador) y `Cache-Control: no-store`, y destruye el socket.
+Umbral por defecto: 30 s de inactividad.
+
+- **Las conexiones SSE (`/events`) quedan exentas a propósito**: el servidor deja
+  `server.requestTimeout = 0` (el timeout nativo de Node deshabilitado) y el handler
+  no arma el temporizador de inactividad en las respuestas `text/event-stream`, porque
+  un stream en vivo está inactivo por diseño entre *heartbeats* y un timeout lo cortaría.
+  La protección del stream vive en sus propias reglas: límite de 4 plazas, heartbeat
+  `: ping` cada ~20 s y liberación en `close`/`error`.
+- `headersTimeoutMs` (60 s) y `keepAliveTimeoutMs` (5 s) cubren además las fases de la
+  conexión que ocurren antes de que exista un handler de petición (cabeceras lentas,
+  keep-alive inactivo).
+- **Qué debe hacer el cliente**: tratar el 408 como recuperable y reintentar. Una petición
+  que quedó estancada no es un fallo de datos; el cuerpo es un JSON genérico, no un detalle
+  interno que dependa de la ruta.
+
+EN: Per-request timeout and slow-client defense (issue #278). The loopback server applies a
+per-request timeout so a stalled client cannot hold a connection open indefinitely. The semantics
+are **idle-only**: the timer re-arms on every chunk that arrives on the socket (`req.setTimeout`),
+so it measures "time without movement", not total request duration. On expiry it answers **408**
+with a sanitized JSON body (`{ "error": "..." }`, no path, no timer internals) and
+`Cache-Control: no-store`, then destroys the socket. Default threshold: 30 s of inactivity. SSE
+(`/events`) is deliberately exempt: the server keeps `server.requestTimeout = 0` and the handler
+does not arm the idle timer for `text/event-stream` responses, since a live stream is idle by
+design between heartbeats; the stream is protected instead by the 4-slot cap, the ~20 s `: ping`
+heartbeat and release on `close`/`error`. `headersTimeoutMs` (60 s) and `keepAliveTimeoutMs` (5 s)
+cover the pre-handler connection phases (slow headers, idle keep-alive). Clients should treat the
+408 as recoverable and retry: a stalled request is not a data failure.
+
+## 2. Modular server architecture (round 14) / Arquitectura modular del servidor (ronda 14)
+
+Round 14 split the monolithic `server.mjs` handler (~781 lines) into focused
+modules under `model-router/server/`, wired by the `model-router/server.mjs` entry
+point (`startServer(deps)`), which mints the per-instance token, arms the
+connection limits, runs the startup `reconcile()` and listens on an ephemeral
+`127.0.0.1` port. The dependency graph (an arrow means "imports") is acyclic:
+
+```mermaid
+graph TD
+    SRV["server.mjs — entry: token, limits, listen"] --> RT["server/routes.mjs — GET/POST dispatcher"]
+    SRV --> SSE["server/sse.mjs — broadcast + /events"]
+    SRV --> PERS["server/persistence.mjs — post-persist degradation"]
+    SRV --> HTTP["server/http.mjs — HTTP primitives + sanitization"]
+    RT --> SSE
+    RT --> HTTP
+    PERS --> SSE
+    SSE --> HTTP
+```
+
+Module responsibilities:
+
+- **`routes.mjs` — HTTP handlers**: `createRequestHandler(ctx)` returns the
+  `handle(req, res)` that applies the transport guards (`Host` → 403, POST token →
+  403, idle timer → 408) and dispatches every endpoint; it delegates `GET /events`
+  to `sse.mjs`.
+- **`sse.mjs` — Server-Sent Events**: `broadcastRouting` pushes the `event: routing`
+  frame to live clients; `connect` opens `/events` with a token gate (403), slot
+  admission (503, max 4) and a ~20 s `: ping` heartbeat.
+- **`persistence.mjs` — routing.json post-persist I/O**: `notifyAfterPersist` runs
+  the settings push and the broadcast after `routing.json` is written; a failure
+  degrades to a 200 with `warning`/`warningCode` instead of a 500 (issue #120).
+- **`http.mjs` — shared primitives**: `sendJson` (always `no-store`), `tokenMatches`
+  (constant-time compare), `readBody` (256 KiB cap) and the error sanitizers
+  (`formatErrorForLog`, `redactToken`, `scrubPaths`).
+
+Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
+`persistence.mjs` sit on top of it; `routes.mjs` composes them; `server.mjs` wires
+everything (**http → sse/persistence → routes → server**). The full server
+contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
+lives in [`docs/architecture.md`](docs/architecture.md).
+
+ES: en la ronda 14 el manejador monolítico de `server.mjs` (~781 líneas) se dividió
+en módulos bajo `model-router/server/` conectados por el punto de entrada
+`model-router/server.mjs`: `routes.mjs` (manejadores y despacho HTTP, aplica `Host`
+403 / token 403 / inactividad 408), `sse.mjs` (Server-Sent Events: `broadcastRouting`
+y `connect` con guardián de token 403 y admisión por plazas 503), `persistence.mjs`
+(I/O post-persistencia de `routing.json`, degrada a 200 con `warning`) y `http.mjs`
+(primitivas y saneo). El estrato es acíclico (**http → sse/persistence → routes →
+server**) y el contrato completo está en [`docs/architecture.md`](docs/architecture.md).
+
+En la ronda 14 el manejador monolítico de `server.mjs` (~781 líneas) se dividió en
+módulos enfocados bajo `model-router/server/`, conectados por el punto de entrada
+`model-router/server.mjs` (`startServer(deps)`), que cuña el token por instancia,
+arma los límites de conexión, ejecuta el `reconcile()` de arranque y escucha en un
+puerto efímero de `127.0.0.1`. El grafo de dependencias (la flecha significa
+«importa a») es acíclico:
+
+```mermaid
+graph TD
+    SRV["server.mjs — entrada: token, límites, listen"] --> RT["server/routes.mjs — despachador GET/POST"]
+    SRV --> SSE["server/sse.mjs — difusión + /events"]
+    SRV --> PERS["server/persistence.mjs — degradación post-persistencia"]
+    SRV --> HTTP["server/http.mjs — primitivas HTTP + saneo"]
+    RT --> SSE
+    RT --> HTTP
+    PERS --> SSE
+    SSE --> HTTP
+```
+
+Responsabilidades de cada módulo:
+
+- **`routes.mjs` — manejadores HTTP**: `createRequestHandler(ctx)` devuelve el
+  `handle(req, res)` que aplica las guardas de transporte (`Host` → 403, token de
+  POST → 403, temporizador de inactividad → 408) y despacha cada endpoint; delega
+  `GET /events` en `sse.mjs`.
+- **`sse.mjs` — Server-Sent Events**: `broadcastRouting` empuja el frame
+  `event: routing` a los clientes vivos; `connect` abre `/events` con guardián de
+  token (403), admisión por plazas (503, máx. 4) y heartbeat `: ping` (~20 s).
+- **`persistence.mjs` — I/O de post-persistencia**: `notifyAfterPersist` ejecuta el
+  empuje de ajustes y la difusión tras escribir `routing.json`; un fallo degrada a
+  200 con `warning`/`warningCode` en lugar de responder 500 (issue #120).
+- **`http.mjs` — primitivas compartidas**: `sendJson` (siempre `no-store`),
+  `tokenMatches` (comparación en tiempo constante), `readBody` (límite 256 KiB) y
+  el saneo de errores (`formatErrorForLog`, `redactToken`, `scrubPaths`).
+
+Estrato de importación: `http.mjs` no depende de ningún otro módulo de
+`server/*`; `sse.mjs` y `persistence.mjs` se apoyan sobre él; `routes.mjs` los
+compone; `server.mjs` lo conecta todo (**http → sse/persistence → routes →
+server**). El contrato completo del servidor (endpoints, códigos de estado,
+`no-store`, `ClientError` y solución de problemas) se detalla en
+[`docs/architecture.md`](docs/architecture.md).
+
+EN: round 14 split the monolithic `server.mjs` handler (~781 lines) into focused
+modules under `model-router/server/`, wired by the `model-router/server.mjs` entry
+point (`startServer(deps)`), which mints the per-instance token, arms the
+connection limits, runs the startup `reconcile()` and listens on an ephemeral
+`127.0.0.1` port. The dependency graph (an arrow means "imports") is acyclic; the
+same Mermaid diagram above applies. Module responsibilities:
+
+- **`routes.mjs` — HTTP handlers**: `createRequestHandler(ctx)` returns the
+  `handle(req, res)` that applies the transport guards (`Host` → 403, POST token →
+  403, idle timer → 408) and dispatches each endpoint; it delegates `GET /events`
+  to `sse.mjs`.
+- **`sse.mjs` — Server-Sent Events**: `broadcastRouting` pushes the `event: routing`
+  frame to live clients; `connect` opens `/events` with a token gate (403), slot
+  admission (503, max 4) and a ~20 s `: ping` heartbeat.
+- **`persistence.mjs` — post-persistence I/O**: `notifyAfterPersist` runs the
+  settings push and the broadcast after `routing.json` is written; a failure
+  degrades to a 200 with `warning`/`warningCode` instead of a 500 (issue #120).
+- **`http.mjs` — shared primitives**: `sendJson` (always `no-store`),
+  `tokenMatches` (constant-time compare), `readBody` (256 KiB cap) and the error
+  sanitizers (`formatErrorForLog`, `redactToken`, `scrubPaths`).
+
+Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
+`persistence.mjs` sit on top of it; `routes.mjs` composes them; `server.mjs` wires
+everything (**http → sse/persistence → routes → server**). The full server
+contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
+lives in [`docs/architecture.md`](docs/architecture.md).

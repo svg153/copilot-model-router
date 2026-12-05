@@ -46,6 +46,7 @@ export const SECTION_MAP = {
   'Uso': 'Usage',
   'Configuración': 'Configuration',
   'Seguridad del servidor loopback': 'Loopback server security',
+  'Documentación': 'Documentation',
   'Notas': 'Notes',
   'Runtime availability': 'Runtime availability',
 };
