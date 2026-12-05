@@ -61,6 +61,7 @@ export {
     deleteRouter,
     undoRouters,
     reconcileRouters,
+    gcOrphanedTmpFiles,
 } from "./routing-persistence.mjs";
 
 export { catalogDiagnostics } from "./routing-diagnostics.mjs";

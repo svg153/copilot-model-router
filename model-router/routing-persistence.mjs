@@ -467,6 +467,79 @@ function withRoutersLock(task) {
 const RENAME_JOURNAL_PREFIX = ".rename-";
 let renameJournalSeq = 0;
 
+/**
+ * GC of orphaned writeAtomic temporaries (issue #179).
+ *
+ * `writeAtomic` writes to a uniquely named `${target}.${pid}.${ts}.${seq}.tmp`
+ * and renames it onto the target. If the process is killed between the write and
+ * the rename, the tmp is stranded in ROUTERS_DIR forever — nothing else collects
+ * it (`readRouterFiles` ignores non-`.json`, and `listRenameJournals` only settles
+ * `.rename-*` markers). These files never affect the revision fingerprint or load,
+ * so this is pure hygiene: reclaim them during reconcile/startup.
+ *
+ * Safety rules (a tmp is only removed when we are sure no writer owns it):
+ * - only files matching the writeAtomic naming scheme are considered; anything
+ *   else ending in `.tmp` is left untouched;
+ * - files carrying OUR pid are never removed — they belong to a writeAtomic still
+ *   in flight in this process;
+ * - files from another pid are removed only once older than the age threshold, so
+ *   a concurrent write in a live process (which stamps a fresh timestamp) is safe.
+ *   A dead process stops refreshing its timestamps, so its orphans age out.
+ *
+ * The threshold defaults to 2 minutes (writeAtomic completes in milliseconds) and
+ * is overridable via COPILOT_ROUTER_TMP_GC_MS for tests.
+ */
+const TMP_SUFFIX = ".tmp";
+const DEFAULT_TMP_MAX_AGE_MS = 120_000;
+
+function tmpMaxAgeMs() {
+    const raw = Number(process.env.COPILOT_ROUTER_TMP_GC_MS);
+    return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_TMP_MAX_AGE_MS;
+}
+
+/** Parses `${base}.${pid}.${tsBase36}.${seqBase36}.tmp` into { pid, ts } or null. */
+function parseTmpName(name) {
+    if (!name.endsWith(TMP_SUFFIX)) return null;
+    const parts = name.slice(0, -TMP_SUFFIX.length).split(".");
+    if (parts.length < 4) return null;
+    const pidPart = parts[parts.length - 3];
+    const tsPart = parts[parts.length - 2];
+    const seqPart = parts[parts.length - 1];
+    if (!/^\d+$/.test(pidPart) || !/^[0-9a-z]+$/.test(tsPart) || !/^[0-9a-z]+$/.test(seqPart)) {
+        return null;
+    }
+    const pid = Number(pidPart);
+    const ts = parseInt(tsPart, 36);
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isFinite(ts) || ts <= 0) return null;
+    return { pid, ts };
+}
+
+/**
+ * Removes orphaned writeAtomic temporaries from `dir`. Returns the count removed.
+ * Never throws on individual unlink races (a file a concurrent writer just claimed
+ * is skipped via `.catch`). Call only while holding the routers lock.
+ */
+export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
+    let entries;
+    try {
+        entries = await readdir(dir);
+    } catch {
+        return { removed: 0 };
+    }
+    const now = Date.now();
+    const maxAge = tmpMaxAgeMs();
+    let removed = 0;
+    for (const name of entries) {
+        const meta = parseTmpName(name);
+        if (!meta) continue;
+        if (meta.pid === process.pid) continue;
+        if (now - meta.ts <= maxAge) continue;
+        await unlink(join(dir, name)).catch(() => {});
+        removed += 1;
+    }
+    return { removed };
+}
+
 async function listRenameJournals() {
     let entries;
     try {
@@ -545,6 +618,8 @@ async function reconcileRoutersUnlocked() {
     for (const entry of await listRenameJournals()) {
         await finaliseRenameJournal(entry);
     }
+    // Issue #179: reclaim stranded writeAtomic temporaries while we are here.
+    await gcOrphanedTmpFiles();
 }
 
 /**
