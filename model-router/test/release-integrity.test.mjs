@@ -100,10 +100,124 @@ test("findDrift separates a missing tag from a missing section", { skip: REPO_ON
     assert.deepEqual(findings, [{ version: "1.0.2", missingTag: true, missingChangelog: false }]);
 });
 
-test("findDrift clears the drift when the version is exempted", { skip: REPO_ONLY_SKIP }, async () => {
+test("findDrift clears the drift of the documented bump commit", { skip: REPO_ONLY_SKIP }, async () => {
     const { findDrift, KNOWN_DRIFT } = await import("../../scripts/check-release-integrity.mjs");
-    const findings = findDrift(["1.0.33"], new Set(["1.0.32"]), new Set(["1.0.32"]), KNOWN_DRIFT);
-    assert.deepEqual(findings, [], "documented baseline must not fail the gate");
+    const { bumpShas } = KNOWN_DRIFT["1.0.33"];
+    const findings = findDrift(
+        [{ version: "1.0.33", sha: bumpShas[0] }],
+        new Set(["1.0.32"]),
+        new Set(["1.0.32"]),
+        KNOWN_DRIFT,
+    );
+    assert.deepEqual(findings, [], "the documented bump commit must not fail the gate");
+});
+
+test("findDrift does not extend a commit-bound exemption to another bump commit (issue #232)", { skip: REPO_ONLY_SKIP }, async () => {
+    const { findDrift, KNOWN_DRIFT } = await import("../../scripts/check-release-integrity.mjs");
+    // 1.0.33 is exempted for commit 1bca440. A NEW bump commit reusing the version
+    // number is drift again: that stale version-keyed pass was the bug.
+    const newcomer = { version: "1.0.33", sha: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" };
+    const findings = findDrift([newcomer], new Set(), new Set(), KNOWN_DRIFT);
+    assert.deepEqual(findings, [{ version: "1.0.33", missingTag: true, missingChangelog: true, sha: newcomer.sha }]);
+});
+
+test("findDrift keeps the version-bound override as an explicit escape hatch", { skip: REPO_ONLY_SKIP }, async () => {
+    const { findDrift } = await import("../../scripts/check-release-integrity.mjs");
+    // --allow-drift style: a bare string exempts the version regardless of commit.
+    assert.deepEqual(findDrift(["1.0.9"], new Set(), new Set(), { "1.0.9": "(allowed via --allow-drift)" }), []);
+});
+
+test("isExempted binds exemptions to the documented bump SHA", { skip: REPO_ONLY_SKIP }, async () => {
+    const { isExempted, shaMatches } = await import("../../scripts/check-release-integrity.mjs");
+    const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const exempt = { "1.0.5": { reason: "rolled back", bumpShas: [A] } };
+    assert.equal(isExempted("1.0.5", A, exempt), true, "documented bump commit is exempt");
+    assert.equal(isExempted("1.0.5", A.slice(0, 8), exempt), true, "abbreviated sha matches");
+    assert.equal(isExempted("1.0.5", B, exempt), false, "another bump commit of the same version is not exempt");
+    assert.equal(isExempted("1.0.5", null, exempt), false, "a release with no commit identity gets no exemption");
+    assert.equal(isExempted("1.0.5", B, exempt, { tagSha: A }), true, "the tag may carry the documented sha");
+    assert.equal(isExempted("1.0.6", A, exempt), false, "a version with no exemption entry is never exempt");
+    assert.equal(isExempted("1.0.5", A, { "1.0.5": { reason: "no sha", bumpShas: [] } }), false,
+        "an exemption with no documented commit is not a free pass");
+    assert.equal(shaMatches(A, A.slice(0, 7)), true);
+    assert.equal(shaMatches(A, "abc"), false, "too short to be treated as a sha prefix");
+    assert.equal(shaMatches(A, ""), false);
+});
+
+test("extractReleaseCommits keeps one entry per bump commit", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractReleaseCommits } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(extractReleaseCommits([
+        { sha: "1", subject: 'Revert "chore(release): v1.0.2 [skip ci]"', body: "" },
+        { sha: "2", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "3", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "3", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "4", subject: "docs: update CHANGELOG for v1.0.1 [skip ci]", body: "" },
+    ]), [
+        { version: "1.0.2", sha: "2" },
+        { version: "1.0.2", sha: "3" },
+    ], "the same version bumped twice yields two entries, duplicate records collapse");
+});
+
+test("extractRollbackExemptions binds the rollback to the reverted bump commit", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRollbackExemptions } = await import("../../scripts/check-release-integrity.mjs");
+    const A = "1111111111111111111111111111111111111111";
+    assert.deepEqual(extractRollbackExemptions([
+        { sha: "cccc", subject: 'Revert "chore(release): v1.0.2 [skip ci]"', body: `This reverts commit ${A}.\n` },
+        { sha: A, subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "bbbb", subject: "chore(release): v1.0.1 [skip ci]", body: "" },
+    ]), [{ version: "1.0.2", bumpSha: A }]);
+});
+
+test("extractRollbackExemptions falls back to the nearest preceding bump commit", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRollbackExemptions } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(extractRollbackExemptions([
+        { sha: "cccc", subject: 'Revert "chore(release): v1.0.2 [skip ci]"', body: "" },
+        { sha: "aaaa", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "bbbb", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+    ]), [{ version: "1.0.2", bumpSha: "aaaa" }],
+    "git revert undoes the closest bump of that version below the revert");
+});
+
+test("extractRollbackExemptions exempts nothing without a resolvable bump commit", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRollbackExemptions } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(extractRollbackExemptions([
+        { sha: "cccc", subject: 'Revert "chore(release): v1.0.7 [skip ci]"', body: "" },
+        { sha: "bbbb", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+    ]), [], "a revert whose bump commit is not in history must not buy a version-wide exemption");
+});
+
+test("extractRollbackExemptions distrusts a revert body naming another version's bump", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRollbackExemptions } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(extractRollbackExemptions([
+        { sha: "cccc", subject: 'Revert "chore(release): v1.0.2 [skip ci]"', body: "This reverts commit bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.\n" },
+        { sha: "aaaa", subject: "chore(release): v1.0.2 [skip ci]", body: "" },
+        { sha: "bbbb", subject: "chore(release): v1.0.1 [skip ci]", body: "" },
+    ]), [{ version: "1.0.2", bumpSha: "aaaa" }],
+    "the declared sha is only trusted when it really is a bump commit of that version");
+});
+
+test("parseLogRecords splits sha, subject and body", { skip: REPO_ONLY_SKIP }, async () => {
+    const { parseLogRecords } = await import("../../scripts/check-release-integrity.mjs");
+    const raw = `aaa${"\x1f"}chore(release): v1.0.1 [skip ci]${"\x1f"}${"\x1e"}bbb${"\x1f"}fix: x${"\x1f"}body line\n${"\x1e"}`;
+    assert.deepEqual(parseLogRecords(raw), [
+        { sha: "aaa", subject: "chore(release): v1.0.1 [skip ci]", body: "" },
+        { sha: "bbb", subject: "fix: x", body: "body line\n" },
+    ]);
+});
+
+test("KNOWN_DRIFT entries are bound to a real bump commit (issue #232)", { skip: REPO_ONLY_SKIP }, async () => {
+    const { KNOWN_DRIFT } = await import("../../scripts/check-release-integrity.mjs");
+    const gitDir = join(REPO_ROOT, ".git");
+    if (!existsSync(gitDir)) return; // installed copy without history
+    for (const [version, entry] of Object.entries(KNOWN_DRIFT)) {
+        assert.ok(Array.isArray(entry.bumpShas) && entry.bumpShas.length, `${version} must pin its bump commit`);
+        const sha = entry.bumpShas[0];
+        assert.match(sha, /^[0-9a-f]{7,40}$/, `${version} bump sha must be hex`);
+        const subject = gitFixture(REPO_ROOT, ["log", "-1", "--pretty=%s", sha]).trim();
+        assert.equal(subject, `chore(release): v${version} [skip ci]`,
+            `${sha} must be the v${version} bump commit`);
+    }
 });
 
 test("KNOWN_DRIFT baseline is documented in CHANGELOG.md", { skip: REPO_ONLY_SKIP }, async () => {
@@ -123,7 +237,7 @@ function gitFixture(cwd, args) {
     return r.stdout;
 }
 
-function makeReleaseRepo(dir, { versions, tagged, sections, reverted = [] }) {
+function makeReleaseRepo(dir, { versions, tagged, sections, reverted = [], reland = [], relandTagged = [] }) {
     gitFixture(dir, ["-c", "init.defaultBranch=main", "init", "-q"]);
     gitFixture(dir, ["config", "user.email", "test@example.com"]);
     gitFixture(dir, ["config", "user.name", "Test"]);
@@ -141,6 +255,15 @@ function makeReleaseRepo(dir, { versions, tagged, sections, reverted = [] }) {
         // the 'Revert "chore(release): vX.Y.Z [skip ci]"' subject, while the original
         // bump commit stays in history (no history rewrite on main).
         if (reverted.includes(v)) gitFixture(dir, ["revert", "--no-edit", "HEAD"]);
+        // Issue #232 scenario: the version is released again after being rolled
+        // back. Unless it is in `relandTagged`, the second attempt is a phantom:
+        // a new bump commit whose tag/section never landed.
+        if (reland.includes(v)) {
+            writeFileSync(join(dir, "package.json"), JSON.stringify({ version: v }, null, 2) + "\n");
+            gitFixture(dir, ["add", "package.json"]);
+            gitFixture(dir, ["commit", "-q", "-m", `chore(release): v${v} [skip ci]`]);
+            if (relandTagged.includes(v)) gitFixture(dir, ["tag", `v${v}`]);
+        }
     }
     const body = ["# Changelog", ""];
     for (const v of sections) body.push(`## [${v}] - 2026-12-05`, "", "- x", "");
@@ -210,6 +333,134 @@ test("CLI still fails an un-reverted phantom release (no blanket rollback exempt
         assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
         assert.match(run.stderr, /falta tag v1\.0\.2/);
         assert.match(run.stderr, /falta sección \[1\.0\.2\]/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// --- Issue #232: exemptions are bound to the documented bump COMMIT, not to the version ---
+
+test("runIntegrity derives the rollback exemption from the reverted bump commit SHA", { skip: REPO_ONLY_SKIP }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const { runIntegrity } = await import("../../scripts/check-release-integrity.mjs");
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+            reverted: ["1.0.2"],
+        });
+        // Newest match first is the revert commit ("Revert \"chore(release): v1.0.2 ...\"");
+        // the oldest one is the bump commit itself.
+        const bumpSha = gitFixture(dir, ["log", "--reverse", "--format=%H", "--grep=chore(release): v1.0.2"])
+            .trim()
+            .split(/\r?\n/)[0];
+        assert.match(bumpSha, /^[0-9a-f]{40}$/);
+        const res = await runIntegrity({ repoRoot: dir, changelogPath: cl, extraAllow: [] });
+        assert.equal(res.checked, 2);
+        assert.deepEqual(res.rollbackExemptions, [{ version: "1.0.2", bumpSha }]);
+        assert.deepEqual(res.findings, []);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("a documented bump SHA exempts only that commit, not the version", { skip: REPO_ONLY_SKIP }, async () => {
+    const { findDrift } = await import("../../scripts/check-release-integrity.mjs");
+    const exempt = { "1.0.2": { reason: "test", bumpShas: ["abc1234567890abc1234"] } };
+    const rollback = [
+        { version: "1.0.2", sha: "abc1234567890abc1234" },
+        { version: "1.0.1", sha: "eee11112222333344445555" },
+    ];
+    assert.deepEqual(findDrift(rollback, ["1.0.1"], ["1.0.1"], exempt), []);
+    // Same version bumped again by a DIFFERENT commit: that attempt is unexamined.
+    const respawned = [
+        { version: "1.0.2", sha: "abc1234567890abc1234" },
+        { version: "1.0.2", sha: "def99998888777766665555" },
+        { version: "1.0.1", sha: "eee11112222333344445555" },
+    ];
+    assert.deepEqual(
+        findDrift(respawned, ["1.0.1"], ["1.0.1"], exempt).map((f) => [f.version, f.sha]),
+        [["1.0.2", "def99998888777766665555"]],
+    );
+});
+
+test("a version whose exemption documents no SHA is never exempted", { skip: REPO_ONLY_SKIP }, async () => {
+    const { findDrift } = await import("../../scripts/check-release-integrity.mjs");
+    const exempt = { "1.0.2": { reason: "legacy entry with no documented bump", bumpShas: [] } };
+    const releases = [
+        { version: "1.0.2", sha: "abc1234567890abc1234" },
+        { version: "1.0.1", sha: "eee11112222333344445555" },
+    ];
+    assert.deepEqual(
+        findDrift(releases, ["1.0.1"], ["1.0.1"], exempt).map((f) => f.version),
+        ["1.0.2"],
+    );
+});
+
+test("the tag commit SHA also satisfies the exemption", { skip: REPO_ONLY_SKIP }, async () => {
+    const { findDrift } = await import("../../scripts/check-release-integrity.mjs");
+    const exempt = { "1.0.2": { reason: "test", bumpShas: ["abc1234567890abc1234"] } };
+    const releases = [{ version: "1.0.2", sha: "def99998888777766665555" }];
+    // Without tag knowledge the second attempt is reported ...
+    assert.equal(findDrift(releases, [], [], exempt).length, 1);
+    // ... but if the tag points at the documented commit, the release is real.
+    assert.deepEqual(findDrift(releases, ["1.0.2"], ["1.0.2"], exempt, { "1.0.2": "abc12345678" }), []);
+});
+
+test("CLI passes on a simulated rollback and reports the SHA-bound exemption", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+            reverted: ["1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stdout, /1\.0\.2@[0-9a-f]{8}/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI passes when an exempted version is released again with complete artifacts", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1", "1.0.2"],
+            reverted: ["1.0.2"],
+            reland: ["1.0.2"],
+            relandTagged: ["1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI fails when an exempted version reappears without its documented bump SHA", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+            reverted: ["1.0.2"],
+            reland: ["1.0.2"],
+        });
+        const respawnSha = gitFixture(dir, ["rev-parse", "HEAD"]);
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /1\.0\.2/);
+        assert.ok(
+            run.stderr.includes(respawnSha.slice(0, 8)),
+            `stderr should name the new bump commit ${respawnSha}:\n${run.stderr}`,
+        );
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

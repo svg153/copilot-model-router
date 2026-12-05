@@ -16,8 +16,16 @@
 //
 // Rolled-back releases are not drift (issue #211): when a post-bump step fails,
 // release.yml deletes the tag AND reverts the bump commit with `git revert`, so
-// the original subject stays in main's history on purpose. A version whose
-// `Revert "chore(release): ..."` commit is present is exempted automatically.
+// the original subject stays in main's history on purpose. The bump commit that
+// the revert undid is exempted automatically — identified through the revert body
+// (`This reverts commit <sha>.`), never by version number alone.
+//
+// Exemptions are indexed by bump commit SHA, not by version (issue #232): a
+// version-keyed exemption stays alive forever, so an exempted version that is
+// released again later and loses its tag for a different reason is silently
+// ignored again. Binding the exemption to the documented bump commit makes the
+// exemption mean "this exact commit was accounted for"; any other commit that
+// bumps the same version is judged normally.
 //
 // Known-drift baseline: `1.0.33` is explicitly exempted because, after the
 // backfill in CHANGELOG.md, it is a documented historical anomaly that must not
@@ -43,15 +51,29 @@ const DEFAULT_CHANGELOG = resolve(REPO_ROOT, "CHANGELOG.md");
 // Matches a release-bump commit subject: "chore(release): v1.2.3 [skip ci]".
 const RELEASE_SUBJECT = /^chore\(release\):\s+v(\d+\.\d+\.\d+)/;
 
+// ── exemption model (issue #232) ─────────────────────────────────────────────
+// An exemption entry has one of two shapes:
+//   { reason, bumpShas: ["<full or abbreviated sha>", ...] }  commit-bound
+//   "free text rationale"                                     version-bound
+// Commit-bound is the contract: the gate only skips the drift carried by one of
+// the listed bump commits (or by the commit the version tag actually points
+// at). The version-bound shape exists solely for the explicit operator escape
+// hatch `--allow-drift`, where the intent is to silence the gate now; it is
+// echoed as such in the report so it never looks like a documented exemption.
+//
 // Documented historical drift, exempted from the tag/CHANGELOG requirement.
-// key: version, value: short human rationale (also echoed in the report).
+// key: version, value: rationale + the exact bump commit it describes.
 // A fix must never fabricate a tag for an unpublished version: instead add the
 // version here with an explanation and backfill CHANGELOG.md (see 1.0.33).
 export const KNOWN_DRIFT = {
-    "1.0.33":
-        "bump commit 1bca440 landed but release.yml aborted before tagging; " +
-        "the intended content (PR #115) ships under [1.0.34]. Documented in " +
-        "CHANGELOG.md ## [1.0.33]. See issue #195.",
+    "1.0.33": {
+        reason:
+            "bump commit 1bca440 landed but release.yml aborted before tagging; " +
+            "the intended content (PR #115) ships under [1.0.34]. Documented in " +
+            "CHANGELOG.md ## [1.0.33]. See issue #195.",
+        // Issue #232: the anomaly is commit 1bca440, not the version number.
+        bumpShas: ["1bca440045fa551302d02cb76a4b20ad87d37cdf"],
+    },
 };
 
 // A release the workflow rolled back (issue #211) keeps its bump commit in
@@ -83,6 +105,133 @@ export function extractRolledBackVersions(subjects) {
     return [...out];
 }
 
+/**
+ * Split `git log --pretty=%H%x1f%s%x1f%b%x1e` output into commit records. A
+ * record is { sha, subject, body }; the body is needed to recover the exact
+ * commit a `git revert` undid (issue #232).
+ */
+export function parseLogRecords(raw) {
+    const out = [];
+    for (const chunk of String(raw).split("\x1e")) {
+        const record = chunk.replace(/^\s+/, "");
+        if (!record.trim()) continue;
+        const [sha = "", subject = "", body = ""] = record.split("\x1f");
+        if (!sha.trim()) continue;
+        out.push({ sha: sha.trim(), subject: subject.trim(), body });
+    }
+    return out;
+}
+
+/**
+ * Release bump commits as { version, sha } entries. Accepts log records or bare
+ * subject strings (then the SHA is unknown, and a commit-bound exemption cannot
+ * cover them — that is the point of issue #232).
+ */
+export function extractReleaseCommits(entries) {
+    const out = [];
+    const seen = new Set();
+    for (const entry of entries ?? []) {
+        const subject = typeof entry === "string" ? entry : String(entry?.subject ?? "");
+        const m = subject.match(RELEASE_SUBJECT);
+        if (!m) continue;
+        const sha = typeof entry === "string" ? null : (entry.sha ?? null);
+        const key = `${m[1]}\u0000${sha ?? ""}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ version: m[1], sha });
+    }
+    return out;
+}
+
+// `git revert --no-edit` writes the exact commit it undid into the body, which is
+// what lets a rollback exemption be commit-bound instead of version-bound.
+const REVERTED_COMMIT = /This reverts commit ([0-9a-f]{7,40})\./i;
+
+/**
+ * Rolled-back releases as { version, bumpSha } entries, derived from the revert
+ * commits. The SHA comes from the revert body; when it is absent (hand-written
+ * revert message) the most recent bump commit of that version preceding the
+ * revert is used. If no bump commit can be identified the rollback is NOT
+ * exempted: an unverifiable exemption is exactly the failure mode issue #232
+ * removes, and the gate then fails loudly instead of hiding real drift.
+ */
+export function extractRollbackExemptions(records) {
+    const out = [];
+    const list = records ?? [];
+    for (let i = 0; i < list.length; i++) {
+        const record = list[i];
+        const m = String(record?.subject ?? record).match(ROLLBACK_SUBJECT);
+        if (!m) continue;
+        const version = m[1];
+        const bumpSha = resolveRevertedBumpSha(list, i, version);
+        if (bumpSha) out.push({ version, bumpSha });
+    }
+    return out;
+}
+
+function resolveRevertedBumpSha(records, index, version) {
+    const declared = String(records[index].body ?? "").match(REVERTED_COMMIT)?.[1]?.toLowerCase();
+    if (declared) {
+        // Trust the body only when the commit it names really is a bump of the
+        // same version: history may have been rewritten after the revert.
+        const match = records.find((r) => r.sha && releaseSubjectVersion(r.subject) === version && shaMatches(r.sha, declared));
+        if (match) return match.sha;
+    }
+    // Fallback: the bump commit the revert undid is the closest one of that
+    // version below it in the (newest-first) log.
+    for (let j = index + 1; j < records.length; j++) {
+        if (releaseSubjectVersion(records[j].subject ?? "") === version) return records[j].sha;
+    }
+    return null;
+}
+
+function releaseSubjectVersion(subject) {
+    return String(subject ?? "").match(RELEASE_SUBJECT)?.[1] ?? null;
+}
+
+/** Normalize an exemption entry to { rationale, shas } (shas null = version-bound). */
+export function normalizeExemption(entry) {
+    if (typeof entry === "string") return { rationale: entry, shas: null };
+    const shas = entry?.bumpShas ?? entry?.shas;
+    return {
+        rationale: entry?.reason ?? entry?.rationale ?? "",
+        shas: Array.isArray(shas) ? shas.filter(Boolean) : (shas ? [shas] : []),
+    };
+}
+
+/** Case-insensitive full/abbreviated SHA comparison (min 7 chars, git's rule). */
+export function shaMatches(a, b) {
+    if (!a || !b) return false;
+    const x = String(a).toLowerCase();
+    const y = String(b).toLowerCase();
+    if (x.length < 7 || y.length < 7) return false;
+    return x.length >= y.length ? x.startsWith(y) : y.startsWith(x);
+}
+
+/**
+ * True when the release carried by commit `sha` of `version` is exempted.
+ * A commit-bound exemption only covers the documented bump commits — matched
+ * against the bump commit itself or the commit the version tag points at — so a
+ * later bump of the same version is judged normally again (issue #232).
+ */
+export function isExempted(version, sha, exempt = {}, { tagSha = null } = {}) {
+    if (!Object.prototype.hasOwnProperty.call(exempt, version)) return false;
+    const { shas } = normalizeExemption(exempt[version]);
+    if (shas === null) return true; // explicit version-bound override (--allow-drift)
+    if (!shas.length) return false;  // documented but unverifiable: never a free pass
+    return shas.some((documented) => shaMatches(documented, sha) || shaMatches(documented, tagSha));
+}
+
+/** Human-readable exemption summary: `1.0.33@1bca4400` when commit-bound. */
+export function describeExemptions(exempt = {}) {
+    return Object.keys(exempt).map((version) => {
+        const { shas } = normalizeExemption(exempt[version]);
+        if (!shas) return `${version} (por versión)`;
+        if (!shas.length) return `${version} (sin SHA documentado)`;
+        return `${version}@${shas.map((s) => s.slice(0, 8)).join(",")}`;
+    });
+}
+
 /** Extract the set of versions documented as `## [X.Y.Z]` headings. */
 export function parseChangelogVersions(text) {
     const out = new Set();
@@ -91,19 +240,29 @@ export function parseChangelogVersions(text) {
 }
 
 /**
- * Compare release versions against available tags and CHANGELOG sections.
- * Returns one finding per version that is missing a tag and/or a section
- * (skipping exempted versions). shape: { version, missingTag, missingChangelog }.
+ * Compare release commits against available tags and CHANGELOG sections.
+ * `releases` accepts version strings (legacy, version-only) or
+ * `{ version, sha }` entries. Returns one finding per release that is missing a
+ * tag and/or a section, skipping the ones covered by an exemption:
+ * shape: { version, missingTag, missingChangelog } (+ sha when the input had one).
+ * `tagShas` optionally maps version -> commit the tag points at, so a documented
+ * bump SHA can also be matched through the tag itself.
  */
-export function findDrift(releaseVersions, tagVersions, changelogVersions, exempt = {}) {
+export function findDrift(releases, tagVersions, changelogVersions, exempt = {}, tagShas = {}) {
     const tags = tagVersions instanceof Set ? tagVersions : new Set(tagVersions);
     const cl = changelogVersions instanceof Set ? changelogVersions : new Set(changelogVersions);
     const findings = [];
-    for (const version of releaseVersions) {
-        if (Object.prototype.hasOwnProperty.call(exempt, version)) continue;
-        const missingTag = !tags.has(version);
-        const missingChangelog = !cl.has(version);
-        if (missingTag || missingChangelog) findings.push({ version, missingTag, missingChangelog });
+    for (const release of releases) {
+        const version = typeof release === "string" ? release : release.version;
+        const sha = typeof release === "string" ? null : (release.sha ?? null);
+        if (!isExempted(version, sha, exempt, { tagSha: tagShas[version] ?? null })) {
+            const missingTag = !tags.has(version);
+            const missingChangelog = !cl.has(version);
+            if (!missingTag && !missingChangelog) continue;
+            const finding = { version, missingTag, missingChangelog };
+            if (sha) finding.sha = sha;
+            findings.push(finding);
+        }
     }
     return findings;
 }
@@ -114,8 +273,10 @@ function git(repoRoot, args) {
     return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
 }
 
-function readReleaseSubjects(repoRoot) {
-    return git(repoRoot, ["log", "--no-merges", "--pretty=%s"]).split(/\r?\n/);
+// Records (sha + subject + body) are what makes the rollback exemption
+// commit-bound: the revert body names the exact bump commit it undid.
+function readReleaseRecords(repoRoot) {
+    return parseLogRecords(git(repoRoot, ["log", "--no-merges", "--pretty=%H%x1f%s%x1f%b%x1e"]));
 }
 
 function readTagVersions(repoRoot) {
@@ -127,27 +288,67 @@ function readTagVersions(repoRoot) {
     );
 }
 
+/** version -> commit the `vX.Y.Z` tag points at (annotated tags are peeled). */
+function readTagCommitShas(repoRoot) {
+    const out = {};
+    const raw = git(repoRoot, [
+        "for-each-ref",
+        "--format=%(refname:short)%1f%(objecttype)%1f%(objectname)%1f%(*objectname)",
+        "refs/tags",
+    ]);
+    for (const line of raw.split(/\r?\n/)) {
+        const [name, type, oid, peeled] = line.split("\x1f").map((s) => (s ?? "").trim());
+        if (!name || !name.startsWith("v")) continue;
+        const commit = type === "tag" ? peeled : oid;
+        if (commit) out[name.slice(1)] = commit;
+    }
+    return out;
+}
+
 /**
- * Run the gate against a repository, returning { findings, checked, exemptions }.
- * Throws if git or the CHANGELOG cannot be read, so the caller fails loudly.
+ * Run the gate against a repository, returning { findings, checked, exempted,
+ * rollbackExemptions }. Throws if git or the CHANGELOG cannot be read, so the
+ * caller fails loudly.
  */
 export function runIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG, extraAllow = [] } = {}) {
     const changelogText = readFileSync(changelogPath, "utf8");
-    const subjects = readReleaseSubjects(repoRoot);
-    const releaseVersions = extractReleaseVersions(subjects);
+    const records = readReleaseRecords(repoRoot);
+    const releaseCommits = extractReleaseCommits(records);
     const tagVersions = readTagVersions(repoRoot);
+    const tagShas = readTagCommitShas(repoRoot);
     const changelogVersions = parseChangelogVersions(changelogText);
-    const exempt = { ...KNOWN_DRIFT };
+    const exempt = structuredCloneOf(KNOWN_DRIFT);
     // Rolled-back releases (issue #211): the bump commit is still in history, but
-    // the workflow deleted its tag on purpose, so it is not drift. A version that
-    // was rolled back and later released for real also passes (no requirement to
-    // violate), it just stops being double-checked here.
-    for (const v of extractRolledBackVersions(subjects)) {
-        exempt[v] = "bump commit reverted by the release rollback (issue #211)";
+    // the workflow deleted its tag on purpose, so it is not drift. The exemption
+    // is bound to that bump commit's SHA (issue #232): a version rolled back and
+    // released for real passes because its new bump commit has a tag and a section,
+    // and a version rolled back once and then lost its tag on a SECOND attempt
+    // fails, because the new commit is not the documented one.
+    const rollbackExemptions = extractRollbackExemptions(records);
+    for (const { version, bumpSha } of rollbackExemptions) {
+        const entry = exempt[version] ?? (exempt[version] = {
+            reason: "bump commit reverted by the release rollback (issue #211)",
+            bumpShas: [],
+        });
+        if (!entry.bumpShas.includes(bumpSha)) entry.bumpShas.push(bumpSha);
     }
     for (const v of extraAllow) if (v) exempt[v] = "(allowed via --allow-drift)";
-    const findings = findDrift(releaseVersions, tagVersions, changelogVersions, exempt);
-    return { findings, checked: releaseVersions.length, exempted: Object.keys(exempt) };
+    const findings = findDrift(releaseCommits, tagVersions, changelogVersions, exempt, tagShas);
+    return {
+        findings,
+        checked: releaseCommits.length,
+        exempted: Object.keys(exempt),
+        exemptionSummary: describeExemptions(exempt),
+        rollbackExemptions,
+    };
+}
+
+function structuredCloneOf(table) {
+    const out = {};
+    for (const [version, entry] of Object.entries(table)) {
+        out[version] = typeof entry === "string" ? entry : { ...entry, bumpShas: [...(entry.bumpShas ?? [])] };
+    }
+    return out;
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
@@ -174,19 +375,20 @@ function formatFinding(f) {
     const parts = [];
     if (f.missingTag) parts.push(`falta tag v${f.version}`);
     if (f.missingChangelog) parts.push(`falta sección [${f.version}] en CHANGELOG`);
-    return `  - ${f.version}: ${parts.join(" y ")}`;
+    const commit = f.sha ? ` (bump ${f.sha.slice(0, 8)})` : "";
+    return `  - ${f.version}${commit}: ${parts.join(" y ")}`;
 }
 
 if (isCli) {
     try {
         const opts = parseArgs(process.argv.slice(2));
-        const { findings, checked, exempted } = runIntegrity({
+        const { findings, checked, exempted, exemptionSummary } = runIntegrity({
             repoRoot: opts.repoRoot ?? REPO_ROOT,
             changelogPath: opts.changelog ?? DEFAULT_CHANGELOG,
             extraAllow: opts.extraAllow,
         });
         if (findings.length === 0) {
-            const ex = exempted.length ? ` (exenciones documentadas: ${exempted.join(", ")})` : "";
+            const ex = exemptionSummary.length ? ` (exenciones documentadas: ${exemptionSummary.join(", ")})` : "";
             console.log(`check-release-integrity: ${checked} versiones de release coherentes (tag + CHANGELOG)${ex}`);
             process.exit(0);
         }
@@ -195,6 +397,13 @@ if (isCli) {
             console.error(formatFinding(f));
         }
         console.error("Cada commit 'chore(release): vX.Y.Z' debe tener su tag 'vX.Y.Z' y su sección '## [X.Y.Z]'.");
+        // Issue #232: an exemption is bound to a bump commit. When the drifting
+        // commit is not the documented one, the version stays in the table on
+        // purpose; say so instead of letting the reader think the gate is broken.
+        if (exempted.length) {
+            console.error(`Exenciones vigentes (por commit de bump): ${exemptionSummary.join(", ")}.`);
+            console.error("Una exención no cubre un commit de bump distinto del documentado.");
+        }
         process.exit(1);
     } catch (error) {
         console.error(`check-release-integrity: ${error.message}`);

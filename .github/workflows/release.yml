@@ -176,8 +176,17 @@ jobs:
             git fetch origin main
             BUMP_SHA="$(git log -n1 --fixed-strings --pretty=%H --grep="chore(release): v${NEXT} [skip ci]" origin/main || true)"
           fi
-          gh release delete "v${NEXT}" --yes --cleanup-tag || true
-          git push origin :refs/tags/"v${NEXT}" || true
+          # Issue #232: --cleanup-tag already deletes the tag ref, so the direct
+          # ref push below is a FALLBACK, not a second deletion. Running it
+          # unconditionally was noise: it always failed with "remote ref ... does
+          # not exist" (harmless behind `|| true`, but it looked like a real error
+          # in the rollback logs). It only fires when gh could not clean up — the
+          # release object may be absent (the run died before creating it) while
+          # the tag was already pushed, and then --cleanup-tag deletes nothing.
+          gh release delete "v${NEXT}" --yes --cleanup-tag || {
+            echo "gh release delete did not clean the tag — removing refs/tags/v${NEXT} directly"
+            git push origin :refs/tags/"v${NEXT}" || true
+          }
           git tag -d "v${NEXT}" >/dev/null 2>&1 || true
           if [ -z "$BUMP_SHA" ]; then
             echo "::error::tag v${NEXT} was removed but no bump commit for it was found on main — inspect the release state manually"
