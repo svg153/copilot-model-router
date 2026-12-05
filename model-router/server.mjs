@@ -21,6 +21,7 @@ import {
     deleteRouter,
     loadRouting,
     loadRouters,
+    reconcileRouters,
     resetRouting,
     routersRevision,
     routersUndoDepth,
@@ -121,8 +122,15 @@ function readBody(req) {
     });
 }
 
-function broadcastRouting(entry, routing, revision) {
-    const payload = `event: routing\ndata: ${JSON.stringify({ routing, revision: revision ?? "" })}\n\n`;
+function broadcastRouting(entry, routing, revision, routersUndos) {
+    const data = { routing, revision: revision ?? "" };
+    // Issue #181: the routers undo-stack depth travels with every broadcast so a
+    // second tab can refresh its "Deshacer disponible: N" chip after a remote
+    // mutation. Validated like the BOOT field (renderer/index.mjs): a non-finite
+    // value is omitted, so older or unrelated frames never clobber the depth a
+    // client already knows.
+    if (Number.isFinite(routersUndos)) data.routersUndos = Math.max(0, Math.trunc(routersUndos));
+    const payload = `event: routing\ndata: ${JSON.stringify(data)}\n\n`;
     // Issue #127: a write to a socket that died mid-broadcast must not abort the
     // whole loop (that dropped updates for the healthy windows and, after the #120
     // guard, degraded the user's successful save). Drop the broken client and keep
@@ -196,12 +204,15 @@ export function formatErrorForLog(error) {
  * Boot a loopback server on an ephemeral port.
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
- *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs } —
+ *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs,
+ *         reconcileRouters } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
  *   (issue #163) tune the /events hardening and default to the production
- *   policy documented in the README.
+ *   policy documented in the README; reconcileRouters (issue #178) is the
+ *   rename-recovery hook run before the server can serve a single routers
+ *   read, overridable so tests can simulate a failing recovery.
  */
 export async function startServer(deps) {
     const {
@@ -214,6 +225,7 @@ export async function startServer(deps) {
         sseHeartbeatMs = SSE_HEARTBEAT_MS,
         sseRetryMs = SSE_RETRY_MS,
         sseOverLimitRetryMs = SSE_OVER_LIMIT_RETRY_MS,
+        reconcileRouters: reconcile = reconcileRouters,
     } = deps;
     // Issue #163: heartbeats is the per-response interval registry backing the
     // connection slots; it lives on the entry so tests can assert that closing
@@ -308,7 +320,9 @@ export async function startServer(deps) {
             warningCode = "applySubagentSettings";
         }
         try {
-            (broadcast ?? broadcastRouting)(entry, routing, revision);
+            // Issue #181: routing mutations also echo the routers undo-stack depth
+            // so every tab keeps its "Deshacer disponible: N" chip in sync.
+            (broadcast ?? broadcastRouting)(entry, routing, revision, await routersUndoDepth());
         } catch (error) {
             recordDegraded({ endpoint, step: "broadcastRouting", error });
             if (!warning) {
@@ -324,6 +338,25 @@ export async function startServer(deps) {
         const out = diag ?? {};
         out.degraded = degraded.slice();
         return out;
+    }
+
+    /**
+     * Issue #181: routers mutations (save/rename/delete/undo) change the undo-stack
+     * depth but never touch routing.json, so historically they emitted no SSE frame
+     * — a second tab kept showing a stale "Deshacer disponible: N". They now push a
+     * routing frame carrying the fresh depth. routing.json itself is unchanged, so
+     * the current document is echoed back to keep every tab consistent. A failed
+     * notification degrades (recorded) rather than turning a committed mutation into
+     * an error reply, matching the #120 post-persist contract.
+     */
+    async function broadcastRoutersDepth(undos) {
+        try {
+            const routing = await loadRouting();
+            const revision = await routingRevision();
+            (broadcast ?? broadcastRouting)(entry, routing, revision, undos);
+        } catch (error) {
+            recordDegraded({ endpoint: "routers", step: "broadcastRouting", error });
+        }
     }
 
     async function handle(req, res) {
@@ -485,6 +518,13 @@ export async function startServer(deps) {
                 } else {
                     sendJson(res, 404, { error: "not found" });
                     return;
+                }
+                // Issue #181: save/rename/delete/undo already carry the new depth in
+                // `result.undos`; push it over SSE so other tabs sync their undo chip.
+                // /routers/apply changed routing.json and already broadcast it through
+                // notifyAfterPersist, so it is skipped here to avoid a duplicate frame.
+                if (url.pathname !== "/routers/apply") {
+                    await broadcastRoutersDepth(result?.undos);
                 }
                 sendJson(res, 200, result);
             } catch (error) {
@@ -652,6 +692,22 @@ export async function startServer(deps) {
         for (const timer of entry.heartbeats.values()) clearInterval(timer);
         entry.heartbeats.clear();
     });
+
+    // Issue #178: startup hook for rename recovery. A crash between staging the
+    // new content and moving it left the routers directory inconsistent (new
+    // bytes under the OLD name plus an orphan ".rename-*" marker) until some
+    // later mutation happened to reconcile it — and a user who never edits a
+    // router again never sees the correction. Every boot now converges the
+    // directory here, before the first routers read can be served. Recovery
+    // takes the same serialisation lock as the mutations, so a concurrent
+    // writer cannot interleave. A failing reconcile must not take the canvas
+    // down: the detail goes to the machine-local log (#108/#144) and the next
+    // mutation reconciles again.
+    try {
+        await reconcile();
+    } catch (error) {
+        reportUnexpected(error);
+    }
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();

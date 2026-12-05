@@ -30,6 +30,17 @@ function rememberRoutersUndos(payload) {
   if (payload && Number.isFinite(payload.undos)) routersUndos = Math.max(0, Math.trunc(payload.undos));
 }
 
+/**
+ * Issue #181: the SSE broadcast carries the routers undo-stack depth under the
+ * "routersUndos" key. When a mutation lands in another tab, this repaints the
+ * local "Deshacer disponible: N" chip. A frame without the field (older server,
+ * or a routing-only push) keeps the last known depth, never clobbering it.
+ */
+function applyBroadcastRoutersUndos(data) {
+  if (data && Number.isFinite(data.routersUndos)) routersUndos = Math.max(0, Math.trunc(data.routersUndos));
+  renderUndoInfo();
+}
+
 function renderRouters() {
   renderUndoInfo();
   var host = clear("routersList");
