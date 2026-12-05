@@ -12,6 +12,7 @@
     "check:readme": "node scripts/check-readme.mjs",
     "regen-golden": "node scripts/regen-golden.mjs",
     "test": "node --test model-router/test/",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:renderer": "node --test model-router/test/renderer-flows.test.mjs"
   }
 }

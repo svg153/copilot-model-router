@@ -497,6 +497,16 @@ removing the temp home retry, then warn — a locked directory (Windows `EBUSY`)
 can no longer turn a passing run red. `node scripts/smoke.mjs` (`npm run smoke`)
 is only a syntax check — this e2e run is the functional gate.
 
+`npm run e2e:renderer` adds the client half of the loop: `CLIENT_ROUTERS` is
+mounted in a `vm` sandbox (the same globals the canvas provides) and driven
+against the same real loopback server. Nine flows: undo without a prior
+snapshot (400 + server reason), saving a new router (list and revision
+resync, `originalName` omitted), rename via save (`originalName` sent and the
+old router file retired, #146), undo of that rename, delete, a 412 delete that
+adopts the server's conflict payload, apply (role pins updated, `routersRevision`
+untouched per #102), a degraded apply (200 + warning shown as `warn`, #120), and
+apply with unsaved changes opening the confirmation modal (#119).
+
 ## Configuración
 
 `model-router/artifacts/routing.json` es el estado guardado. Si el archivo falta o
@@ -697,6 +707,17 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 `COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
 (`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
+
+`npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se
+monta en un sandbox `vm` (con las mismas globales que provee el canvas) y se
+ejecuta contra el mismo servidor loopback real. Nueve flujos: deshacer sin
+versión previa (400 + motivo del servidor), guardar un router nuevo (resincroniza
+lista y revisión, sin `originalName`), renombrar vía guardado (`originalName`
+enviado y el fichero viejo retirado, #146), deshacer ese renombrado, borrar, un
+412 al borrar que adopta el payload de conflicto del servidor, aplicar (pines de
+roles actualizados, `routersRevision` intacto según #102), un apply degradado
+(200 + warning mostrado como `warn`, #120) y aplicar con cambios sin guardar
+abriendo el modal de confirmación (#119).
 
 ## Notas
 

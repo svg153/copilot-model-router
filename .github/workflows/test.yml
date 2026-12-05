@@ -66,3 +66,9 @@ jobs:
         # Linux-only for now (#145): the Windows iteration covers unit + smoke.
         if: matrix.os == 'ubuntu-latest'
         run: npm run e2e
+
+      - name: Renderer e2e (CLIENT_ROUTERS vs real server, #147)
+        # Mounts the canvas client module in a vm sandbox and drives the nine
+        # client flows against the same loopback server. Linux-only (#145).
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run e2e:renderer
