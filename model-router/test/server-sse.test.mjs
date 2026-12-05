@@ -179,3 +179,63 @@ test("heartbeat writes a ping while alive and self-drops once the socket is ende
     assert.equal(entry.clients.has(res), false, "an ended socket is dropped on the next tick");
     assert.equal(entry.heartbeats.size, 0, "the timer is cleared when the client self-drops");
 });
+
+// ==================== Issue #360: guaranteed heartbeat cleanup ====================
+
+// A request-side network error (reset before 'close' would fire) must drop the
+// client and clear the heartbeat: this path had no listener at all before #360.
+test("a request error drops the client and clears the heartbeat", () => {
+    const { entry, req, res, url, options } = connectArgs();
+    connect(entry, req, res, url, options);
+    assert.equal(entry.heartbeats.size, 1);
+    req.emit("error", new Error("ECONNRESET"));
+    assert.equal(entry.clients.size, 0, "the slot is released on a request-side error");
+    assert.equal(entry.heartbeats.size, 0, "no heartbeat timer survives the error");
+});
+
+// The cleanup is idempotent: every exit event firing back-to-back (the real
+// ordering on a reset socket: req error, req close, res close/error) must not
+// throw and must leave nothing registered.
+test("repeated exit events are idempotent and leave no slot or timer behind", () => {
+    const { entry, req, res, url, options } = connectArgs();
+    connect(entry, req, res, url, options);
+    req.emit("error", new Error("ECONNRESET"));
+    req.emit("close");
+    res.emit("error", new Error("EPIPE"));
+    req.emit("close");
+    assert.equal(entry.clients.size, 0);
+    assert.equal(entry.heartbeats.size, 0);
+});
+
+// If the stream setup itself throws after the heartbeat exists (e.g. a socket
+// that dies while the first frames are written), connect must unwind: free the
+// slot, clear the interval, and rethrow so the caller still answers its generic
+// 500. Asserted with real timers: no interval created during connect survives.
+test("a throw during stream setup leaves no heartbeat timer running", () => {
+    const { entry, req, res, url, options } = connectArgs();
+    const live = new Set();
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    globalThis.setInterval = (...args) => {
+        const timer = realSet(...args);
+        live.add(timer);
+        return timer;
+    };
+    globalThis.clearInterval = (timer) => {
+        live.delete(timer);
+        return realClear(timer);
+    };
+    res.write = () => {
+        throw new Error("write after end");
+    };
+    try {
+        assert.throws(() => connect(entry, req, res, url, options), /write after end/);
+        assert.equal(entry.clients.size, 0, "the failed connect frees its slot");
+        assert.equal(entry.heartbeats.size, 0, "the failed connect registers no heartbeat");
+        assert.equal(live.size, 0, "no interval created by connect is still running");
+    } finally {
+        globalThis.setInterval = realSet;
+        globalThis.clearInterval = realClear;
+        for (const timer of live) realClear(timer);
+    }
+});

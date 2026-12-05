@@ -108,19 +108,12 @@ export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatM
         res.end(`SSE connection limit reached (${sseMaxConnections}); retry later\n`);
         return;
     }
-    res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-store",
-        Connection: "keep-alive",
-        // Issue #163 (4): normal drops (server restart, proxy blip)
-        // reconnect after a few seconds, not instantly.
-        "X-Accel-Buffering": "no",
-    });
-    res.write(`retry: ${sseRetryMs}\n\n: connected\n\n`);
-    entry.clients.add(res);
     // Issue #163 (3): one cleanup point for every exit path (client
     // close, reset, write failure). It frees the slot AND clears the
     // heartbeat, so a dead socket can never keep a timer running.
+    // Issue #360: idempotent by construction (delete + clearInterval
+    // of a live timer only), so firing on several exit events at once
+    // — e.g. a request 'error' immediately followed by 'close' — is safe.
     const dropClient = () => {
         entry.clients.delete(res);
         const timer = entry.heartbeats.get(res);
@@ -129,27 +122,52 @@ export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatM
             entry.heartbeats.delete(res);
         }
     };
-    // Issue #163 (2): periodic comment frame keeps intermediaries warm
-    // and detects dead clients: a write that throws means the socket
-    // is gone, so the slot is released immediately instead of waiting
-    // for the next broadcast to notice.
-    const heartbeat = setInterval(() => {
-        if (!entry.clients.has(res) || res.writableEnded) {
-            dropClient();
-            return;
-        }
-        try {
-            res.write(": ping\n\n");
-        } catch {
-            dropClient();
-        }
-    }, sseHeartbeatMs);
-    // Do not keep the process alive for the keep-alive alone.
-    heartbeat.unref?.();
-    entry.heartbeats.set(res, heartbeat);
+    // Issue #360: the listeners are bound BEFORE the heartbeat exists and
+    // the whole registration block is guarded, so no path can leave the
+    // interval running: if any step after writeHead throws (a broken pipe
+    // on the first frames, or a failed timer registration), dropClient
+    // releases the slot and clears the timer before the error propagates
+    // to the caller's generic 500 handler.
     req.on("close", dropClient);
+    // Issue #360: a request-side network error must drop the client too.
+    // Node normally emits 'close' afterwards, but relying on that ordering
+    // is exactly the leak this issue is about; dropClient is idempotent.
+    req.on("error", dropClient);
     // Issue #127: without an 'error' listener, a write to a socket that
     // closed asynchronously emits an unhandled 'error' event that can crash
     // the whole extension process. Unregister the dead client instead.
     res.on("error", dropClient);
+    try {
+        res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-store",
+            Connection: "keep-alive",
+            // Issue #163 (4): normal drops (server restart, proxy blip)
+            // reconnect after a few seconds, not instantly.
+            "X-Accel-Buffering": "no",
+        });
+        res.write(`retry: ${sseRetryMs}\n\n: connected\n\n`);
+        entry.clients.add(res);
+        // Issue #163 (2): periodic comment frame keeps intermediaries warm
+        // and detects dead clients: a write that throws means the socket
+        // is gone, so the slot is released immediately instead of waiting
+        // for the next broadcast to notice.
+        const heartbeat = setInterval(() => {
+            if (!entry.clients.has(res) || res.writableEnded) {
+                dropClient();
+                return;
+            }
+            try {
+                res.write(": ping\n\n");
+            } catch {
+                dropClient();
+            }
+        }, sseHeartbeatMs);
+        // Do not keep the process alive for the keep-alive alone.
+        heartbeat.unref?.();
+        entry.heartbeats.set(res, heartbeat);
+    } catch (error) {
+        dropClient();
+        throw error;
+    }
 }
