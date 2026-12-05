@@ -24,6 +24,7 @@ const routing = await import("../routing.mjs");
 const oldTs = () => (Date.now() - 999_999).toString(36); // claramente pasado
 const nowTs = () => Date.now().toString(36);
 const agedTs = (ms) => (Date.now() - ms).toString(36); // ts con `ms` de antigüedad
+const futureTs = (ms) => (Date.now() + ms).toString(36); // ts `ms` en el futuro
 
 // Directorio aislado por test: evita que el contador `removed` acumule ficheros
 // de otros casos y que el umbral 0 reborre tmp dejados a propósito más arriba.
@@ -100,6 +101,52 @@ test("suelo minimo: umbral 0 no recluye tmp en vuelo, si tmp pasados", async () 
     assert.ok(remaining.some((n) => n.startsWith("fresh.json.")), "tmp en vuelo no debe borrarse");
     assert.ok(remaining.some((n) => n.startsWith("ownfresh.json.")), "tmp propio no debe borrarse");
     assert.ok(!remaining.some((n) => n.startsWith("past.json.")), "tmp pasado el suelo si se recluye");
+    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+});
+
+// Issue #212: un ts futuro produce edad negativa (now - ts) y el tmp nunca
+// envejece, quedando como residuo permanente. Con un skew tolerado (5s), un ts
+// claramente futuro se trata como huerfano y se recluye tras el floor; un ts
+// dentro del skew se conserva (reloj del escritor ligeramente adelantado).
+test("#212 tmp con ts futuro (mas alla del skew) se reclama", async () => {
+    const dir = await scratchDir("future-orphan");
+    // Umbral bajo pero respetando el floor: el huerfano futuro debe reclamarse.
+    process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
+    await touch(dir, `future.json.999989.${futureTs(999_999)}.0.tmp`);
+    const { removed } = await routing.gcOrphanedTmpFiles(dir);
+    assert.equal(removed, 1, "el tmp con ts futuro debe reclamarse");
+    assert.deepEqual(await list(dir), []);
+    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+});
+
+test("#212 tmp con ts futuro tambien se reclama con el umbral por defecto", async () => {
+    const dir = await scratchDir("future-orphan-default");
+    // Sin override: umbral por defecto 120s. Antes del fix el ts futuro jamas
+    // envejecia; ahora debe reclamarse igualmente.
+    await touch(dir, `futuredef.json.999988.${futureTs(9_999_999)}.0.tmp`);
+    const { removed } = await routing.gcOrphanedTmpFiles(dir);
+    assert.equal(removed, 1);
+    assert.deepEqual(await list(dir), []);
+});
+
+test("#212 ts futuro dentro del skew NO se toca", async () => {
+    const dir = await scratchDir("future-skew");
+    process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
+    // +500ms: reloj del escritor ligeramente adelantado; se conserva como en vuelo.
+    await touch(dir, `skew.json.999987.${futureTs(500)}.0.tmp`);
+    const { removed } = await routing.gcOrphanedTmpFiles(dir);
+    assert.equal(removed, 0, "un ts dentro del skew no debe reclamarse");
+    assert.equal((await list(dir)).length, 1);
+    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+});
+
+test("#212 no regresion: ts viejo normal se reclama", async () => {
+    const dir = await scratchDir("future-normal");
+    process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
+    await touch(dir, `normal.json.999986.${agedTs(50_000)}.0.tmp`);
+    const { removed } = await routing.gcOrphanedTmpFiles(dir);
+    assert.equal(removed, 1);
+    assert.deepEqual(await list(dir), []);
     delete process.env.COPILOT_ROUTER_TMP_GC_MS;
 });
 

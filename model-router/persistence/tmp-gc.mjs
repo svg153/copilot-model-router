@@ -28,15 +28,17 @@ import { ROUTERS_DIR } from "./paths.mjs";
  *   in flight in this process;
  * - files from another pid are removed once their age reaches the threshold
  *   (strictly younger files are kept), so a concurrent write in a live process
- *   (which stamps a fresh timestamp) is safe. A dead process stops refreshing
- *   its timestamps, so its orphans age out.
+ *   (which stamps a fresh timestamp) is safe. A tmp's ts is stamped once when
+ *   writeAtomic creates the file and is never refreshed afterwards, so once its
+ *   writer is gone the orphan simply ages out on its own.
  *
  * The threshold defaults to 2 minutes (writeAtomic completes in milliseconds) and
  * is overridable via COPILOT_ROUTER_TMP_GC_MS for tests. Issue #193: any override
  * is clamped to a small floor (TMP_GC_MIN_AGE_MS) so a test threshold of 0 cannot
  * reclaim a foreign tmp being written in the same instant — the race flagged in
- * the PR #190 review. Reclaiming an in-flight tmp requires the writer to have
- * stopped refreshing it, which the floor guarantees is observed.
+ * the PR #190 review. Reclaiming an in-flight tmp requires the file to predate
+ * the floor, which the floor itself guarantees is observed (its creation-time ts
+ * lands inside the window).
  */
 const TMP_SUFFIX = ".tmp";
 const DEFAULT_TMP_MAX_AGE_MS = 120_000;
@@ -44,6 +46,13 @@ const DEFAULT_TMP_MAX_AGE_MS = 120_000;
 // even when COPILOT_ROUTER_TMP_GC_MS is configured lower. Protects a tmp another
 // live process is writing right now (its fresh ts lands inside this window).
 const TMP_GC_MIN_AGE_MS = 1_000;
+// Issue #212: tolerance for a foreign writer whose clock runs slightly ahead of
+// ours. A ts within this window of `now` is still treated as a fresh in-flight
+// write and kept. A ts clearly further in the future cannot come from a recent
+// writeAtomic (which stamps the ts once, at creation), so it signals a stale or
+// corrupted name: without this handling its age (now - ts) is negative and the
+// file would never reach the threshold, stranding it on disk forever.
+const TMP_GC_FUTURE_SKEW_MS = 5_000;
 
 function tmpMaxAgeMs() {
     const raw = Number(process.env.COPILOT_ROUTER_TMP_GC_MS);
@@ -90,7 +99,16 @@ export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
         const meta = parseTmpName(name);
         if (!meta) continue;
         if (meta.pid === process.pid) continue;
-        if (now - meta.ts < maxAge) continue;
+        // Issue #212: a future embedded ts made `now - meta.ts` negative, so the
+        // old age check kept the file forever. Absorb a small clock skew (a live
+        // writer slightly ahead of us) by keeping it, but a clearly-future ts
+        // cannot be a recent write (writeAtomic stamps the ts once at creation),
+        // so treat it as an orphan and reclaim it past the threshold.
+        if (meta.ts > now) {
+            if (meta.ts - now <= TMP_GC_FUTURE_SKEW_MS) continue;
+        } else if (now - meta.ts < maxAge) {
+            continue;
+        }
         // Issue #192: only count a file this pass actually reclaimed. A failed
         // unlink (a concurrent writer re-claimed the name, a transient Windows
         // lock, or a stray non-file matching the scheme) leaves the entry on
