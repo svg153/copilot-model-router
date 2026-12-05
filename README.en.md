@@ -417,6 +417,24 @@ the Actions UI, not only in the raw log. It is read-only: it never writes, commi
 purpose is to restore visibility of `release.yml`'s *post-push* gate, which since #270 is scoped to the version
 each run bumped and therefore no longer turns red on external drift on its own.
 
+Since issue #292 that degradation is no longer silent. Every rejection in
+`fetchVerifiedSnapshot` (the whole pair failing, an unreadable manifest, a manifest with no
+digest, a pin mismatch, a digest mismatch, a snapshot with no models) writes **one single**
+`console.warn` line naming the specific cause:
+
+```
+[model-router] Falling back to existing catalog (snapshot digest did not match the manifest)
+```
+
+The reason is also kept on the loader result (`fallbackReason`) and offered to the host
+through the optional `onFallback` hook, which the extension mirrors into the session log at
+`warning` level. `loadEnrichment` additionally reports `snapshotInfo`, describing the copy
+actually being served: `source`, `integrity`, `fallbackReason`, `sha256` (the digest of the
+bytes in use), `bytes`, `generatedAt`, `ageMs`, `ttlMs` and `expired`. `/catalog` returns it
+in the body as `catalog.snapshot`, next to the usual `no-store` headers, so a client can
+check integrity and age without inferring them. The happy path logs nothing and its
+behavior is unchanged.
+
 ### Vendor filter and model selection
 
 The **Comparative** tab has a filter bar that affects the six recommendation cards, the

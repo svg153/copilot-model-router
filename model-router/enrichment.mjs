@@ -274,6 +274,84 @@ async function readJson(file) {
 const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
 /**
+ * Issue #292: the reason a snapshot refresh was rejected.
+ *
+ * Until now every rejection in fetchVerifiedSnapshot was a bare `return null`: the
+ * panel silently kept the older catalog, so a catalog that stopped updating (a
+ * rewritten manifest, a stripped pin, a bad digest) looked exactly like a healthy
+ * one. Each rejection site now names its cause, which is what gets logged and what
+ * /catalog exposes as `snapshot.fallbackReason`.
+ */
+export const FALLBACK_REASONS = {
+    PAIR_FETCH_FAILED: "snapshot and manifest fetches both failed",
+    MANIFEST_FETCH_FAILED: "manifest fetch failed",
+    MANIFEST_PIN_MISMATCH: "manifest did not match the pinned digest",
+    MANIFEST_UNPARSEABLE: "manifest is not valid JSON",
+    MANIFEST_MISSING_DIGEST: "manifest declares no digest for the snapshot",
+    SNAPSHOT_FETCH_FAILED: "snapshot fetch failed",
+    SNAPSHOT_DIGEST_MISMATCH: "snapshot digest did not match the manifest",
+    SNAPSHOT_UNPARSEABLE: "snapshot is not valid JSON",
+    SNAPSHOT_WITHOUT_MODELS: "snapshot carries no usable models",
+};
+
+const fallbackMessage = (reason) =>
+    `[model-router] Falling back to existing catalog (${reason})`;
+
+/** Writes the warning line. Isolated so a caller that already logged is not doubled. */
+function warnFallback(reason) {
+    try {
+        console.warn(fallbackMessage(reason));
+    } catch {
+        // A host that replaced console.warn must not lose the snapshot.
+    }
+}
+
+/** Invokes the host hook, tolerating a throwing or rejecting one. */
+function notifyFallback(reason, onFallback) {
+    if (typeof onFallback !== "function") return;
+    try {
+        const result = onFallback({ reason, message: fallbackMessage(reason) });
+        if (result && typeof result.catch === "function") result.catch(() => {});
+    } catch {
+        // The hook is diagnostics, not part of the result.
+    }
+}
+
+/**
+ * Issue #292: makes a fallback transition visible. The warning always goes to
+ * console.warn (the channel the extension's other warnings use); `onFallback`, when
+ * supplied, additionally reports it to the host so it can mirror the event into the
+ * session log. Reporting must never break enrichment: the caller already holds a
+ * usable (if stale) snapshot, so a throwing console or hook — including one that
+ * returns a rejected promise — is swallowed here.
+ */
+function reportFallback(reason, onFallback) {
+    warnFallback(reason);
+    notifyFallback(reason, onFallback);
+}
+
+/** Rejection helper: report the cause, then hand the caller the null it expects. */
+function rejectFallback(reason, onFallback) {
+    reportFallback(reason, onFallback);
+    return null;
+}
+
+/**
+ * Reads a snapshot file together with the digest of its exact bytes, so the caller
+ * can report which snapshot is in use (issue #292). Returns null when the file is
+ * missing or unreadable, which is how a fresh machine reaches the bundled copy.
+ */
+async function readSnapshotFile(file) {
+    try {
+        const text = await readFile(file, "utf8");
+        const json = JSON.parse(text);
+        return { json, sha256: sha256Hex(text), bytes: Buffer.byteLength(text) };
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Issue #277: reads the build-time pinned SHA-256 of the integrity manifest from the
  * copy bundled inside the extension package. Returns the lowercase hex digest, or
  * null when no pin is present/valid (older package, or the pin file was stripped):
@@ -346,6 +424,11 @@ async function fetchText(url, timeoutMs, deadline = null) {
  * attacker who controls main can no longer rewrite both the manifest and the
  * snapshot to pass the check. When no pin is supplied the behavior is unchanged
  * (#218), which keeps the degraded path documented and crash-free.
+ *
+ * Issue #292: every rejection now names its cause. The transition is logged with
+ * console.warn and reported to the optional `onFallback` hook, so a caller that
+ * keeps a stale catalog can say why. The returned value is unchanged (the snapshot
+ * or null), which keeps the happy path silent and every existing caller intact.
  */
 export async function fetchVerifiedSnapshot({
     snapshotUrl = SNAPSHOT_URL,
@@ -354,6 +437,8 @@ export async function fetchVerifiedSnapshot({
     manifestPin = null,
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
+    onFallback = null,
+    onVerified = null,
 } = {}) {
     const deadline = new AbortController();
     // Ref'd on purpose: while the pair is outstanding there genuinely is work to
@@ -379,7 +464,14 @@ export async function fetchVerifiedSnapshot({
         clearTimeout(timer);
     }
 
-    if (!manifestText) return null;
+    if (!manifestText) {
+        return rejectFallback(
+            snapshotText === null
+                ? FALLBACK_REASONS.PAIR_FETCH_FAILED
+                : FALLBACK_REASONS.MANIFEST_FETCH_FAILED,
+            onFallback
+        );
+    }
 
     // Issue #277: when a pinned manifest digest is available, the fetched manifest
     // must hash to it before we trust anything it declares. Same trailing-newline
@@ -389,31 +481,45 @@ export async function fetchVerifiedSnapshot({
         const manifestDigest = sha256Hex(manifestText);
         const pinOk = manifestDigest === manifestPin
             || sha256Hex(manifestText.replace(/\n$/, "")) === manifestPin;
-        if (!pinOk) return null;
+        if (!pinOk) return rejectFallback(FALLBACK_REASONS.MANIFEST_PIN_MISMATCH, onFallback);
     }
 
     let manifest;
     try {
         manifest = JSON.parse(manifestText);
     } catch {
-        return null;
+        return rejectFallback(FALLBACK_REASONS.MANIFEST_UNPARSEABLE, onFallback);
     }
     const expected = manifest?.artifacts?.[manifestKey]?.sha256;
-    if (typeof expected !== "string" || !expected) return null;
+    if (typeof expected !== "string" || !expected) {
+        return rejectFallback(FALLBACK_REASONS.MANIFEST_MISSING_DIGEST, onFallback);
+    }
 
-    if (!snapshotText) return null;
+    if (!snapshotText) return rejectFallback(FALLBACK_REASONS.SNAPSHOT_FETCH_FAILED, onFallback);
     // build-data.mjs records the digest of the file as committed, which carries a
     // trailing newline; raw.githubusercontent serves those exact bytes, so we hash
     // the body as-is and accept a missing trailing newline for robustness.
     const digest = sha256Hex(snapshotText);
     const ok = digest === expected || sha256Hex(snapshotText.replace(/\n$/, "")) === expected;
-    if (!ok) return null;
+    if (!ok) return rejectFallback(FALLBACK_REASONS.SNAPSHOT_DIGEST_MISMATCH, onFallback);
 
     try {
         const parsed = JSON.parse(snapshotText);
-        return parsed?.models ? parsed : null;
+        if (parsed?.models) {
+            // Issue #292: hands the caller the digest the bytes were accepted on, so it
+            // can report the integrity of the snapshot in use without re-reading it.
+            if (typeof onVerified === "function") {
+                try {
+                    onVerified({ sha256: expected, bytes: Buffer.byteLength(snapshotText) });
+                } catch {
+                    // Diagnostics only: a throwing hook must not discard verified bytes.
+                }
+            }
+            return parsed;
+        }
+        return rejectFallback(FALLBACK_REASONS.SNAPSHOT_WITHOUT_MODELS, onFallback);
     } catch {
-        return null;
+        return rejectFallback(FALLBACK_REASONS.SNAPSHOT_UNPARSEABLE, onFallback);
     }
 }
 
@@ -444,6 +550,12 @@ function newest(candidates) {
  * Issue #277: unless `manifestPin` is passed explicitly, the bundled manifest pin is
  * read from the package and enforced (a fetched manifest that does not hash to it is
  * rejected). Passing `manifestPin: null` opts out, e.g. for a package with no pin.
+ *
+ * Issue #292: the fallback transition is made visible. `fetchVerifiedSnapshot` logs
+ * the specific cause, `fallbackReason` records it on the cached result, `onFallback`
+ * lets the host mirror it into its own log, and `snapshotInfo` describes the snapshot
+ * that is actually in use (source, integrity, byte digest, age against the TTL) so a
+ * consumer such as /catalog can report it instead of leaving it inferred.
  */
 export async function loadEnrichment({
     force = false,
@@ -453,22 +565,47 @@ export async function loadEnrichment({
     manifestPin = undefined,
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
+    onFallback = null,
 } = {}) {
     if (cache && !force) return cache;
 
-    const bundled = await readJson(SNAPSHOT_FILE);
-    const downloaded = cacheFile ? await readJson(cacheFile) : null;
+    const bundledFile = await readSnapshotFile(SNAPSHOT_FILE);
+    const downloadedFile = cacheFile ? await readSnapshotFile(cacheFile) : null;
+    const bundled = bundledFile?.json ?? null;
+    const downloaded = downloadedFile?.json ?? null;
     let snapshot = newest([bundled, downloaded]) ?? bundled;
+    // The digest of the bytes the snapshot came from, so `snapshotInfo.sha256` means
+    // "these exact bytes" and can be compared against the integrity manifest.
+    let snapshotFile = snapshot === bundled ? bundledFile : downloadedFile;
 
     let integrity = null;
+    let fallbackReason = null;
     const age = Date.now() - Date.parse(snapshot?.meta?.generatedAt ?? 0);
     if (force || !Number.isFinite(age) || age > SNAPSHOT_TTL_MS) {
         const pin = manifestPin === undefined ? await readPinnedManifestSha() : manifestPin;
-        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl, manifestPin: pin, timeoutMs, deadlineMs });
+        let verified = null;
+        const remote = await fetchVerifiedSnapshot({
+            snapshotUrl,
+            manifestUrl,
+            manifestPin: pin,
+            timeoutMs,
+            deadlineMs,
+            // fetchVerifiedSnapshot already wrote the warning line; this only records
+            // the cause on the result and forwards it to the host hook.
+            onFallback: (info) => {
+                fallbackReason = info.reason;
+                notifyFallback(info.reason, onFallback);
+            },
+            onVerified: (info) => {
+                verified = info;
+            },
+        });
         integrity = remote ? "verified" : "fallback";
         const better = newest([snapshot, remote]);
         if (better && better !== snapshot) {
             snapshot = better;
+            // The remote bytes were accepted because they hash to this digest.
+            snapshotFile = verified;
             if (cacheFile) {
                 try {
                     await mkdir(dirname(cacheFile), { recursive: true });
@@ -480,12 +617,32 @@ export async function loadEnrichment({
         }
     }
 
+    const source = snapshot && snapshot === bundled ? "bundled" : snapshot ? "downloaded" : "none";
+    const generatedAt = snapshot?.meta?.generatedAt ?? null;
+    const generatedAtMs = Date.parse(generatedAt ?? "");
+    const ageMs = Number.isFinite(generatedAtMs) ? Date.now() - generatedAtMs : null;
+
     cache = {
         index: buildIndex(snapshot),
         meta: snapshot?.meta ?? null,
         snapshot,
-        source: snapshot && snapshot === bundled ? "bundled" : snapshot ? "downloaded" : "none",
+        source,
         integrity,
+        fallbackReason,
+        snapshotInfo: {
+            source,
+            integrity,
+            fallbackReason,
+            sha256: snapshotFile?.sha256 ?? null,
+            bytes: snapshotFile?.bytes ?? null,
+            generatedAt,
+            ageMs,
+            ttlMs: SNAPSHOT_TTL_MS,
+            // True when the copy being served is older than the refresh budget. The
+            // fallback itself is reported by `integrity`, which is a different fact: a
+            // rejected refresh can still leave a fresh copy in place.
+            expired: ageMs !== null && ageMs > SNAPSHOT_TTL_MS,
+        },
     };
     return cache;
 }

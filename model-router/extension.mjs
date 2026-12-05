@@ -77,10 +77,19 @@ async function fetchCatalog(session, { refresh = false, providerLabels, refreshD
     }
 
     if (refreshData) resetEnrichmentCache();
+    // Issue #292: a snapshot that stopped refreshing is now a visible event.
+    // enrichment.mjs writes the console warning; this mirrors it into the extension
+    // log so the reason survives alongside the rest of the session diagnostics.
+    const onFallback = ({ message }) => session?.log?.(message, { level: "warning" });
     const enrichment = await loadEnrichment({
         force: refreshData,
         cacheFile: ENRICHMENT_CACHE_FILE,
+        onFallback,
     });
+
+    // Issue #292: which snapshot the panel is actually showing (source, integrity,
+    // digest, age), reported by /catalog instead of left to the reader's inference.
+    const snapshotInfo = enrichment.snapshotInfo ?? null;
 
     try {
         const modelList = await session.rpc.model.list({ skipCache: refresh || refreshData });
@@ -92,6 +101,7 @@ async function fetchCatalog(session, { refresh = false, providerLabels, refreshD
             fetchedAt: new Date().toISOString(),
             data: enrichment.meta,
             dataSource: enrichment.source,
+            snapshot: snapshotInfo,
         };
     } catch (error) {
         await session.log(
@@ -108,6 +118,7 @@ async function fetchCatalog(session, { refresh = false, providerLabels, refreshD
                 "The fallback catalog is display-only and cannot confirm availability.",
             data: enrichment.meta,
             dataSource: enrichment.source,
+            snapshot: snapshotInfo,
         };
     }
 

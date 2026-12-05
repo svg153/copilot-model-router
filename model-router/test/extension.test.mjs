@@ -32,6 +32,18 @@ const stubCatalog = {
     providers: [{ id: "custom", label: "Custom", models: [{ id: "custom/plan", label: "Plan" }] }],
     source: "fallback",
     fetchedAt: "2026-11-02T00:00:00.000Z",
+    // What enrichment.mjs reports about the snapshot behind the catalog (issue #292).
+    snapshot: {
+        source: "bundled",
+        integrity: "fallback",
+        fallbackReason: "manifest fetch failed",
+        sha256: "a".repeat(64),
+        bytes: 1234,
+        generatedAt: "2026-11-01T00:00:00.000Z",
+        ageMs: 86_400_000,
+        ttlMs: 604_800_000,
+        expired: false,
+    },
 };
 
 let entry;
@@ -60,6 +72,19 @@ test("GET /routing returns the persisted routing config", async () => {
     assert.equal(res.status, 200);
     const { routing } = await res.json();
     assert.equal(routing.roles.plan.model, "custom/plan");
+});
+
+// Issue #292: /catalog must expose which snapshot is behind the catalog (integrity digest
+// and age), so a stale or degraded catalog is visible to the caller. The server forwards
+// whatever the loader attached, and must keep answering with no-store.
+test("GET /catalog reports the snapshot metadata the loader provided", async () => {
+    const res = await fetch(`${base()}catalog`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const body = await res.json();
+    assert.deepEqual(body.catalog.snapshot, stubCatalog.snapshot);
+    assert.equal(body.catalog.snapshot.sha256, "a".repeat(64), "the digest identifies the snapshot in use");
+    assert.equal(body.catalog.snapshot.fallbackReason, "manifest fetch failed", "the cause of the degradation is visible");
 });
 
 test("POST /routing round-trips: save, read back, persist on disk, apply settings", async () => {

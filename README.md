@@ -430,6 +430,24 @@ nunca escribe, commitea, pushea ni abre PR. Su función es restaurar la visibili
 `release.yml`, que desde #270 va acotado a la versión que subió cada run y por eso ya no se pone rojo ante
 drift externo por sí solo.
 
+Desde la issue #292 esa degradación deja de ser silenciosa. Cada rechazo de
+`fetchVerifiedSnapshot` (fallo de la pareja, manifiesto ilegible, manifiesto sin digest,
+desajuste del pin, digest que no cuadra, instantánea sin modelos) escribe **una única**
+línea por `console.warn` con la causa concreta:
+
+```
+[model-router] Falling back to existing catalog (snapshot digest did not match the manifest)
+```
+
+El motivo también queda en el resultado del loader (`fallbackReason`) y se ofrece al host
+mediante el hook opcional `onFallback`, que la extensión replica en el log de sesión con
+nivel `warning`. Además `loadEnrichment` expone `snapshotInfo`, que describe la copia que
+se está sirviendo de verdad: `source`, `integrity`, `fallbackReason`, `sha256` (digest de
+los bytes en uso), `bytes`, `generatedAt`, `ageMs`, `ttlMs` y `expired`. `/catalog` lo
+devuelve en el cuerpo como `catalog.snapshot`, junto a las cabeceras `no-store` de siempre,
+para que un cliente pueda comprobar integridad y antigüedad sin adivinarlas. El camino
+feliz no emite ningún aviso y no cambia su comportamiento.
+
 ### Filtro por fabricante y selección de modelos
 
 La pestaña **Comparativa** tiene una barra de filtros que afecta a las seis tarjetas de
