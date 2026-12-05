@@ -390,6 +390,9 @@ async function doSaveRouter(originalName) {
       if (route.enforcement === "required") entry.enforcement = "required";
       return entry;
     });
+  // Issue #146: cuando este guardado renombra el router, el servidor necesita el
+  // nombre anterior para borrar el fichero previo en vez de dejarlo huérfano.
+  if (originalName && originalName !== name) doc.originalName = originalName;
   doc.baseRevision = routersRevision;
   try {
     var saved = await post("/routers/save", doc);

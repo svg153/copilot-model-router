@@ -34,6 +34,14 @@ export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "rou
 export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
 
 /**
+ * Sidecar that marks the last mutation as a rename (issue #146). Deliberately
+ * without the .json extension so readRouterFiles ignores it; undoRouters uses it
+ * to remove the file a rename created, which the backup swap alone cannot delete
+ * (the new name has no counterpart in the snapshot).
+ */
+const RENAME_MARKER = ".last-rename";
+
+/**
  * Writes data to `target` atomically via a uniquely named tmp file + rename.
  *
  * Issue #127: the old fixed "target + .tmp" suffix was shared by two concurrent
@@ -122,8 +130,12 @@ export async function routersRevision() {
  * the snapshot when it would be identical so a no-op write cannot clobber a
  * good backup (same lesson as backupRouting). Routers created after the
  * snapshot are not removed by an undo; that is the documented single-step limit.
+ * A rename marker belongs to the mutation that wrote it, so every new snapshot
+ * clears it first: a stale marker must never delete a file this snapshot did not
+ * create (issue #146).
  */
 async function snapshotRouters() {
+    await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
     const current = await readRouterFiles(ROUTERS_DIR);
     const backup = await readRouterFiles(ROUTERS_BAK_DIR);
     const same =
@@ -145,10 +157,16 @@ function routerConflictError(current, routers) {
     return error;
 }
 
-export async function saveRouter(doc, { baseRevision } = {}) {
+export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
     const router = normalizeRouterDoc(doc, models);
+    // Issue #146: a rename carries the previous name so the old file can be
+    // removed instead of orphaned. Validated with ROUTER_NAME_RE before any
+    // join/unlink: an invalid or traversal-shaped name is a 400, never a path.
+    const from = typeof originalName === "string" ? originalName.trim() : "";
+    const isRename = Boolean(from) && from !== router.name;
+    if (isRename && !ROUTER_NAME_RE.test(from)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
@@ -158,6 +176,13 @@ export async function saveRouter(doc, { baseRevision } = {}) {
     await mkdir(ROUTERS_DIR, { recursive: true });
     const target = join(ROUTERS_DIR, `${router.name}.json`);
     await writeAtomic(target, json);
+    if (isRename) {
+        // Drop the pre-rename file (absent is fine) and leave the marker so
+        // undoRouters can restore the old name and delete the new one in one step.
+        await unlink(join(ROUTERS_DIR, `${from}.json`)).catch(() => {});
+        await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), JSON.stringify({ from, to: router.name }), "utf8");
+    }
     return { router, revision: await routersRevision() };
 }
 
@@ -203,6 +228,25 @@ export async function undoRouters() {
         await writeAtomic(target, prevRaw);
         if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
         else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
+    }
+    // Issue #146: the file a rename created has no counterpart in the backup, so
+    // the swap above cannot remove it. The marker written at rename time says
+    // which file to drop; the marker itself is always consumed here, even when
+    // the undo then reports "no changes", so it can never go stale.
+    let marker = null;
+    try {
+        marker = JSON.parse(await readFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), "utf8"));
+    } catch {
+        /* no marker: the last mutation was a plain save or a delete */
+    }
+    await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
+    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+        try {
+            await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
+            changed = true;
+        } catch {
+            /* the renamed file is already gone: nothing to remove */
+        }
     }
     // Every backed-up file already matches the current state (the restored delete
     // is back, the rest were never touched): there is nothing to swap. Report it

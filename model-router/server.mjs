@@ -313,7 +313,7 @@ export async function startServer(deps) {
                 const body = await readBody(req);
                 let result;
                 if (url.pathname === "/routers/save") {
-                    result = await saveRouter(body, { baseRevision: body.baseRevision });
+                    result = await saveRouter(body, { baseRevision: body.baseRevision, originalName: body.originalName });
                 } else if (url.pathname === "/routers/delete") {
                     result = await deleteRouter(body?.name, { baseRevision: body.baseRevision });
                 } else if (url.pathname === "/routers/undo") {

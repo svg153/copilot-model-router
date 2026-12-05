@@ -517,11 +517,28 @@ Los dos endpoints de deshacer comparten semántica (issue #141): `POST /undo`
 coincide con el estado actual (no-op), en lugar de devolver un `200` en silencio sin
 haber cambiado nada. El canvas muestra ese aviso en rojo y no marca un éxito falso.
 
+Renombrar un router existente (`POST /routers/save` con `originalName`, issue
+#146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
+validan con el mismo regex que cualquier guardado antes de cualquier
+`join`/`unlink`, y el deshacer del renombrado restaura el nombre viejo y
+elimina el nuevo en el mismo paso. El servidor deja un sidecar `.last-rename`
+(sin extensión `.json`, así que invisible para el listado) en `routers.bak/`;
+un snapshot posterior lo limpia, de modo que nunca borra un fichero que él no
+creó.
+
 EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
 (`routing.json`) and `POST /routers/undo` (`routers/`) reply `400` with a readable
 `ClientError` message both when there is no previous copy and when the copy already
 matches the current state (a no-op), instead of silently returning `200` with nothing
 changed. The canvas shows that notice in red and never reports a false success.
+
+EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
+#146) removes the previous file instead of leaving it orphaned: both names are
+validated with the same regex as any save before any `join`/`unlink`, and undoing
+the rename restores the old name and deletes the new one in the same step. The
+server leaves a `.last-rename` sidecar (no `.json` extension, so invisible to the
+listing) in `routers.bak/`; a later snapshot clears it, so it can never delete a
+file it did not create.
 
 El parser tolera un BOM UTF-8 inicial (`\uFEFF`). No es un detalle menor: `JSON.parse`
 lo rechaza, y hay editores y herramientas de Windows que lo añaden sin avisar. Sin esa
