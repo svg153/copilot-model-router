@@ -19,9 +19,14 @@ const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
 const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
 const { CLIENT_GUIDE } = await import("../renderer/client-guide.mjs");
 const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
+const { CLIENT_MODAL } = await import("../renderer/client-modal.mjs");
+const { CLIENT_SSE } = await import("../renderer/client-sse.mjs");
 const { FIXTURE } = await import("./fixtures/renderer-state.mjs");
 
-// Same order as the CLIENT join inside renderer/index.mjs.
+// Same order as the CLIENT join inside renderer/index.mjs. Issue #336: the
+// modal and SSE units were extracted out of client-actions.mjs but are still
+// embedded through it, so they are listed after it (their first lines appear
+// inside the actions section of the rendered document).
 const CLIENT_MODULES = {
     "client-core": CLIENT_CORE,
     "client-routing": CLIENT_ROUTING,
@@ -31,6 +36,8 @@ const CLIENT_MODULES = {
     "client-scene": CLIENT_SCENE,
     "client-guide": CLIENT_GUIDE,
     "client-actions": CLIENT_ACTIONS,
+    "client-modal": CLIENT_MODAL,
+    "client-sse": CLIENT_SSE,
 };
 
 function firstLine(src) {

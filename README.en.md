@@ -815,7 +815,7 @@ Its protections:
   `text/event-stream`, and its body never echoes what was sent) and **does not consume any
   of the 4 slots**. Before #197 any loopback process could park 4 idle streams and leave the
   canvas on a permanent 503, made worse by the ~60 s *backoff* introduced in #177. The
-  renderer (`client-actions.mjs`) builds the URL with `sseUrl()`, i.e.
+  renderer (`client-sse.mjs`) builds the URL with `sseUrl()`, i.e.
   `/events?token=<BOOT.routerToken>`, and keeps it on *backoff* reconnects too. The token is
   never logged: the server log formatter (`formatErrorForLog` → `redactToken`) replaces
   `?token=...` and `&token=...` with `token=<redacted>` in the name, message and stack, so a
@@ -829,7 +829,7 @@ Its protections:
   error (the source goes CLOSED, the body is never parsed and there is no automatic
   reconnect), so a rejected tab opened with a bare `new EventSource("/events")` (no token,
   no *backoff*) stayed **dead forever**. Now the server only signals "try again later" with
-  the 503, and the backoff lives in the client (`client-actions.mjs`): exponential retries
+  the 503, and the backoff lives in the client (`client-sse.mjs`): exponential retries
   (1 s, 2 s, 4 s… capped at ~60 s) that reset after a successful open. On a normal connection
   the stream still opens with `retry: 3000` (a calm reconnect after a restart or proxy
   blip). Each stream sends a `: ping` heartbeat comment every ~20 s (ignored by SSE clients;

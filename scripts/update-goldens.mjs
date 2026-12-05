@@ -50,6 +50,8 @@ export const GOLDENS = [
     { file: "client-scene.js", module: "model-router/renderer/client-scene.mjs", export: "CLIENT_SCENE" },
     { file: "client-guide.js", module: "model-router/renderer/client-guide.mjs", export: "CLIENT_GUIDE" },
     { file: "client-actions.js", module: "model-router/renderer/client-actions.mjs", export: "CLIENT_ACTIONS" },
+    { file: "client-modal.js", module: "model-router/renderer/client-modal.mjs", export: "CLIENT_MODAL" },
+    { file: "client-sse.js", module: "model-router/renderer/client-sse.mjs", export: "CLIENT_SSE" },
 ];
 
 const MODES = ["update", "check", "dry-run"];

@@ -170,8 +170,8 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   por `token=<redacted>` en nombre, mensaje y stack, de modo que una URL con
   credenciales citada por un error no acaba en el registro
   (`model-router/server.mjs:197-224`). El lado cliente lo envía como header
-  `X-Router-Token` en los `POST` (`model-router/renderer/client-actions.mjs:7`) y
-  como `?token=` en `sseUrl()` (`model-router/renderer/client-actions.mjs:533`),
+  `X-Router-Token` en los `POST` (`model-router/renderer/client-actions.mjs:16`) y
+  como `?token=` en `sseUrl()` (`model-router/renderer/client-sse.mjs:23`),
   leído de `ROUTER_TOKEN = BOOT.routerToken`
   (`model-router/renderer/client-core.mjs:18`).
 - EN: The renderer reads it once from the page's `BOOT` object and keeps it in a
@@ -180,8 +180,8 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   `token=<redacted>` in name, message and stack, so a credentialed URL quoted by an
   error cannot land in the machine-local log (`model-router/server.mjs:197-224`). The
   client sends it as the `X-Router-Token` header on `POST`s
-  (`model-router/renderer/client-actions.mjs:7`) and as `?token=` in `sseUrl()`
-  (`model-router/renderer/client-actions.mjs:533`), sourced from
+  (`model-router/renderer/client-actions.mjs:16`) and as `?token=` in `sseUrl()`
+  (`model-router/renderer/client-sse.mjs:23`), sourced from
   `ROUTER_TOKEN = BOOT.routerToken` (`model-router/renderer/client-core.mjs:18`).
 
 ## 7. Compromised upstream / poisoned data in `refresh-data` / Upstream comprometido y datos envenenados en `refresh-data`

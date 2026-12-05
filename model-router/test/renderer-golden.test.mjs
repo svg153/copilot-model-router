@@ -36,6 +36,8 @@ const RENDERER_MODULE_GOLDENS = [
     { spec: "../renderer/client-scene.mjs", export: "CLIENT_SCENE", golden: "client-scene.js" },
     { spec: "../renderer/client-guide.mjs", export: "CLIENT_GUIDE", golden: "client-guide.js" },
     { spec: "../renderer/client-actions.mjs", export: "CLIENT_ACTIONS", golden: "client-actions.js" },
+    { spec: "../renderer/client-modal.mjs", export: "CLIENT_MODAL", golden: "client-modal.js" },
+    { spec: "../renderer/client-sse.mjs", export: "CLIENT_SSE", golden: "client-sse.js" },
 ];
 
 for (const { spec, export: exportName, golden: goldenName } of RENDERER_MODULE_GOLDENS) {

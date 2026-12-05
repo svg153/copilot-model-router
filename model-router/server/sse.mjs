@@ -30,7 +30,7 @@ export const SSE_HEARTBEAT_MS = 20_000;
 // goes CLOSED, the body is never parsed and there is no automatic reconnect —
 // so the old "429 + retry: 30000" frame was misleading: a rejected tab (bare
 // `new EventSource("/events")`, no onerror) stayed dead forever. Backoff now
-// lives entirely in the client (client-actions.mjs): exponential with a ~60s
+// lives entirely in the client (client-sse.mjs): exponential with a ~60s
 // cap, reset on a successful open. The server just signals "try again later".
 export const SSE_RETRY_MS = 3_000;
 
@@ -76,7 +76,7 @@ export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatM
     req.setTimeout(0);
     // Issue #197: SSE admission is gated on the same per-instance token
     // the POST mutations use. EventSource cannot send custom headers, so
-    // the canvas passes it as ?token=… (client-actions.mjs); the compare
+    // the canvas passes it as ?token=… (client-sse.mjs); the compare
     // reuses tokenMatches, i.e. the same constant-time hashing as the
     // header check. This runs BEFORE the slot bookkeeping below, so an
     // unauthenticated connection can never occupy one of the
@@ -97,7 +97,7 @@ export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatM
         // fatal to EventSource (the source goes CLOSED, the body is not
         // parsed, no auto-reconnect), so this MUST NOT be an event
         // stream and MUST NOT carry a `retry:` hint: the client owns
-        // the backoff (client-actions.mjs, exponential, ~60s cap). The
+        // the backoff (client-sse.mjs, exponential, ~60s cap). The
         // reply is a plain 503 with no-store and no CORS headers, and
         // leaves the already-connected clients untouched.
         res.writeHead(503, {

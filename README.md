@@ -921,7 +921,7 @@ Sus protecciones:
   cuerpo no devuelve el valor recibido) y **no consume ninguna de las 4 plazas**.
   Antes de #197 cualquier proceso loopback podía abrir 4 streams inactivos y dejar el
   canvas con un 503 permanente, agravado por el *backoff* de ~60 s introducido en
-  #177. El renderer (`client-actions.mjs`) compone la URL con `sseUrl()`, es decir
+  #177. El renderer (`client-sse.mjs`) compone la URL con `sseUrl()`, es decir
   `/events?token=<BOOT.routerToken>`, y lo conserva también en las reconexiones con
   *backoff*. El token nunca se registra: el formateador de logs del servidor
   (`formatErrorForLog` → `redactToken`) sustituye `?token=...` y `&token=...` por
@@ -935,7 +935,7 @@ Sus protecciones:
   **403** (no-store, no CORS, not a `text/event-stream`, and its body never echoes
   what was sent) and **does not consume any of the 4 slots**. Before #197 any loopback
   process could park 4 idle streams and leave the canvas on a permanent 503, made
-  worse by the ~60 s *backoff* introduced in #177. The renderer (`client-actions.mjs`)
+  worse by the ~60 s *backoff* introduced in #177. The renderer (`client-sse.mjs`)
   builds the URL with `sseUrl()`, i.e. `/events?token=<BOOT.routerToken>`, and keeps it
   on *backoff* reconnects too. The token is never logged: the server log formatter
   (`formatErrorForLog` → `redactToken`) replaces `?token=...` and `&token=...` with
@@ -953,7 +953,7 @@ Sus protecciones:
   reconexión automática), así que una pestaña rechazada con un
   `new EventSource("/events")` pelado (sin token y sin *backoff*) se quedaba **muerta para siempre**. Ahora el
   servidor se limita a señalar "vuelve más tarde" con el 503, y el *backoff*
-  vive en el cliente (`client-actions.mjs`): reintento exponencial (1 s, 2 s, 4 s…
+  vive en el cliente (`client-sse.mjs`): reintento exponencial (1 s, 2 s, 4 s…
   con tope ~60 s) que se reinicia tras una apertura correcta. En la conexión
   normal el stream sí abre con `retry: 3000` (reconexión tranquila tras una caída
   por reinicio o proxy). Cada stream emite un comentario de heartbeat `: ping`
@@ -972,7 +972,7 @@ Sus protecciones:
   never parsed and there is no automatic reconnect), so a rejected tab opened with
   a bare `new EventSource("/events")` (no token, no *backoff*) stayed **dead forever**. Now the server only
   signals "try again later" with the 503, and the backoff lives in the client
-  (`client-actions.mjs): exponential retries (1s, 2s, 4s… capped at ~60s) that
+  (`client-sse.mjs): exponential retries (1s, 2s, 4s… capped at ~60s) that
   reset after a successful open. On a normal connection the stream still opens
   with `retry: 3000` (a calm reconnect after a restart or proxy blip). Each stream
   sends a `: ping` heartbeat comment every ~20 s (ignored by SSE clients; keeps
