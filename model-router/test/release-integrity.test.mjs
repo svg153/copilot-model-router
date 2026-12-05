@@ -39,6 +39,30 @@ test("extractReleaseVersions ignores the changelog docs commit", { skip: REPO_ON
     assert.deepEqual(extractReleaseVersions(["docs: update CHANGELOG for v1.0.99 [skip ci]"]), []);
 });
 
+test("extractRolledBackVersions reads the git revert subject (issue #211)", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRolledBackVersions } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(
+        extractRolledBackVersions([
+            'Revert "chore(release): v1.0.2 [skip ci]"',
+            "chore(release): v1.0.2 [skip ci]",
+            "chore(release): v1.0.1 [skip ci]",
+        ]),
+        ["1.0.2"],
+        "a reverted bump is reported once, and the bump itself is not a rollback",
+    );
+});
+
+test("extractRolledBackVersions ignores reverts of non-release commits", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractRolledBackVersions } = await import("../../scripts/check-release-integrity.mjs");
+    assert.deepEqual(
+        extractRolledBackVersions([
+            'Revert "fix: broken router apply (#212)"',
+            "fix: broken router apply (#212)",
+        ]),
+        [],
+    );
+});
+
 test("parseChangelogVersions reads the bare versions from ## headings", { skip: REPO_ONLY_SKIP }, async () => {
     const { parseChangelogVersions } = await import("../../scripts/check-release-integrity.mjs");
     const fixture = [
@@ -99,17 +123,24 @@ function gitFixture(cwd, args) {
     return r.stdout;
 }
 
-function makeReleaseRepo(dir, { versions, tagged, sections }) {
+function makeReleaseRepo(dir, { versions, tagged, sections, reverted = [] }) {
     gitFixture(dir, ["-c", "init.defaultBranch=main", "init", "-q"]);
     gitFixture(dir, ["config", "user.email", "test@example.com"]);
     gitFixture(dir, ["config", "user.name", "Test"]);
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ version: versions[versions.length - 1] }, null, 2) + "\n");
+    // Base commit first: the release commits must never be the root commit, or a
+    // simulated `git revert` below would have nothing to restore.
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.0" }, null, 2) + "\n");
     gitFixture(dir, ["add", "package.json"]);
+    gitFixture(dir, ["commit", "-q", "-m", "initial"]);
     for (const v of versions) {
         writeFileSync(join(dir, "package.json"), JSON.stringify({ version: v }, null, 2) + "\n");
         gitFixture(dir, ["add", "package.json"]);
         gitFixture(dir, ["commit", "-q", "-m", `chore(release): v${v} [skip ci]`]);
         if (tagged.includes(v)) gitFixture(dir, ["tag", `v${v}`]);
+        // Issue #211 rollback: `git revert` restores the previous version and writes
+        // the 'Revert "chore(release): vX.Y.Z [skip ci]"' subject, while the original
+        // bump commit stays in history (no history rewrite on main).
+        if (reverted.includes(v)) gitFixture(dir, ["revert", "--no-edit", "HEAD"]);
     }
     const body = ["# Changelog", ""];
     for (const v of sections) body.push(`## [${v}] - 2026-12-05`, "", "- x", "");
@@ -142,6 +173,43 @@ test("CLI exits 1 and names the version when a tag is missing", { skip: REPO_ONL
         assert.match(run.stderr, /DRIFT/);
         assert.match(run.stderr, /1\.0\.2/);
         assert.match(run.stderr, /falta tag v1\.0\.2/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// Acceptance criterion 3 of issue #211: the workflow's rollback must leave main in
+// a state the gate accepts. Simulated end to end with a real `git revert` — a bump
+// commit with no tag and no CHANGELOG section, undone by a revert commit.
+test("CLI exits 0 after a simulated rollback (bump reverted, tag deleted, no section)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+            reverted: ["1.0.2"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        // The rollback also restored the version the bump commit had written.
+        const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+        assert.equal(pkg.version, "1.0.1", "git revert must put the pre-bump version back on main");
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI still fails an un-reverted phantom release (no blanket rollback exemption)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"], tagged: ["1.0.1"], sections: ["1.0.1"],
+        });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /falta tag v1\.0\.2/);
+        assert.match(run.stderr, /falta sección \[1\.0\.2\]/);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

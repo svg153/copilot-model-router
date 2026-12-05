@@ -484,6 +484,16 @@ añade automáticamente la sección de cada release nuevo con un commit a `main`
 automatically: after every release, `release.yml` prepends the new section and commits
 it to `main` with a `[skip ci]` message so CI is not retriggered.
 
+Si un paso posterior al bump falla, la misma workflow revierte la release entera:
+borra tag y release y **revierte el commit de bump con `git revert`** — nunca
+reescribiendo la historia de `main` — para que no quede drift entre `package.json`,
+las tags y CHANGELOG (issue #211).
+
+*EN:* If a post-bump step fails, the workflow rolls the whole release back: it deletes
+the tag/release and **reverts the bump commit with `git revert`** — never by rewriting
+`main`'s history — so no drift is left between `package.json`, the tags and CHANGELOG
+(issue #211).
+
 ## Uso
 
 Abre el panel **Model Router** desde el canvas, cambia lo que quieras y pulsa

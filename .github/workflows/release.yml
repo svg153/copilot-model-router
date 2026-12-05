@@ -138,19 +138,75 @@ jobs:
           echo "::error::CHANGELOG update push failed after 3 attempts (release v${NEXT} itself is published)"
           exit 1
 
-      - name: Undo orphan tag on failure
-        # Issue #195 atomicity safety net: the bump commit and its tag now go out
-        # together, so this only fires if a LATER step failed after the tag was
-        # pushed (e.g. gh release create errored, leaving a tag with no release).
-        # Remove the dangling tag (and the release, if it exists) so main never
-        # keeps a half-published release the integrity gate would flag. It is
-        # best-effort: any single delete failing must not mask the real error.
+      - name: Undo orphan tag and bump commit on failure
+        # Issue #195 atomicity safety net, completed by issue #211: the bump commit
+        # and its tag go out together, so this only fires if a LATER step failed
+        # after the tag was pushed (zip step blew up, gh release create errored, the
+        # CHANGELOG push was rejected 3 times...). Undo the release completely: the
+        # tag/release AND the bump commit. Deleting only the tag used to leave a
+        # "chore(release): vX.Y.Z" commit on main with no tag and no CHANGELOG
+        # section — exactly the missingTag + missingChangelog drift that
+        # scripts/check-release-integrity.mjs fails on, auto-fabricated by the
+        # rollback itself.
+        # The commit is undone with `git revert` (a new commit), never by a
+        # force-push: rewriting main's history is prohibited by design — anyone who
+        # already fetched the failed release would break, and a non-fast-forward
+        # push to main is rejected anyway.
+        # Ref deletions stay best-effort (a failed delete must not mask the real
+        # error), but a bump commit left on main is reported loudly and fails.
+        # The revert commit message quotes the original subject, so it carries
+        # [skip ci] and does not retrigger test.yml — same intent as the CHANGELOG
+        # commit above.
         if: ${{ failure() && steps.bump.outcome == 'success' && steps.bump.outputs.version != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT: ${{ steps.bump.outputs.version }}
         run: |
-          echo "Post-bump step failed — removing tag/release v${NEXT} to avoid orphaned drift"
+          echo "Post-bump step failed — rolling back release v${NEXT}: tag, release and bump commit"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Resolve the bump commit BEFORE deleting any ref: the annotated tag the
+          # bump step pushed points straight at it. If the local tag is somehow gone,
+          # fall back to finding it by subject on main.
+          BUMP_SHA="$(git rev-parse --verify -q "v${NEXT}^{commit}" || true)"
+          if [ -z "$BUMP_SHA" ]; then
+            git fetch origin main
+            BUMP_SHA="$(git log -n1 --fixed-strings --pretty=%H --grep="chore(release): v${NEXT} [skip ci]" origin/main || true)"
+          fi
           gh release delete "v${NEXT}" --yes --cleanup-tag || true
           git push origin :refs/tags/"v${NEXT}" || true
-          echo "::warning::release v${NEXT} was rolled back (tag removed) because a post-bump step failed; re-run this workflow to retry"
+          git tag -d "v${NEXT}" >/dev/null 2>&1 || true
+          if [ -z "$BUMP_SHA" ]; then
+            echo "::error::tag v${NEXT} was removed but no bump commit for it was found on main — inspect the release state manually"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            # Defensive: the bump step only exits 0 after a successful push, so the
+            # commit is on main. If it somehow is not, there is no drift to undo and
+            # reverting it would inject an unrelated change.
+            if ! git merge-base --is-ancestor "$BUMP_SHA" origin/main; then
+              echo "::warning::bump commit ${BUMP_SHA} (v${NEXT}) is not on main — tag removed, nothing to revert"
+              exit 0
+            fi
+            if git log --no-merges --pretty=%s origin/main | grep -q "^Revert \"chore(release): v${NEXT}"; then
+              echo "Bump commit for v${NEXT} is already reverted on main — nothing to do"
+              exit 0
+            fi
+            if ! git revert --no-edit "$BUMP_SHA"; then
+              git revert --abort || true
+              echo "::error::git revert of ${BUMP_SHA} (v${NEXT}) conflicted — revert the bump commit on main manually"
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              echo "Rolled back v${NEXT}: tag deleted and bump commit reverted on main"
+              break
+            fi
+            echo "Push rejected — main advanced (attempt $attempt/3), retrying"
+            if [ "$attempt" = 3 ]; then
+              echo "::error::bump-commit rollback push failed after 3 attempts (tag v${NEXT} removed; main still carries the bump)"
+              exit 1
+            fi
+          done
+          echo "::warning::release v${NEXT} was rolled back (tag deleted, bump commit reverted) because a post-bump step failed; re-run this workflow to retry the release"

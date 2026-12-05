@@ -14,6 +14,11 @@
 // Any mismatch (a "phantom release") is reported and makes the script exit 1, so
 // CI fails loudly instead of shipping an inconsistent history.
 //
+// Rolled-back releases are not drift (issue #211): when a post-bump step fails,
+// release.yml deletes the tag AND reverts the bump commit with `git revert`, so
+// the original subject stays in main's history on purpose. A version whose
+// `Revert "chore(release): ..."` commit is present is exempted automatically.
+//
 // Known-drift baseline: `1.0.33` is explicitly exempted because, after the
 // backfill in CHANGELOG.md, it is a documented historical anomaly that must not
 // be "repaired" by faking a tag/release. The exemption is part of the gate's
@@ -49,11 +54,30 @@ export const KNOWN_DRIFT = {
         "CHANGELOG.md ## [1.0.33]. See issue #195.",
 };
 
+// A release the workflow rolled back (issue #211) keeps its bump commit in
+// history: the rollback reverts it with a NEW commit instead of rewriting main.
+// The revert commit's default subject quotes the original one, so it marks the
+// version as deliberately undone — requiring a tag and a CHANGELOG section for
+// it would be wrong, that release must not exist. Only the exact
+// `Revert "chore(release): ..."` shape produced by `git revert --no-edit` counts,
+// so a revert of the revert (release re-landed) is not exempted.
+const ROLLBACK_SUBJECT = /^Revert\s+"chore\(release\):\s+v(\d+\.\d+\.\d+)/;
+
 /** Extract unique release versions from an array of commit subjects. */
 export function extractReleaseVersions(subjects) {
     const out = new Set();
     for (const line of subjects) {
         const m = String(line).match(RELEASE_SUBJECT);
+        if (m) out.add(m[1]);
+    }
+    return [...out];
+}
+
+/** Extract the versions whose bump commit was reverted (rolled-back releases). */
+export function extractRolledBackVersions(subjects) {
+    const out = new Set();
+    for (const line of subjects) {
+        const m = String(line).match(ROLLBACK_SUBJECT);
         if (m) out.add(m[1]);
     }
     return [...out];
@@ -109,10 +133,18 @@ function readTagVersions(repoRoot) {
  */
 export function runIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG, extraAllow = [] } = {}) {
     const changelogText = readFileSync(changelogPath, "utf8");
-    const releaseVersions = extractReleaseVersions(readReleaseSubjects(repoRoot));
+    const subjects = readReleaseSubjects(repoRoot);
+    const releaseVersions = extractReleaseVersions(subjects);
     const tagVersions = readTagVersions(repoRoot);
     const changelogVersions = parseChangelogVersions(changelogText);
     const exempt = { ...KNOWN_DRIFT };
+    // Rolled-back releases (issue #211): the bump commit is still in history, but
+    // the workflow deleted its tag on purpose, so it is not drift. A version that
+    // was rolled back and later released for real also passes (no requirement to
+    // violate), it just stops being double-checked here.
+    for (const v of extractRolledBackVersions(subjects)) {
+        exempt[v] = "bump commit reverted by the release rollback (issue #211)";
+    }
     for (const v of extraAllow) if (v) exempt[v] = "(allowed via --allow-drift)";
     const findings = findDrift(releaseVersions, tagVersions, changelogVersions, exempt);
     return { findings, checked: releaseVersions.length, exempted: Object.keys(exempt) };
