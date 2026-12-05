@@ -386,20 +386,34 @@ test('#218 loadEnrichment uses the remote when the SHA verifies', async () => {
 // Fetch handler that resolves with `payloadText` after `ms` milliseconds (Infinity:
 // only the abort signal can settle it) and rejects when the request's signal
 // aborts, which is how a real aborted fetch behaves.
+//
+// The handle it waits on is deliberately ref'd: node:test on Node 20/22 fails a
+// pending test as soon as the event loop has no ref'd resource left to wait for
+// ("Promise resolution is still pending but the event loop has already resolved"),
+// so a mock that settles on an abort or after a delay keeps the loop alive itself
+// instead of relying on the code under test to do it.
 function delayedFetch(payloadText, ms) {
     return (url, opts) =>
         new Promise((resolve, reject) => {
-            const abort = () =>
-                reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+            const aborted = () =>
+                Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+            let timer = null;
+            const keepAlive = setInterval(() => {}, 50);
+            const settle = (fn, arg) => {
+                clearInterval(keepAlive);
+                if (timer !== null) clearTimeout(timer);
+                fn(arg);
+            };
             const signal = opts && opts.signal;
-            if (signal && signal.aborted) {
-                abort();
-                return;
+            if (signal) {
+                signal.addEventListener('abort', () => settle(reject, aborted()), { once: true });
+                if (signal.aborted) {
+                    settle(reject, aborted());
+                    return;
+                }
             }
-            if (signal) signal.addEventListener('abort', abort, { once: true });
             if (Number.isFinite(ms)) {
-                const timer = setTimeout(() => resolve(jsonResponse(payloadText)), ms);
-                timer.unref?.();
+                timer = setTimeout(() => settle(resolve, jsonResponse(payloadText)), ms);
             }
         });
 }

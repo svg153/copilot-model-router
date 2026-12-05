@@ -321,9 +321,11 @@ export async function fetchVerifiedSnapshot({
     deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
 } = {}) {
     const deadline = new AbortController();
+    // Ref'd on purpose: while the pair is outstanding there genuinely is work to
+    // wait for, and the timer is cleared in the finally below as soon as both
+    // requests settle. An unref'd timer would let a short-lived process exit while
+    // the fetches are still in flight.
     const timer = setTimeout(() => deadline.abort(new Error("snapshot fetch deadline")), deadlineMs);
-    // The deadline must never hold the event loop open on its own.
-    timer.unref?.();
     let manifestText;
     let snapshotText;
     try {
