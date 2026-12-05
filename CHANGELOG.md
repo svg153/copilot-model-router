@@ -8,6 +8,26 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.51] - 2026-12-05
+
+- test: adversarial fuzz for router name validation + reserved-name guard ([#172](https://github.com/svg153/copilot-model-router/pull/172))
+
+## [1.0.50] - 2026-12-05
+
+- feat: optional fsync in writeAtomic before rename (COPILOT_ROUTER_FSYNC) ([#170](https://github.com/svg153/copilot-model-router/pull/170))
+
+## [1.0.49] - 2026-12-05
+
+- feat: SSE connection limit, heartbeat and cleanup hardening ([#169](https://github.com/svg153/copilot-model-router/pull/169))
+
+## [1.0.48] - 2026-12-05
+
+- deps: bump actions/setup-node from 4 to 7 ([#153](https://github.com/svg153/copilot-model-router/pull/153))
+- deps: bump peter-evans/create-pull-request from 8.1.1 to 8.1.3 ([#154](https://github.com/svg153/copilot-model-router/pull/154))
+- deps: bump actions/checkout from 4 to 7 ([#155](https://github.com/svg153/copilot-model-router/pull/155))
+- ci: run e2e and e2e:renderer on Windows matrix ([#168](https://github.com/svg153/copilot-model-router/pull/168))
+- chore: refresh model data snapshot ([#152](https://github.com/svg153/copilot-model-router/pull/152))
+
 ## [1.0.47] - 2026-12-05
 
 - test: e2e renderer flows — CLIENT_ROUTERS vs real loopback server ([#159](https://github.com/svg153/copilot-model-router/pull/159))
