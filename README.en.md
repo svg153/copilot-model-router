@@ -555,9 +555,15 @@ enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
 `.github/workflows/test.yml` gates every PR with it. There is deliberately no
 formatter: `npm run lint` never complains about style.
 After an intentional, reviewed renderer change, regenerate the pinned golden
-HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
-gets its own `__golden__/client-*.js` pin, and the suite fails if a client
-module is added without one or if `regen-golden.mjs` stops regenerating it.
+HTML with `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`,
+issue #261). Each `renderer/client-*.mjs` module gets its own
+`__golden__/client-*.js` pin, and the suite fails if a client module is added
+without one or if `update-goldens.mjs` stops regenerating it. Rewriting a golden
+is always a deliberate act: without `--yes` (or `UPDATE_GOLDENS=1`) the script
+exits 1 and writes nothing, `npm run goldens:check` only reports drift, and
+`.github/workflows/test.yml` runs that check — so a plain `npm test` still fails
+on drift instead of healing it. `npm run regen-golden` survives only as a
+deprecated alias that forwards to the same guarded script.
 
 Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
 ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
