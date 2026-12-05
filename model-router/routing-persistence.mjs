@@ -11,7 +11,7 @@ import {
     ClientError,
     COPILOT_HOME,
     DEFAULT_ROUTING,
-    ROUTER_NAME_RE,
+    isSafeRouterName,
     detectedCatalog,
     defaultRoutingFor,
     mergeRouting,
@@ -417,11 +417,12 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const models = modelsFromCatalog(catalog);
     const router = normalizeRouterDoc(doc, models);
     // Issue #146: a rename carries the previous name so the old file can be
-    // removed instead of orphaned. Validated with ROUTER_NAME_RE before any
-    // join/unlink: an invalid or traversal-shaped name is a 400, never a path.
+    // removed instead of orphaned. Validated with isSafeRouterName before any
+    // join/unlink: an invalid, traversal-shaped or Windows-reserved name is a
+    // 400, never a path (issue #162).
     const from = typeof originalName === "string" ? originalName.trim() : "";
     const isRename = Boolean(from) && from !== router.name;
-    if (isRename && !ROUTER_NAME_RE.test(from)) throw new ClientError("Nombre de router inválido.");
+    if (isRename && !isSafeRouterName(from)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
@@ -447,7 +448,7 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
 
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
-    if (!ROUTER_NAME_RE.test(slug)) throw new ClientError("Nombre de router inválido.");
+    if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());

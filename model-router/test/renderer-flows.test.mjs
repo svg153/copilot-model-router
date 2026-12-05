@@ -10,6 +10,11 @@
 // El cliente es una cadena plantilla inyectada en el HTML, así que se ejecuta
 // en un `vm` con `fetch`/`post` apuntando al servidor real — misma técnica que
 // routers-revision-refresh.test.mjs, con harness propio y autocontenido.
+//
+// Issue #165: además de la sección CLIENT_ROUTERS se montan CLIENT_CORE +
+// CLIENT_ACTIONS (configuración y core del canvas: guardado, conflicto 412,
+// descarte, idioma UI_LANG, reset a defaults, refresco de catálogo y el
+// degradado #120 en inglés) contra el mismo servidor loopback real.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -35,6 +40,8 @@ await writeFile(
 const { startServer } = await import("../server.mjs");
 const routing = await import("../routing.mjs");
 const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
+const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
+const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
 
 const stubCatalog = {
     providers: [
@@ -133,14 +140,26 @@ function makeNode(tag) {
         children: [],
         style: {},
         dataset: {},
+        attrs: {},
+        parentNode: null,
         append() {
             for (const item of Array.prototype.flat.call(arguments)) {
-                if (item) this.children.push(item);
+                if (item) {
+                    item.parentNode = this;
+                    this.children.push(item);
+                }
             }
         },
         replaceChildren() { this.children = []; },
+        removeChild(child) { this.children = this.children.filter((c) => c !== child); },
+        setAttribute(name, value) { this.attrs[name] = String(value); },
+        getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
+        addEventListener() {},
+        removeEventListener() {},
         focus() {},
         querySelector() { return null; },
+        querySelectorAll() { return []; },
+        closest() { return null; },
     };
 }
 
@@ -442,4 +461,354 @@ test("el indicador de deshaceres disponibles sigue la pila de snapshots (#166)",
     assert.equal(describe(), 0, "un undo deshace solo el último paso");
     const restored = await serverSnapshot();
     assert.ok(!restored.names.includes("undo-indicator"), "el router creado desaparece al deshacer");
+});
+
+// --- Issue #165: flujos de configuración/core (CLIENT_CORE + CLIENT_ACTIONS) ---
+//
+// El término «client-config» de la issue no existe como módulo: la config del
+// canvas vive repartida entre CLIENT_CORE (idioma UI_LANG, estado, filtros) y
+// CLIENT_ACTIONS (guardar/reset/descartar/deshacer/refrescos). Aquí se montan
+// ambos concatenados sobre un DOM de juguete, con fetch apuntando al servidor
+// real y los render* de los módulos no montados (catalog/bench/scene/guide/
+// routers) neutralizados: lo que se prueba es el round-trip de estado con el
+// servidor, no el pintado de esas pestañas.
+
+const noop = function () {};
+
+function walkButtons(node, out = []) {
+    for (const child of node.children || []) {
+        if (child.tag === "button") out.push(child);
+        walkButtons(child, out);
+    }
+    return out;
+}
+
+/**
+ * Monta el core del canvas (CORE + ACTIONS concatenados, como en el HTML real)
+ * sobre el servidor loopback. Devuelve el sandbox, el registro de peticiones
+ * y getters de conveniencia para las aserciones.
+ */
+function mountCoreClient(boot, { uiLang = "es" } = {}) {
+    const requests = [];
+    const nodes = new Map();
+    const body = makeNode("body");
+    const htmlAttrs = {};
+    const storage = {};
+
+    async function fetchImpl(path, init) {
+        let parsed = null;
+        if (init && init.body) {
+            try { parsed = JSON.parse(init.body); } catch (_) { parsed = String(init.body); }
+        }
+        requests.push({ path: String(path), method: (init && init.method) || "GET", body: parsed });
+        return fetch(new URL(path, base()), init);
+    }
+
+    const sandbox = {
+        fetch: fetchImpl,
+        console,
+        BOOT: boot,
+        UI_LANG: uiLang,
+        // isPicked se usa en renderFilterBar (client-core) pero no está definido
+        // en ningún módulo del repo: sin este fallback el boot del harness reventaría.
+        isPicked: function (key) {
+            const filters = sandbox.filters;
+            if (!filters || !filters.picked) return true;
+            return filters.picked[key] === true;
+        },
+        document: {
+            getElementById: (id) => {
+                if (!nodes.has(id)) nodes.set(id, makeNode("div"));
+                return nodes.get(id);
+            },
+            createElement: (tag) => makeNode(tag),
+            createElementNS: (_ns, tag) => makeNode(tag),
+            createTextNode: (text) => ({ tag: "#text", textContent: String(text), children: [] }),
+            documentElement: {
+                setAttribute: (name, value) => { htmlAttrs[name] = String(value); },
+                getAttribute: (name) => (name in htmlAttrs ? htmlAttrs[name] : null),
+            },
+            body,
+            addEventListener: noop,
+            removeEventListener: noop,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            activeElement: null,
+        },
+        localStorage: {
+            getItem: (key) => (key in storage ? storage[key] : null),
+            setItem: (key, value) => { storage[key] = String(value); },
+        },
+        navigator: { language: uiLang },
+        window: { addEventListener: noop },
+        // Globals del módulo de escena que CLIENT_ACTIONS lee sin montar client-scene.
+        three: null,
+        sceneSignature: null,
+        ensureScene: noop,
+        disposeScene: noop,
+        // Render* de los módulos no montados (el renderAll del boot los llama).
+        renderRoles: noop,
+        renderSubagents: noop,
+        renderRoutingDefs: noop,
+        renderRouters: noop,
+        wireRoutersTab: noop,
+        renderCatalog: noop,
+        renderCatalogDefs: noop,
+        renderProviderLabelsEditor: noop,
+        renderRecommendations: noop,
+        renderProfile: noop,
+        renderScatter: noop,
+        renderBenchTable: noop,
+        renderBenchMeta: noop,
+        renderSceneLegend: noop,
+        renderGuide: noop,
+        renderSources: noop,
+    };
+    createContext(sandbox);
+    runInContext(CLIENT_CORE + "\n" + CLIENT_ACTIONS, sandbox);
+    // A partir del boot, cada re-render cuenta (el DOM de juguete no se pinta).
+    let renders = 0;
+    sandbox.renderAll = () => { renders += 1; };
+
+    const status = () => nodes.get("status") || { textContent: "", dataset: {} };
+    const catalogStatusNode = () => nodes.get("catalogRefreshStatus") || { textContent: "", dataset: {} };
+    return {
+        sandbox,
+        requests,
+        posts: () => requests.filter((r) => r.method === "POST"),
+        node: (id) => nodes.get(id),
+        get status() { return status().textContent || ""; },
+        get tone() { return status().dataset.tone || ""; },
+        get catalogStatus() { return catalogStatusNode().textContent || ""; },
+        get catalogTone() { return catalogStatusNode().dataset.tone || ""; },
+        get modalCount() { return body.children.length; },
+        get lang() { return sandbox.UI_LANG; },
+        get htmlLang() { return htmlAttrs; },
+        get storage() { return storage; },
+        get renders() { return renders; },
+        modalButtonTexts() { return body.children.flatMap((back) => walkButtons(back).map((b) => b.textContent)); },
+        clickModalButton(text) {
+            for (const back of body.children) {
+                const button = walkButtons(back).find((b) => b.textContent === text);
+                if (button) { button.onclick(); return button; }
+            }
+            throw new Error(`botón «${text}» no encontrado en los modales abiertos`);
+        },
+        clickLangToggle() {
+            const btn = nodes.get("langToggle");
+            if (!btn || typeof btn.onclick !== "function") throw new Error("langToggle sin onclick");
+            btn.onclick();
+        },
+        doSave: (force) => sandbox.doSave(force),
+        doReset: () => sandbox.doReset(),
+        doUndo: () => sandbox.doUndo(),
+        refreshCatalog: () => sandbox.refreshCatalog(),
+        refreshData: () => sandbox.refreshData(),
+        markDirty: () => sandbox.markDirty(),
+    };
+}
+
+/** BOOT fresco leído del servidor: cada test parte del estado real en disco. */
+async function bootCore() {
+    const payload = await (await fetch(`${base()}routing`)).json();
+    return {
+        routing: payload.routing,
+        catalog: stubCatalog,
+        catalogDiagnostics: {},
+        benchmarks: { rows: [], meta: {}, source: "none" },
+        effortLevels: ["low", "medium", "high"],
+        subagentTypes: ["explore", "task"],
+        modelPolicies: ["required", "preferred"],
+        routerToken: entry.token,
+        routingRevision: payload.revision,
+        routers: [],
+        routersRevision: "absent",
+    };
+}
+
+const routingFromDisk = async () => (await (await fetch(`${base()}routing`)).json()).routing;
+const revisionFromDisk = async () => (await (await fetch(`${base()}routing`)).json()).revision;
+
+// Los onclick de los modales lanzan handlers async sin promesa visible:
+// se sondea la condición con timeout corto.
+async function until(condition, message) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (await condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(message || "la condición nunca llegó a ser verdadera");
+}
+
+test("core: guardar la configuración sincroniza estado, revisión, disco y la barra de deshacer", async () => {
+    const boot = await bootCore();
+    const client = mountCoreClient(boot);
+    const current = boot.routing.roles && boot.routing.roles.plan && boot.routing.roles.plan.model;
+    const chosen = ["custom/flash", "custom/think", "custom/plan"].find((id) => id !== current);
+    client.sandbox.state.roles.plan = { model: chosen, effort: "high" };
+    client.markDirty();
+    assert.match(client.status, /Hay cambios sin guardar/);
+    assert.equal(client.tone, "warn");
+    await client.doSave(false);
+    const saved = client.posts()[0];
+    assert.equal(saved.path, "/routing");
+    assert.equal(saved.body.baseRevision, boot.routingRevision, "el guardado manda su baseRevision (#102)");
+    assert.equal(saved.body.roles.plan.model, chosen);
+    assert.match(client.status, /Guardado y aplicado a la sesión/);
+    assert.equal(client.tone, "ok");
+    assert.equal(client.sandbox.dirty, false);
+    assert.deepEqual(plain(client.sandbox.savedRouting), plain(client.sandbox.state), "tras guardar, savedRouting == state");
+    const disk = await routingFromDisk();
+    assert.equal(disk.roles.plan.model, chosen, "el servidor persistió el cambio");
+    assert.equal(client.sandbox.routingRevision, await revisionFromDisk(), "la revisión adoptada es la del disco");
+    assert.equal(client.renders, 1, "el guardado re-renderiza una vez");
+    const labels = walkButtons(client.node("status")).map((b) => b.textContent);
+    assert.ok(labels.includes("Deshacer último cambio"), "la barra ofrece deshacer el guardado");
+    assert.ok(labels.includes("✕"), "el aviso se puede ocultar con ✕");
+});
+
+test("core: un 412 al guardar adopta la revisión del servidor y el modal permite descartar", async () => {
+    const stale = await (await fetch(`${base()}routing`)).json();
+    // «Otra ventana» escribe primero, sin pasar por el cliente montado.
+    const other = plain(stale.routing);
+    other.roles.plan = { model: "custom/think", effort: "high" };
+    const external = await fetch(`${base()}routing`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+        body: JSON.stringify(other),
+    });
+    assert.equal(external.status, 200);
+    const moved = await (await fetch(`${base()}routing`)).json();
+    assert.notEqual(moved.revision, stale.revision, "el guardado externo movió la revisión");
+
+    const boot = await bootCore();
+    boot.routing = stale.routing;
+    boot.routingRevision = stale.revision;
+    const client = mountCoreClient(boot);
+    client.sandbox.state.roles.plan = { model: "custom/flash", effort: "low" };
+    await client.doSave(false);
+    assert.equal(client.posts().length, 1);
+    assert.equal(client.posts()[0].body.baseRevision, stale.revision, "manda la revisión rancia a propósito");
+    assert.match(client.status, /Conflicto: otra ventana guardó antes/);
+    assert.equal(client.tone, "err");
+    assert.equal(client.modalCount, 1, "se abre exactamente un modal de conflicto");
+    assert.ok(client.modalButtonTexts().includes("Sobrescribir de todas formas"));
+    assert.equal(client.sandbox.routingRevision, moved.revision, "el 412 entrega la revisión real y se adopta");
+    assert.deepEqual(plain(client.sandbox.savedRouting), plain(moved.routing));
+    assert.equal(client.sandbox.state.roles.plan.model, "custom/flash", "el estado en pantalla se conserva hasta elegir");
+
+    client.clickModalButton("Descartar mis cambios");
+    await until(async () => /descartados/i.test(client.status), "discardPending nunca escribió el status");
+    assert.equal(client.modalCount, 0, "descartar cierra el modal");
+    assert.match(client.status, /Cambios locales descartados/);
+    assert.equal(client.tone, "ok");
+    assert.equal(client.sandbox.dirty, false);
+    assert.deepEqual(plain(client.sandbox.state), plain(moved.routing), "descartar recarga lo guardado en el servidor");
+    assert.equal(client.posts().length, 1, "descartar solo hace un GET: no escribe en disco");
+});
+
+test("config: el toggle de idioma cambia UI_LANG, persiste mr-lang y traduce los textos dinámicos", async () => {
+    const boot = await bootCore();
+    const client = mountCoreClient(boot);
+    assert.equal(client.lang, "es");
+    assert.equal(client.sandbox.TIER_LABEL.low, "bajo");
+    client.markDirty();
+    assert.match(client.status, /Hay cambios sin guardar/);
+    assert.equal(client.tone, "warn");
+    client.clickLangToggle();
+    assert.equal(client.lang, "en", "setLang actualiza el global UI_LANG");
+    assert.equal(client.storage["mr-lang"], "en", "el idioma se persiste en localStorage «mr-lang»");
+    assert.equal(client.htmlLang["data-lang"], "en");
+    assert.equal(client.htmlLang.lang, "en");
+    assert.equal(client.sandbox.TIER_LABEL.low, "low", "los langRefreshers recomponen TIER_LABEL");
+    client.markDirty();
+    assert.match(client.status, /Unsaved changes/);
+    assert.ok(client.renders >= 1, "el toggle re-renderiza para traducir lo dinámico");
+    client.clickLangToggle();
+    assert.equal(client.lang, "es");
+    assert.equal(client.sandbox.TIER_LABEL.low, "bajo");
+    assert.equal(client.posts().length, 0, "cambiar de idioma no escribe nada en disco");
+});
+
+test("config: restaurar valores por defecto abre el modal de revisión y solo escribe al confirmar", async () => {
+    const boot = await bootCore();
+    const defaults = (await (await fetch(`${base()}defaults`)).json()).routing;
+    const client = mountCoreClient(boot);
+    // Garantizar un diff real state↔defaults pase lo que pase en el disco.
+    const chosen = ["custom/flash", "custom/think", "custom/plan"]
+        .find((id) => id !== (defaults.roles && defaults.roles.plan && defaults.roles.plan.model));
+    client.sandbox.state.roles.plan = { model: chosen, effort: "high" };
+    await client.doSave(false);
+    const diskBeforeReset = await routingFromDisk();
+    assert.equal(diskBeforeReset.roles.plan.model, chosen);
+    const revisionBeforeReset = client.sandbox.routingRevision;
+
+    await client.doReset();
+    assert.ok(client.modalButtonTexts().includes("Restaurar"), "el modal de reset usa el texto «Restaurar»");
+    assert.equal(client.modalCount, 1);
+    assert.equal(client.posts().length, 1, "sin confirmar no hay /reset: solo se grabó el guardado previo");
+    client.clickModalButton("Restaurar");
+    await until(async () => /restaurados/i.test(client.status), "confirmar el reset nunca escribió el status");
+    assert.equal(client.modalCount, 0, "confirmar cierra el modal");
+    assert.deepEqual(client.posts().map((p) => p.path), ["/routing", "/reset"]);
+    assert.equal(client.posts()[1].body.baseRevision, revisionBeforeReset, "el reset también protege contrawrites (#102)");
+    assert.match(client.status, /Valores por defecto restaurados/);
+    assert.equal(client.tone, "ok");
+    assert.equal(client.sandbox.dirty, false);
+    assert.deepEqual(plain(client.sandbox.state), plain(defaults));
+    assert.deepEqual(plain(await routingFromDisk()), plain(defaults), "el disco quedó en los valores por defecto");
+});
+
+test("core: refreshCatálogo distingue respaldo de directo y refreshData actualiza catálogo y datos", async () => {
+    const boot = await bootCore();
+    const client = mountCoreClient(boot);
+    await client.refreshCatalog();
+    assert.match(client.catalogStatus, /solo hay disponible el catálogo de respaldo/);
+    assert.equal(client.catalogTone, "warn", "el catálogo de respaldo se avisa, no se vende como éxito");
+    assert.deepEqual(plain(client.sandbox.catalog), plain(stubCatalog.providers));
+    stubCatalog.source = "live";
+    try {
+        await client.refreshCatalog();
+        assert.match(client.catalogStatus, /Lista de modelos actualizada/);
+        assert.equal(client.catalogTone, "ok");
+        assert.equal(client.sandbox.catalogSnapshot.source, "live", "el snapshot del cliente se refresca");
+    } finally {
+        stubCatalog.source = "fallback";
+    }
+    await client.refreshData();
+    assert.match(client.status, /Datos actualizados/);
+    assert.equal(client.tone, "ok");
+    assert.equal(client.sandbox.benchSource, "none");
+    const paths = client.requests.map((r) => r.path.split("?")[0]);
+    assert.ok(paths.includes("/catalog") && paths.includes("/data"), "ambos extremos de datos se piden al servidor");
+    assert.equal(client.posts().length, 0, "refrescar es de solo lectura");
+});
+
+test("inter-módulos: un guardado degradado (#120) deja el cliente usable para el undo posterior, en inglés (#142)", async () => {
+    const boot = await bootCore();
+    const client = mountCoreClient(boot, { uiLang: "en" });
+    const current = boot.routing.roles && boot.routing.roles.plan && boot.routing.roles.plan.model;
+    const chosen = ["custom/flash", "custom/think", "custom/plan"].find((id) => id !== current);
+    subagentSettingsFail = true;
+    try {
+        client.sandbox.state.roles.plan = { model: chosen, effort: "high" };
+        client.markDirty();
+        await client.doSave(false);
+        assert.equal(client.posts()[0].path, "/routing");
+        assert.match(client.status, /Saved, but it couldn't be applied to the active session/);
+        assert.equal(client.tone, "warn", "el degradado se muestra en warn, no como éxito");
+        const diskAfterSave = await (await fetch(`${base()}routing`)).json();
+        assert.equal(client.sandbox.routingRevision, diskAfterSave.revision, "el 200 degradado entrega revisión fresca: el cliente no queda rancio (#142)");
+        assert.equal(client.sandbox.state.roles.plan.model, chosen, "el cambio sí persistió a pesar del apply fallido");
+        assert.equal(client.sandbox.dirty, false);
+    } finally {
+        subagentSettingsFail = false;
+    }
+    await client.doUndo();
+    assert.deepEqual(client.posts().map((p) => p.path), ["/routing", "/undo"]);
+    assert.match(client.status, /Last change undone/);
+    assert.equal(client.tone, "ok");
+    const diskAfterUndo = await routingFromDisk();
+    assert.equal(diskAfterUndo.roles.plan.model, current, "el undo revierte el guardado degradado");
+    assert.equal(client.sandbox.routingRevision, await revisionFromDisk());
+    assert.equal(client.sandbox.state.roles.plan.model, current);
 });

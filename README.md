@@ -444,6 +444,14 @@ cd release
 `--repo` hace la descarga independiente del directorio de trabajo: funciona
 fuera de un clone y nunca resuelve el repo equivocado.
 
+El histórico completo de versiones está en [CHANGELOG.md](CHANGELOG.md): `release.yml`
+añade automáticamente la sección de cada release nuevo con un commit a `main` marcado
+`[skip ci]` (para no re-disparar los workflows de CI).
+
+*EN:* The full version history lives in [`CHANGELOG.md`](CHANGELOG.md), kept in sync
+automatically: after every release, `release.yml` prepends the new section and commits
+it to `main` with a `[skip ci]` message so CI is not retriggered.
+
 ## Uso
 
 Abre el panel **Model Router** desde el canvas, cambia lo que quieras y pulsa
@@ -508,7 +516,13 @@ old router file retired, #146), undo of that rename, the undo marker following t
 snapshot stack until it runs out (#166), delete, a 412 delete that
 adopts the server's conflict payload, apply (role pins updated, `routersRevision`
 untouched per #102), a degraded apply (200 + warning shown as `warn`, #120), and
-apply with unsaved changes opening the confirmation modal (#119).
+apply with unsaved changes opening the confirmation modal (#119). Six more mount
+`CLIENT_CORE` + `CLIENT_ACTIONS` (#165): saving config (state, revision, disk and
+the undo bar in sync), a 412 on save that adopts the server payload and lets the
+conflict modal discard local changes, the UI-language toggle (`UI_LANG`,
+`mr-lang`, translated dynamic text), reset-to-defaults (review modal, write only
+on confirm, `baseRevision` protected per #102), catalog/data refresh (fallback vs
+live), and a degraded save followed by an English undo (#120 + #142).
 
 ## Configuración
 
@@ -782,7 +796,14 @@ de deshaceres siguiendo la pila de snapshots hasta agotarla (#166), borrar, un
 412 al borrar que adopta el payload de conflicto del servidor, aplicar (pines de
 roles actualizados, `routersRevision` intacto según #102), un apply degradado
 (200 + warning mostrado como `warn`, #120) y aplicar con cambios sin guardar
-abriendo el modal de confirmación (#119).
+abriendo el modal de confirmación (#119). Seis más montan `CLIENT_CORE` +
+`CLIENT_ACTIONS` (#165): guardar la configuración (estado, revisión, disco y la
+barra de deshacer sincronizados), un 412 al guardar que adopta el payload del
+servidor y permite descartar los cambios locales, el toggle de idioma (`UI_LANG`,
+`mr-lang`, textos dinámicos traducidos), restaurar valores por defecto (modal de
+revisión, escribe solo al confirmar, `baseRevision` protegida según #102), el
+refresco de catálogo/datos (respaldo frente a directo) y un guardado degradado
+seguido de un undo en inglés (#120 + #142).
 
 ## Notas
 

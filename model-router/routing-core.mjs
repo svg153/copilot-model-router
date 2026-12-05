@@ -653,6 +653,23 @@ export function toSubagentSettings(routing) {
 export const ROUTER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /**
+ * Issue #162 (fuzz): ROUTER_NAME_RE alone lets lowercase Windows device names
+ * through — con, prn, aux, nul, com1-com9, lpt1-lpt9. On Windows the name is
+ * reserved whatever the extension: writing `nul.json` does not create a file,
+ * the bytes are swallowed by the device and readdir never sees the router, so
+ * a save would report success while the router silently never exists. The
+ * fuzz suite proved it (probe on Windows 11: rename/writeFile to con.json and
+ * nul.json both "succeed", the routers directory stays empty). Names used as
+ * router filenames must therefore clear the regex AND this list.
+ */
+export const ROUTER_NAME_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
+
+/** Whether `name` is safe to reach join(ROUTERS_DIR, `${name}.json`). */
+export function isSafeRouterName(name) {
+    return ROUTER_NAME_RE.test(name) && !ROUTER_NAME_RESERVED_RE.test(name);
+}
+
+/**
  * `JSON.parse` rejects a leading UTF-8 BOM, which PowerShell's Set-Content and
  * several editors happily add. Without this, a perfectly good config file looks
  * corrupt and gets replaced by generated defaults on the next save.
@@ -693,7 +710,9 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
         throw new ClientError("El router debe tener version: 1.");
     }
     const name = typeof doc.name === "string" ? doc.name.trim() : "";
-    if (!ROUTER_NAME_RE.test(name)) {
+    // isSafeRouterName, not the bare regex: the name becomes a filename
+    // (issue #162 — lowercase Windows device names pass the regex).
+    if (!isSafeRouterName(name)) {
         throw new ClientError(
             "Nombre de router inválido: 1-64 caracteres en minúsculas (letras, dígitos y guiones), empezando por letra o dígito."
         );
