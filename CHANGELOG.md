@@ -8,6 +8,10 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.114] - 2026-12-05
+
+- chore: refresh model data snapshot ([#344](https://github.com/svg153/copilot-model-router/pull/344))
+
 ## [1.0.113] - 2026-12-05
 
 - docs: split the monolithic READMEs into modular bilingual docs (#337) ([#346](https://github.com/svg153/copilot-model-router/pull/346))

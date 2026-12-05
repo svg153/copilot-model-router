@@ -213,7 +213,7 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", routersU
         // routersUndos vive en client-core en la página real; el harness lo siembra.
         routersUndos,
         routingRevision: "absent",
-        // modalChrome vive en client-actions; stub que captura el modal (#119).
+        // modalChrome vive en client-modal.mjs; stub que captura el modal (#119).
         modalChrome: () => {
             const modal = makeNode("div");
             modals.push(modal);

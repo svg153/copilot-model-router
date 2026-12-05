@@ -107,7 +107,7 @@ Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
 `persistence.mjs` sit on top of it; `routes.mjs` composes them; `server.mjs` wires
 everything (**http → sse/persistence → routes → server**). The full server
 contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
-lives in [`docs/architecture.md`](docs/architecture.md).
+lives in [`architecture.md`](architecture.md).
 
 ES: en la ronda 14 el manejador monolítico de `server.mjs` (~781 líneas) se dividió
 en módulos bajo `model-router/server/` conectados por el punto de entrada
@@ -116,7 +116,7 @@ en módulos bajo `model-router/server/` conectados por el punto de entrada
 y `connect` con guardián de token 403 y admisión por plazas 503), `persistence.mjs`
 (I/O post-persistencia de `routing.json`, degrada a 200 con `warning`) y `http.mjs`
 (primitivas y saneo). El estrato es acíclico (**http → sse/persistence → routes →
-server**) y el contrato completo está en [`docs/architecture.md`](docs/architecture.md).
+server**) y el contrato completo está en [`architecture.md`](architecture.md).
 
 En la ronda 14 el manejador monolítico de `server.mjs` (~781 líneas) se dividió en
 módulos enfocados bajo `model-router/server/`, conectados por el punto de entrada
@@ -158,7 +158,7 @@ Estrato de importación: `http.mjs` no depende de ningún otro módulo de
 compone; `server.mjs` lo conecta todo (**http → sse/persistence → routes →
 server**). El contrato completo del servidor (endpoints, códigos de estado,
 `no-store`, `ClientError` y solución de problemas) se detalla en
-[`docs/architecture.md`](docs/architecture.md).
+[`architecture.md`](architecture.md).
 
 EN: round 14 split the monolithic `server.mjs` handler (~781 lines) into focused
 modules under `model-router/server/`, wired by the `model-router/server.mjs` entry
@@ -185,4 +185,4 @@ Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
 `persistence.mjs` sit on top of it; `routes.mjs` composes them; `server.mjs` wires
 everything (**http → sse/persistence → routes → server**). The full server
 contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
-lives in [`docs/architecture.md`](docs/architecture.md).
+lives in [`architecture.md`](architecture.md).

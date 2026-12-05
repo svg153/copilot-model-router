@@ -14,7 +14,7 @@
 //   5. POST with a stale revision -> 412 with a ClientError body (never a 500).
 //   6. POST without the token -> 403; GET /catalog answers with the catalog + diagnostics.
 //      GET /events without the token -> 403 and no SSE slot is used (#197).
-//   7. GET / embeds BOOT.routerToken and the ten client-*.mjs modules.
+//   7. GET / embeds BOOT.routerToken and all client-*.mjs modules.
 //   8. The pins /routers/apply wrote survive a restart: a second, independent
 //      server over the same COPILOT_HOME reads them back from disk, and undo on
 //      that rebooted process restores the saved state (issue #264).
@@ -382,9 +382,9 @@ report(
     })
 );
 
-// ---- flow 7: canvas HTML embeds BOOT.routerToken + the 10 client modules -----
+// ---- flow 7: canvas HTML embeds BOOT.routerToken + all client modules -----
 report(
-    "7/11 GET / embeds BOOT.routerToken and the ten client-*.mjs modules",
+    "7/11 GET / embeds BOOT.routerToken and all client-*.mjs modules",
     await check("flow 7", async () => {
         const out = await fetch(base);
         assert.equal(out.status, 200);
@@ -401,7 +401,7 @@ report(
         const dir = join(repoRoot, "model-router", "renderer");
         const { readdirSync } = await import("node:fs");
         const modules = readdirSync(dir).filter((name) => /^client-.+\.mjs$/.test(name)).sort();
-        assert.equal(modules.length, 10, `expected the 10 client modules, found ${modules.length}`);
+        assert.ok(modules.length >= 10, `expected at least 10 client modules, found ${modules.length}`);
         for (const file of modules) {
             const mod = await import(pathToFileURL(join(dir, file)).href);
             const exported = Object.entries(mod).find(([name]) => name.startsWith("CLIENT_"))?.[1];
