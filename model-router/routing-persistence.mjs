@@ -3,7 +3,7 @@
 // routing-core.mjs. routing.mjs re-exports everything so existing consumers
 // keep importing from one module.
 
-import { copyFile, mkdir, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -11,7 +11,7 @@ import {
     ClientError,
     COPILOT_HOME,
     DEFAULT_ROUTING,
-    ROUTER_NAME_RE,
+    isSafeRouterName,
     detectedCatalog,
     defaultRoutingFor,
     mergeRouting,
@@ -52,14 +52,35 @@ const RENAME_MARKER = ".last-rename";
  * tmp name per write (pid + timestamp + counter) makes every write independent:
  * neither writer can rename the other's tmp away, and the live file is only ever
  * replaced by a complete rename.
+ *
+ * Issue #164: with COPILOT_ROUTER_FSYNC=1 the tmp is additionally flushed to disk
+ * (filehandle sync, FlushFileBuffers on Windows) before the rename, so a power
+ * loss cannot leave a target whose bytes never reached the platter. The flag is
+ * read per write; without it the write keeps the fast writeFile+rename path with
+ * no extra disk round-trip.
  */
 let tmpSeq = 0;
+
+function fsyncRequested() {
+    return process.env.COPILOT_ROUTER_FSYNC === "1";
+}
+
 async function writeAtomic(target, data) {
     tmpSeq = (tmpSeq + 1) % 1_000_000;
     const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.${tmpSeq.toString(36)}.tmp`;
     let landed = false;
     try {
-        await writeFile(tmp, data, "utf8");
+        if (fsyncRequested()) {
+            const handle = await open(tmp, "w");
+            try {
+                await handle.writeFile(data, "utf8");
+                await handle.sync();
+            } finally {
+                await handle.close();
+            }
+        } else {
+            await writeFile(tmp, data, "utf8");
+        }
         await rename(tmp, target);
         landed = true;
     } finally {
@@ -162,11 +183,12 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const models = modelsFromCatalog(catalog);
     const router = normalizeRouterDoc(doc, models);
     // Issue #146: a rename carries the previous name so the old file can be
-    // removed instead of orphaned. Validated with ROUTER_NAME_RE before any
-    // join/unlink: an invalid or traversal-shaped name is a 400, never a path.
+    // removed instead of orphaned. Validated with isSafeRouterName before any
+    // join/unlink: an invalid, traversal-shaped or Windows-reserved name is a
+    // 400, never a path (issue #162).
     const from = typeof originalName === "string" ? originalName.trim() : "";
     const isRename = Boolean(from) && from !== router.name;
-    if (isRename && !ROUTER_NAME_RE.test(from)) throw new ClientError("Nombre de router inválido.");
+    if (isRename && !isSafeRouterName(from)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
@@ -188,7 +210,7 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
 
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
-    if (!ROUTER_NAME_RE.test(slug)) throw new ClientError("Nombre de router inválido.");
+    if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
@@ -240,7 +262,7 @@ export async function undoRouters() {
         /* no marker: the last mutation was a plain save or a delete */
     }
     await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
-    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+    if (marker && typeof marker.to === "string" && isSafeRouterName(marker.to)) {
         try {
             await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
             changed = true;
