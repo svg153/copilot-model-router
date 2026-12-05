@@ -254,8 +254,14 @@ jobs:
         with:
           ref: main
           # fetch-depth 0 is required: the integrity gate walks all tags and
-          # verifies reachability from HEAD.
+          # verifies reachability from HEAD. fetch-tags is NOT defaulted on
+          # actions/checkout, and without the tags the gate would see every
+          # historical bump commit as missingTag drift and fail even on a
+          # green release — same pairing as the release-integrity job in
+          # test.yml ("the script needs the full history and every tag to
+          # cross-check").
           fetch-depth: 0
+          fetch-tags: true
 
       - uses: actions/setup-node@v7
         with:
