@@ -36,6 +36,13 @@ export const SNAPSHOT_MANIFEST_KEY = "model-router/data/models-enriched.json";
 /** Remote fetch budget for the snapshot and its manifest (issue #218). */
 export const SNAPSHOT_FETCH_TIMEOUT_MS = 8000;
 
+/**
+ * Shared budget for the pair of fetches issued together (issue #234). Each fetch
+ * keeps its own SNAPSHOT_FETCH_TIMEOUT_MS; this is the outer deadline that bounds
+ * the whole concurrent pair, so a stalled body read cannot add up across the two.
+ */
+export const SNAPSHOT_PAIR_DEADLINE_MS = 10000;
+
 /** A week matches the Action's cadence; the file changes slowly. */
 export const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -255,10 +262,27 @@ async function readJson(file) {
 
 const sha256Hex = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-async function fetchText(url, timeoutMs) {
+/**
+ * Combines the per-request timeout with the pair deadline (issue #234). Both must
+ * be able to abort the request, including while its body is still streaming.
+ */
+function requestSignal(timeoutMs, shared) {
+    const perRequest = AbortSignal.timeout(timeoutMs);
+    if (!shared) return perRequest;
+    if (typeof AbortSignal.any === "function") return AbortSignal.any([perRequest, shared]);
+    // Node < 20.3 has no AbortSignal.any: bridge the two signals by hand.
+    const controller = new AbortController();
+    const abort = () => controller.abort(shared.reason);
+    if (shared.aborted) abort();
+    else shared.addEventListener("abort", abort, { once: true });
+    perRequest.addEventListener("abort", () => controller.abort(perRequest.reason), { once: true });
+    return controller.signal;
+}
+
+async function fetchText(url, timeoutMs, deadline = null) {
     try {
         const response = await fetch(url, {
-            signal: AbortSignal.timeout(timeoutMs),
+            signal: requestSignal(timeoutMs, deadline),
             headers: { "user-agent": "copilot-model-router" },
         });
         if (!response.ok) return null;
@@ -276,20 +300,43 @@ async function fetchText(url, timeoutMs) {
  * unverified. The refresh-data.yml workflow regenerates `manifest.json` in the
  * same reviewed PR as the snapshot and runs `build-data.mjs --verify` before the
  * PR opens, so the manifest is the trusted statement of what the snapshot bytes
- * should hash to. We fetch the manifest first, then hash the served snapshot,
- * and return nothing unless they agree — the caller keeps the local cached copy.
+ * should hash to. We hash the served snapshot against that statement and return
+ * nothing unless they agree — the caller keeps the local cached copy.
  *
  * There is deliberately no static SHA pin: the snapshot changes every refresh, and
  * a fixed pin would reject every legitimate update. Any fetch error, timeout, or
  * digest mismatch returns null so the caller falls back to the cached snapshot.
+ *
+ * Issue #234: the manifest and the snapshot are independent resources, so they are
+ * fetched concurrently instead of one after the other. `Promise.allSettled` (not
+ * `Promise.all`) keeps the healthy response observable while the pair is bounded by
+ * a single shared deadline on top of each request's own timeout. The verification
+ * logic is unchanged: bytes are only trusted when they match the manifest digest.
  */
 export async function fetchVerifiedSnapshot({
     snapshotUrl = SNAPSHOT_URL,
     manifestUrl = MANIFEST_URL,
     manifestKey = SNAPSHOT_MANIFEST_KEY,
     timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
+    deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
 } = {}) {
-    const manifestText = await fetchText(manifestUrl, timeoutMs);
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(new Error("snapshot fetch deadline")), deadlineMs);
+    // The deadline must never hold the event loop open on its own.
+    timer.unref?.();
+    let manifestText;
+    let snapshotText;
+    try {
+        const [manifestResult, snapshotResult] = await Promise.allSettled([
+            fetchText(manifestUrl, timeoutMs, deadline.signal),
+            fetchText(snapshotUrl, timeoutMs, deadline.signal),
+        ]);
+        manifestText = manifestResult.status === "fulfilled" ? manifestResult.value : null;
+        snapshotText = snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
+    } finally {
+        clearTimeout(timer);
+    }
+
     if (!manifestText) return null;
     let manifest;
     try {
@@ -300,7 +347,6 @@ export async function fetchVerifiedSnapshot({
     const expected = manifest?.artifacts?.[manifestKey]?.sha256;
     if (typeof expected !== "string" || !expected) return null;
 
-    const snapshotText = await fetchText(snapshotUrl, timeoutMs);
     if (!snapshotText) return null;
     // build-data.mjs records the digest of the file as committed, which carries a
     // trailing newline; raw.githubusercontent serves those exact bytes, so we hash
@@ -346,6 +392,8 @@ export async function loadEnrichment({
     cacheFile = null,
     snapshotUrl = SNAPSHOT_URL,
     manifestUrl = MANIFEST_URL,
+    timeoutMs = SNAPSHOT_FETCH_TIMEOUT_MS,
+    deadlineMs = SNAPSHOT_PAIR_DEADLINE_MS,
 } = {}) {
     if (cache && !force) return cache;
 
@@ -356,7 +404,7 @@ export async function loadEnrichment({
     let integrity = null;
     const age = Date.now() - Date.parse(snapshot?.meta?.generatedAt ?? 0);
     if (force || !Number.isFinite(age) || age > SNAPSHOT_TTL_MS) {
-        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl });
+        const remote = await fetchVerifiedSnapshot({ snapshotUrl, manifestUrl, timeoutMs, deadlineMs });
         integrity = remote ? "verified" : "fallback";
         const better = newest([snapshot, remote]);
         if (better && better !== snapshot) {

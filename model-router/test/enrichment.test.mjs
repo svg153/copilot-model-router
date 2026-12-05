@@ -9,6 +9,8 @@ import {
     resetEnrichmentCache,
     SNAPSHOT_FILE,
     SNAPSHOT_MANIFEST_KEY,
+    SNAPSHOT_FETCH_TIMEOUT_MS,
+    SNAPSHOT_PAIR_DEADLINE_MS,
 } from "../enrichment.mjs";
 import { inferVendor, VENDOR_HINTS } from "../vendor-hints.mjs";
 
@@ -373,3 +375,178 @@ test('#218 loadEnrichment uses the remote when the SHA verifies', async () => {
     assert.equal(enrichment.index.models.futuremodel.label, 'Future Model');
     resetEnrichmentCache();
 });
+
+
+// ---------------------------------------------------------------------------
+// Issue #234 - the manifest and the snapshot are fetched concurrently, each with
+// its own timeout and the pair behind a shared deadline. The verification
+// semantics of #218 must hold: anything unverified means the caller falls back.
+// ---------------------------------------------------------------------------
+
+// Fetch handler that resolves with `payloadText` after `ms` milliseconds (Infinity:
+// only the abort signal can settle it) and rejects when the request's signal
+// aborts, which is how a real aborted fetch behaves.
+function delayedFetch(payloadText, ms) {
+    return (url, opts) =>
+        new Promise((resolve, reject) => {
+            const abort = () =>
+                reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+            const signal = opts && opts.signal;
+            if (signal && signal.aborted) {
+                abort();
+                return;
+            }
+            if (signal) signal.addEventListener('abort', abort, { once: true });
+            if (Number.isFinite(ms)) {
+                const timer = setTimeout(() => resolve(jsonResponse(payloadText)), ms);
+                timer.unref?.();
+            }
+        });
+}
+
+// Wraps delayedFetch to record how many requests were in flight at once, so the
+// concurrency claim is asserted structurally and not only through wall clock.
+function concurrent(delayMs, payloadText, tracker) {
+    return async (url, opts) => {
+        tracker.urls.push(String(url));
+        tracker.active += 1;
+        tracker.peak = Math.max(tracker.peak, tracker.active);
+        try {
+            return await delayedFetch(payloadText, delayMs)(url, opts);
+        } finally {
+            tracker.active -= 1;
+        }
+    };
+}
+
+const newTracker = () => ({ urls: [], active: 0, peak: 0 });
+
+const verifiedPair = (snapshotText, delayMs, tracker) => ({
+    [MANI_URL]: concurrent(delayMs, manifestDeclaring(sha256Hex(snapshotText)), tracker),
+    [SNAP_URL]: concurrent(delayMs, snapshotText, tracker),
+});
+
+test('#234 the pair is fetched concurrently: total time is ~max, not ~sum', async () => {
+    const DELAY_MS = 150;
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const tracker = newTracker();
+    const started = Date.now();
+    const result = await withFetchMock(verifiedPair(snapshotText, DELAY_MS, tracker), () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    const elapsed = Date.now() - started;
+
+    assert.ok(result, 'the concurrent pair must still return the verified snapshot');
+    assert.equal(result.models.gpt6luna.label, 'GPT-6 Luna');
+    assert.deepEqual([...tracker.urls].sort(), [MANI_URL, SNAP_URL].sort(), 'both URLs are requested');
+    assert.equal(tracker.peak, 2, 'both requests must be in flight at the same time');
+    // Sequential would cost at least 2 * DELAY_MS; leave slack for CI scheduling.
+    assert.ok(elapsed < DELAY_MS * 2, `pair took ${elapsed}ms, expected < ${DELAY_MS * 2}ms`);
+});
+
+test('#234 an unverified manifest alongside a good snapshot still falls back', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    let snapshotRequested = 0;
+    const routes = {
+        [MANI_URL]: () => {
+            throw new Error('AbortError: timeout');
+        },
+        [SNAP_URL]: async (url, opts) => {
+            snapshotRequested += 1;
+            return delayedFetch(snapshotText, 50)(url, opts);
+        },
+    };
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(result, null, 'an unverifiable manifest must reject the remote snapshot');
+    assert.equal(snapshotRequested, 1, 'the snapshot is issued in parallel, not after the manifest');
+});
+
+test('#234 a failed snapshot alongside a good manifest falls back to the cached copy', async () => {
+    resetEnrichmentCache();
+    const bundled = JSON.parse(readFileSync(SNAPSHOT_FILE, 'utf8'));
+    const routes = {
+        [MANI_URL]: () => jsonResponse(manifestDeclaring('0'.repeat(64))),
+        [SNAP_URL]: () => {
+            throw new Error('AbortError: timeout');
+        },
+    };
+    const enrichment = await withFetchMock(routes, () =>
+        loadEnrichment({ force: true, snapshotUrl: SNAP_URL, manifestUrl: MANI_URL }),
+    );
+    assert.equal(enrichment.integrity, 'fallback');
+    assert.equal(Object.keys(enrichment.index.models).length, Object.keys(bundled.models).length);
+    resetEnrichmentCache();
+});
+
+test('#234 the shared deadline cuts the pair off before the per-fetch timeouts add up', async () => {
+    const snapshot = { meta: { generatedAt: '2026-12-01T00:00:00.000Z' }, models: { gpt6luna: { label: 'GPT-6 Luna' } } };
+    const snapshotText = JSON.stringify(snapshot) + '\n';
+    const tracker = newTracker();
+    const routes = {
+        // Neither response ever arrives on its own: only the deadline settles them.
+        [MANI_URL]: concurrent(Infinity, manifestDeclaring(sha256Hex(snapshotText)), tracker),
+        [SNAP_URL]: concurrent(Infinity, snapshotText, tracker),
+    };
+    const started = Date.now();
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({
+            snapshotUrl: SNAP_URL,
+            manifestUrl: MANI_URL,
+            timeoutMs: 30_000,
+            deadlineMs: 150,
+        }),
+    );
+    const elapsed = Date.now() - started;
+    assert.equal(result, null, 'an expired shared deadline must reject the remote');
+    assert.ok(elapsed < 1_000, `pair took ${elapsed}ms; the deadline, not the timeouts, must have ended it`);
+});
+
+test('#234 each request keeps its own timeout inside the shared deadline', async () => {
+    const routes = {
+        [MANI_URL]: delayedFetch(manifestDeclaring('0'.repeat(64)), Infinity),
+        [SNAP_URL]: delayedFetch('{}', Infinity),
+    };
+    const started = Date.now();
+    const result = await withFetchMock(routes, () =>
+        fetchVerifiedSnapshot({ snapshotUrl: SNAP_URL, manifestUrl: MANI_URL, timeoutMs: 150, deadlineMs: 30_000 }),
+    );
+    const elapsed = Date.now() - started;
+    assert.equal(result, null);
+    assert.ok(elapsed < 1_000, `pair took ${elapsed}ms; the per-request timeout must still fire`);
+});
+
+test('#234 the shipped deadline bounds the pair below the old sequential worst case', () => {
+    assert.ok(SNAPSHOT_PAIR_DEADLINE_MS > 0, 'there must be a shared deadline');
+    assert.ok(
+        SNAPSHOT_PAIR_DEADLINE_MS <= SNAPSHOT_FETCH_TIMEOUT_MS * 2,
+        'the pair budget must not exceed what the two sequential fetches used to cost',
+    );
+});
+
+test('#234 loadEnrichment reports fallback when the shared deadline expires', async () => {
+    resetEnrichmentCache();
+    const bundled = JSON.parse(readFileSync(SNAPSHOT_FILE, 'utf8'));
+    const tracker = newTracker();
+    const routes = {
+        [MANI_URL]: concurrent(Infinity, '{}', tracker),
+        [SNAP_URL]: concurrent(Infinity, '{}', tracker),
+    };
+    const enrichment = await withFetchMock(routes, () =>
+        loadEnrichment({
+            force: true,
+            snapshotUrl: SNAP_URL,
+            manifestUrl: MANI_URL,
+            timeoutMs: 30_000,
+            deadlineMs: 150,
+        }),
+    );
+    assert.equal(enrichment.integrity, 'fallback');
+    assert.equal(enrichment.source, 'bundled');
+    assert.equal(Object.keys(enrichment.index.models).length, Object.keys(bundled.models).length);
+    resetEnrichmentCache();
+});
+

@@ -382,11 +382,13 @@ node scripts/build-data.mjs --verify   # 0 = todo OK, 1 = hay artefactos alterad
 ```
 
 Desde la issue #218 el loader también verifica la instantánea en runtime: `SNAPSHOT_URL`
-apunta a la rama mutable `main`, así que `enrichment.mjs` descarga primero
+apunta a la rama mutable `main`, así que `enrichment.mjs` descarga
 `model-router/data/manifest.json` y solo acepta la copia remota si su SHA-256 coincide con
 el declarado por el manifiesto (el mismo que regenera `refresh-data.yml` en la PR revisada).
-Ante un desajuste, un timeout de 8 s o cualquier error de red, la remota se descarta y se
-usa la copia cacheada local. No hay un SHA fijado estático en el código — eso volvería
+Desde la issue #234 ambos ficheros se piden en paralelo (`Promise.allSettled`) con un timeout
+de 8 s por petición y un deadline común de 10 s para el par, en lugar de los ~16 s secuenciales
+que llegaban a costar. Ante un desajuste, un timeout o cualquier error de red, la remota se
+descarta y se usa la copia cacheada local. No hay un SHA fijado estático en el código — eso volvería
 obsoleta cada refresh—: la referencia es siempre el manifiesto que sirve el propio flujo de
 refresh. `loadEnrichment` expone el resultado en `integrity` (`"verified"`, `"fallback"` o
 `null`). El manifiesto sigue sirviendo, además, para auditar el origen del contenido.
