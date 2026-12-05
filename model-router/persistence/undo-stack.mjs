@@ -243,6 +243,10 @@ export async function routersUndoDepth() {
     // completed scan is returned without caching it (fail-open: a possibly stale
     // value beats no value, the caller still gets a defined number) and a warning
     // is logged once per overflow event so the situation is visible.
+    //
+    // Latency bound (issue #260): the sleeps below sum to at most
+    // 5ms * (1 + 2 + ... + 49) = 6125 ms (~6.1 s) per call in the worst case
+    // (see UNDO_SCAN_BACKOFF_BASE_MS above; exact derivation in #237/#246).
     if (cachedUndoDepth === null) {
         const { maxIterations, backoffBaseMs } = undoScanLoopLimits;
         let lastDepth = null;

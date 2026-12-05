@@ -394,7 +394,11 @@ apunta a la rama mutable `main`, así que `enrichment.mjs` descarga
 el declarado por el manifiesto (el mismo que regenera `refresh-data.yml` en la PR revisada).
 Desde la issue #234 ambos ficheros se piden en paralelo (`Promise.allSettled`) con un timeout
 de 8 s por petición y un deadline común de 10 s para el par, en lugar de los ~16 s secuenciales
-que llegaban a costar. Ante un desajuste, un timeout o cualquier error de red, la remota se
+que llegaban a costar. Ese deadline común usa un temporizador *ref'd* a propósito (issue #247,
+documentado en la issue #260): si un fetch queda colgado, puede retrasar el cierre del proceso
+hasta 10 s, porque mientras la pareja está en vuelo hay trabajo real que esperar; el temporizador
+se limpia en cuanto ambas peticiones se resuelven, así que los llamantes normales no observan
+ningún retraso. Ante un desajuste, un timeout o cualquier error de red, la remota se
 descarta y se usa la copia cacheada local. No hay un SHA fijado estático en el código — eso volvería
 obsoleta cada refresh—: la referencia es siempre el manifiesto que sirve el propio flujo de
 refresh. `loadEnrichment` expone el resultado en `integrity` (`"verified"`, `"fallback"` o
