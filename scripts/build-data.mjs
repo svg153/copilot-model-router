@@ -16,12 +16,15 @@
 // this itself.
 
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { preservePreviousTimestamp } from "./timestamps.mjs";
 import { inferVendor } from "../model-router/vendor-hints.mjs";
 import { normalizeId } from "../model-router/normalize.mjs";
+import { isWithinDir, resolveContained } from "./lib/path-contained.mjs";
+
+export { isWithinDir, resolveContained };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -36,35 +39,8 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 // sha256 of every third-party payload downloaded during this run, keyed by URL.
 const DOWNLOADS = new Map();
 
-/**
- * True when `target` resolves to a location contained inside `baseDir` (the
- * directory itself counts as contained). Both sides are fully resolved first,
- * so an interior traversal such as `expected/foo/../../outside` normalises away
- * and is correctly reported as outside. The escape test uses the platform
- * separator (`..` + sep, or a bare `..`), never a bare `startsWith("..")`, so a
- * legitimate sibling entry literally named `..cache` is not misread as an
- * escape, and a path on another drive/root (an absolute `relative()` result on
- * Windows) is rejected too.
- */
-export function isWithinDir(baseDir, target) {
-    const rel = relative(resolve(baseDir), resolve(target));
-    if (rel === "") return true;
-    return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
-/**
- * Resolve a config-supplied path to an absolute path and fail loudly when it
- * escapes `baseDir`. Used for every input/ouput the caller can point at from
- * config so a hostile or mistyped path is rejected before any file I/O, with a
- * clear message and (via the entry-point catch) a non-zero exit code.
- */
-export function resolveContained(unsafePath, baseDir, label) {
-    const absolute = resolve(baseDir, unsafePath);
-    if (!isWithinDir(baseDir, absolute)) {
-        throw new Error(`${label} path escapes its expected directory: "${unsafePath}" (resolved to ${absolute})`);
-    }
-    return absolute;
-}
+// isWithinDir and resolveContained (issue #372) now live in the shared
+// scripts/lib/path-contained.mjs and are re-exported above.
 
 /** Repo-root-relative posix path for manifest keys (absolute when outside). */
 function manifestKey(filePath) {

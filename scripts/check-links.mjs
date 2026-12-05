@@ -8,8 +8,11 @@
 // cannot be used as a path-existence oracle for files outside the repo.
 
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { join, resolve, dirname, isAbsolute, sep } from "node:path";
+import { join, resolve, dirname, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isWithinRepo } from "./lib/path-contained.mjs";
+
+export { isWithinRepo };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
@@ -30,25 +33,23 @@ function walkDir(dir) {
   return results;
 }
 
-// True when `target` (already absolute) is contained within `root`. The extra
-// separator guards against sibling prefixes (root=`C:\repo` must not match
-// `C:\repo-evil`). Works on both POSIX and Windows separators.
-export function isWithinRepo(resolved, root) {
-  const boundary = root.endsWith(sep) ? root : root + sep;
-  return resolved === root || resolved.startsWith(boundary);
-}
+// Path containment (issue #372): isWithinRepo now lives in the shared
+// scripts/lib/path-contained.mjs and is re-exported above. It resolves both
+// sides and, on win32, compares case-insensitively.
 
 /**
  * Scan markdown files under docsDir for internal links that either escape the
  * repo root or point at a non-existent path inside it.
- * Returns { checked, problems } where problems is a list of human-readable
- * error strings (BROKEN: for missing files, OUTSIDE: for traversal attempts).
+ * Returns { checked, problems, files } where problems is a list of human-readable
+ * error strings (BROKEN: for missing files, OUTSIDE: for traversal attempts) and
+ * files is the list of markdown files that were scanned.
  */
 export function checkLinks(docsDirArg = docsDir, repoRootArg = repoRoot) {
   const problems = [];
   let checked = 0;
 
-  for (const file of walkDir(docsDirArg)) {
+  const files = walkDir(docsDirArg);
+  for (const file of files) {
     const content = readFileSync(file, "utf-8");
     const baseDir = dirname(file);
     const rel = file.slice(repoRootArg.length + 1);
@@ -78,7 +79,7 @@ export function checkLinks(docsDirArg = docsDir, repoRootArg = repoRoot) {
     }
   }
 
-  return { checked, problems };
+  return { checked, problems, files };
 }
 
 // ── Main ────────────────────────────────────────────────────────────────────
@@ -87,8 +88,7 @@ const isMain = process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isMain) {
-  const { checked, problems } = checkLinks(docsDir, repoRoot);
-  const mdFiles = walkDir(docsDir);
+  const { checked, problems, files } = checkLinks(docsDir, repoRoot);
 
   for (const p of problems) console.error(p);
 
@@ -96,7 +96,7 @@ if (isMain) {
     console.error(`\n${problems.length} broken or out-of-repo internal link(s) found.`);
     process.exit(1);
   } else {
-    console.log(`OK: ${mdFiles.length} markdown files checked, ${checked} internal links valid.`);
+    console.log(`OK: ${files.length} markdown files checked, ${checked} internal links valid.`);
     process.exit(0);
   }
 }
