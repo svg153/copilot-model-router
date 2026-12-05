@@ -16,6 +16,12 @@ comments at `model-router/server.mjs:80-83` and enforced at
 token is **defense in depth**, not an authentication boundary against a local
 user who already owns the machine.
 
+Issue #338 adds §7, which covers a different surface that reaches the same
+product: the third-party upstreams consumed by `.github/workflows/refresh-data.yml`
+when they regenerate the model-data snapshot. Sections 1-6 are about the control
+plane (writes); §7 is about the data plane (what the canvas displays), written with
+the same ES/EN bullet pattern.
+
 ---
 
 ## 1. What the token is / Qué es el token
@@ -177,6 +183,117 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   (`model-router/renderer/client-actions.mjs:7`) and as `?token=` in `sseUrl()`
   (`model-router/renderer/client-actions.mjs:533`), sourced from
   `ROUTER_TOKEN = BOOT.routerToken` (`model-router/renderer/client-core.mjs:18`).
+
+## 7. Compromised upstream / poisoned data in `refresh-data` / Upstream comprometido y datos envenenados en `refresh-data`
+
+The token defends writes. It has nothing to say about the other input the product
+consumes: `model-router/data/models-enriched.json`, the snapshot the canvas
+downloads at runtime to fill the vendor, price, benchmark and speed columns
+(`.github/workflows/refresh-data.yml:4-7`).
+
+### 7.1 The risk / El riesgo
+
+- ES: Ese snapshot no lo escribe este repo: lo genera
+  `scripts/build-data.mjs` uniendo tres fuentes de terceros —
+  `models.dev/api.json`, `verseles/showdown` y `jeinlee1991/chinese-llm-benchmark`
+  (`scripts/build-data.mjs:7-13`, `:51-56`). Si una de esas fuentes se ve
+  comprometida o cambia de manos, su contenido entra en el snapshot con valores
+  controlados por el atacante (precios, vendor, benchmarks, ids de modelo, cadenas
+  de texto). Y como el runtime descarga ese fichero de `main`
+  (`model-router/enrichment.mjs:37`, `:42`), un `main` envenenado afecta a cada
+  instalación.
+- EN: That snapshot is not authored here: `scripts/build-data.mjs` builds it by
+  joining three third-party sources — `models.dev/api.json`, `verseles/showdown`
+  and `jeinlee1991/chinese-llm-benchmark` (`scripts/build-data.mjs:7-13`, `:51-56`).
+  If one of them is compromised or changes hands, attacker-controlled values
+  (prices, vendor names, benchmarks, model ids, text fields) flow into the snapshot.
+  And because the runtime downloads that file from `main`
+  (`model-router/enrichment.mjs:37`, `:42`), a poisoned `main` reaches every install.
+
+The hard part is that integrity alone does not help here: a regeneration run
+produces a *self-consistent* snapshot + manifest + pin for malicious inputs, so
+digest checks pass. The controls that matter are the ones that keep upstream out of
+`main` without a human in the loop, plus the ones that make a bad download loud
+instead of silent.
+
+### 7.2 What the repo actually does about it / Qué hace el repo realmente
+
+1. **Refreshed artifacts never land on `main` directly.** The workflow opens (or
+   updates) a pull request from `chore/refresh-model-data` with `base: main`
+   (`.github/workflows/refresh-data.yml:79-81`), the `infrastructure` label
+   (`:84`) and a body that states "The workflow never pushes to `main` directly;
+   review the snapshot diff before merging" (`:91`). The diff is the review surface:
+   a human reads what upstream changed before installs can. The PR-opening action is
+   itself pinned to a commit SHA
+   (`uses: peter-evans/create-pull-request@3ffccacd… # v8.1.3`, `:72`), so a
+   compromised tag of that third-party action cannot silently swap the step out.
+   Issue #30 established this "reviewable PR" rule.
+2. **`--verify` runs *before* the PR opens, in the same job.** A PR authored with
+   the default `GITHUB_TOKEN` does not trigger other workflows, so a gate placed in
+   CI on the bot PR would never run; the workflow therefore verifies the exact bytes
+   the PR will carry (`refresh-data.yml:14-18`, `:60-63`).
+   `node scripts/build-data.mjs --verify` (`scripts/build-data.mjs:764-765`) checks
+   every artifact's SHA-256 against `manifest.json` (`:655-672`) **and** that
+   `manifest.json` hashes to `manifest.pin.json` (`:741-759`). A tampered or
+   half-regenerated pair fails the run before a PR exists.
+3. **Third-party raw sources are pinned to commit SHAs** so a rebuild downloads
+   byte-identical payloads and reproduces the same hashes
+   (`scripts/build-data.mjs:42-50`). `models.dev` is the honest exception: it is a
+   versioned API endpoint, not a file at a git ref, so it stays unpinned
+   (`:44-45`) — which is precisely why its contribution only becomes visible as a
+   diff in a PR that someone must merge.
+4. **The suite is dispatched explicitly against the refresh branch.** Since #311 the
+   workflow dispatches `test.yml` (lint + full suite) against the branch after the PR
+   opens (`refresh-data.yml:93-104`), so the PR shows those checks before it can merge,
+   even though the bot authorship suppressed the automatic run.
+5. **At runtime, the download is not trusted on sight — and rejection is named.**
+   `fetchVerifiedSnapshot` only trusts bytes that match the manifest digest (#218),
+   and since #277 the manifest itself must first hash to the pin that ships inside
+   the extension package (`model-router/enrichment.mjs:549-557`, `:615-623`;
+   `MANIFEST_PIN_FILE` `:33`, `readPinnedManifestSha` `:394-399`). That breaks the
+   TOFU pair: an attacker who controls `main` can rewrite snapshot *and* manifest,
+   but not the pin that never travels over the mutable channel
+   (`scripts/build-data.mjs:689-699`). Every rejection now carries a reason
+   (`FALLBACK_REASONS`, `enrichment.mjs:318-324` — e.g. `MANIFEST_PIN_MISMATCH`) that
+   is logged and exposed on `/catalog` as `snapshot.fallbackReason`, so a poisoned or
+   stripped snapshot degrades visibly instead of masquerading as a healthy catalog
+   (`:312-316`).
+6. **Release integrity closes the packaging side.** `npm run check:release`
+   (`scripts/check-release-integrity.mjs`, core in `scripts/lib/release-integrity.mjs`,
+   issues #195/#295) reports phantom releases — a `chore(release): vX.Y.Z` commit on
+   `main` without its tag, GitHub release and `CHANGELOG.md` section — so the pin a
+   client carries always corresponds to a real, reviewable release rather than to an
+   arbitrary commit. Provenance also travels with the generated file itself:
+   `meta.sources` plus per-source licence and "what was taken" metadata
+   (`scripts/build-data.mjs:58-60`, `:623`), so whoever audits a snapshot can see
+   which upstream produced each field.
+
+### 7.3 Honest limits / Límites honestos
+
+- ES: **La verificación demuestra coherencia interna, no bondad.** `--verify` y el
+  pin prueban que snapshot, manifiesto y pin encajan entre sí; no prueban que el
+  precio o el benchmark de upstream sean ciertos ni benignos. Un dato válido pero
+  falso (un precio inventado, un modelo que no existe) pasa todos los gates: la
+  última línea de defensa es la revisión humana del diff antes de mergear.
+- EN: **Verification proves consistency, not goodness.** `--verify` and the pin
+  prove the snapshot, manifest and pin agree with each other; they do not prove the
+  upstream price or benchmark is true or benign. Valid-but-false data (an invented
+  price, a model that does not exist) passes every gate. The last line of defence is
+  a human reading the diff before merge.
+- **There is no publisher signature.** The trust anchor is this repository: `main`
+  after a reviewed PR, plus the pin bundled in the shipped package. Integrity is
+  SHA-256 tamper-evidence and tamper-resistance, not cryptographic authentication of
+  the upstream (no cosign/SLSA attestation on the snapshot).
+- **`models.dev` is unpinned** (`scripts/build-data.mjs:44-45`), so two builds at
+  different times can legitimately differ; the reviewable PR is what turns that
+  variability into an auditable change instead of an automatic update.
+- **Poisoned data cannot cross into the control plane.** The snapshot is display and
+  matching data: it never grants write access. Mutations still require
+  `X-Router-Token` (§3), and the renderer paints text with `textContent`, never with
+  `innerHTML` (`model-router/renderer/client-routers.mjs:18`, §4.4). The realistic
+  blast radius of a fully merged, fully "verified" malicious snapshot is wrong or
+  misleading columns in the canvas — and a human routing decision made on those
+  wrong facts — not code execution or an unauthorized `routing.json` write.
 
 > No real token values appear in this document by design. Treat any concrete hex
 > string in code, docs, or logs as a placeholder.
