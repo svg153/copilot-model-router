@@ -13,6 +13,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Issue #311: PRs opened by refresh-data.yml are authored with the default
+  # GITHUB_TOKEN, which never auto-triggers workflows (recursion guard), so the
+  # suite arrived untested on data-only PRs. refresh-data.yml now dispatches
+  # this workflow explicitly against chore/refresh-model-data after opening the
+  # PR; the run attaches its checks to the PR head commit.
+  workflow_dispatch:
 
 permissions:
   contents: read

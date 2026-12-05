@@ -173,6 +173,34 @@ sigue dirigiendo reviewers pero deja de ser gate duro; los controles
 compensatorios son `enforce_admins` y los status checks. Si se quiere el gate de
 reviews, se aplica con el fragmento manual y el dry-run lo reportará como gap.
 
+## Refresh-data PRs and the test suite (issue #311)
+
+The `Refresh model data` workflow opens its PR with the default `GITHUB_TOKEN`,
+and a PR authored with that token never auto-triggers other workflows (GitHub's
+recursion guard). That is why refresh-data PRs such as #286 merged data-only
+changes with no `test.yml` checks. The fix (in `.github/workflows/`):
+
+- `test.yml` accepts `workflow_dispatch` in addition to push/PR.
+- After opening or updating the PR, `refresh-data.yml` runs
+  `gh workflow run test.yml --ref chore/refresh-model-data`; an explicit
+  dispatch is not subject to the recursion guard, and its checks attach to the
+  PR head commit, so the PR shows `lint` and the `test` matrix before merge.
+
+For branch protection this means: if the `lint`/`test` contexts above are set
+as required, a refresh-data PR cannot merge until the dispatched suite is green
+on its head SHA. The build-time `build-data.mjs --verify` gate remains as a
+belt-and-braces check (dispatch is best-effort: it needs `workflow_dispatch`
+to be defined on `main`, so the first refresh PR after this change may still
+rely on it).
+
+*En español:* los PRs de refresh-data se abrían con `GITHUB_TOKEN`, que no
+dispara otros workflows (guarda anti-recursión), y por eso #286 se mergeó sin
+CI. Desde #311, `test.yml` acepta `workflow_dispatch` y `refresh-data.yml`
+lanza la suite explícitamente contra `chore/refresh-model-data` tras abrir el
+PR; los checks quedan anclados al commit head del PR. Si `lint`/`test` son
+status checks requeridos, el PR de refresh no puede mergearse sin la suite en
+verde. El gate `--verify` en build se mantiene como redundancia.
+
 ## What this does NOT protect / lo que esto NO protege
 
 - Scripts other than `check-release-integrity.mjs` (e.g. `build-data.mjs`) are
