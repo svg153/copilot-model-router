@@ -22,6 +22,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    # Static correction lint (#199): eslint with the JavaScript recommended set
+    # minus formatting (see eslint.config.mjs). One Linux leg is enough — the
+    # rules are OS-independent — so it runs in parallel with the test matrix and
+    # fails fast on dead imports, unused bindings or promise-executor returns.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install devDependencies (eslint only)
+        run: npm ci
+
+      - name: npm run lint
+        run: npm run lint
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -75,3 +95,25 @@ jobs:
         # client flows against the same loopback server. Both OS (#160).
         shell: bash
         run: npm run e2e:renderer
+
+  release-integrity:
+    # Issue #195: fail when a `chore(release): vX.Y.Z` commit has no matching
+    # `vX.Y.Z` tag or no `## [X.Y.Z]` CHANGELOG section (a "phantom release"
+    # like the v1.0.33 drift). Runs on Linux only: it inspects repo text and
+    # git refs, not the runtime. fetch-depth: 0 + tag fetch give the script the
+    # full history and every tag to cross-check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Check release tag/CHANGELOG integrity
+        shell: bash
+        run: node scripts/check-release-integrity.mjs
+

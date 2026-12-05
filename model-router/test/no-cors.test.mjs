@@ -96,7 +96,10 @@ test("HTML canvas, SSE and /vendor emit no Access-Control-* headers", async () =
     assertNoCors(html.headers, "GET /");
 
     const controller = new AbortController();
-    const sse = await fetch(`${base()}events`, { signal: controller.signal });
+    // Issue #197: /events is token-gated (EventSource can only pass it as a
+    // query param), so the SSE response class under test is the authenticated
+    // one; the 403 refusal shape is covered in the last test of this file.
+    const sse = await fetch(`${base()}events?token=${entry.token}`, { signal: controller.signal });
     assert.equal(sse.status, 200);
     assertNoCors(sse.headers, "GET /events");
     controller.abort();
@@ -122,6 +125,12 @@ test("error responses (404 JSON, 403 Host-reject, 403 POST-token) emit no CORS h
     });
     assert.equal(badPost.status, 403);
     assertNoCors(badPost.headers, "POST /routing without token (403)");
+
+    // Issue #197: the SSE token refusal is another 403 response class and must
+    // stay CORS-silent like the rest.
+    const badSse = await fetch(`${base()}events`);
+    assert.equal(badSse.status, 403, "GET /events without the token is refused (#197)");
+    assertNoCors(badSse.headers, "GET /events without token (403)");
 });
 
 test("a cross-origin GET with an Origin header is not granted CORS", async () => {

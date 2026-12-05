@@ -389,6 +389,13 @@ export function defaultRoutingFor(catalog = []) {
     if (!models.length) return DEFAULT_ROUTING;
 
     const ranked = [...models].sort((a, b) => cheapness(a) - cheapness(b));
+    /*
+     * Deuda latente destapada por eslint (#199): el ranking por coste se
+     * calcula pero nunca se consume; cada rol se resuelve vía stageModel()
+     * justo debajo. Se reporta en el PR y NO se altera la lógica de enrutado
+     * para satisfacer el linter.
+     */
+    // eslint-disable-next-line no-unused-vars -- ver comentario superior (#199)
     const execute = ranked[0].id;
     const stageModel = (role) => resolveModelId(DEFAULT_ROUTING.roles[role].model, models);
     const executeModel = stageModel("execute");

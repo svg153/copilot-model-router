@@ -81,6 +81,9 @@ const BETA_RAW = `${JSON.stringify(DOC_BETA, null, 2)}\n`;
 const NEWER_RAW = `${JSON.stringify(routerDoc("beta", { displayName: "más nuevo" }), null, 2)}\n`;
 
 before(async () => {
+    // #198: los seams de inyección están gateados tras esta env; sin ella son
+    // no-op. El suite de crash-recovery necesita armar fallos, así que opta in.
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
     routing.setDefaultCatalogLoader(async () => stubCatalog);
     await mkdir(routersDir, { recursive: true });
 });
@@ -88,6 +91,7 @@ before(async () => {
 after(async () => {
     routing.setDefaultCatalogLoader(null);
     clearInjectedFsFailure();
+    delete process.env.COPILOT_ROUTER_FS_INJECTION;
     await removeTempDir(home);
 });
 
@@ -277,4 +281,26 @@ test("guard newer-truth también vía mutación: el save posterior respeta el be
     assert.equal(await readFile(routerFile("beta"), "utf8"), NEWER_RAW, "la reconciliación del save no renombró");
     assert.deepEqual(await jsonFiles(), ["alfa.json", "beta.json", "gamma.json"]);
     assert.deepEqual(await journals(), []);
+});
+
+// --------------------------------------------------------------------------
+// 6) #198: sin la env COPILOT_ROUTER_FS_INJECTION=1 los seams son no-op.
+//    Un importador directo no puede armar un fallo en runtime de usuario.
+// --------------------------------------------------------------------------
+
+test("sin env, injectFsFailure es no-op: la operación inyectada sigue teniendo éxito", async () => {
+    await reset();
+    // Desactivamos el seam explícitamente aunque el hook lo haya activado.
+    delete process.env.COPILOT_ROUTER_FS_INJECTION;
+    try {
+        // Mismo arm que el test (1) de arriba, que con env SÍ lanza EIO.
+        injectFsFailure("writeFile", ".rename-");
+        await renameAlfaToBeta(); // no debe rechazar: el seam está gateado
+
+        assert.deepEqual(await jsonFiles(), ["beta.json"], "el rename completó con éxito");
+        assert.ok(await exists(routerFile("beta")), "beta quedó escrito");
+        assert.deepEqual(await journals(), [], "sin journal huérfano");
+    } finally {
+        process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    }
 });

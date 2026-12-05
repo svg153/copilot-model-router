@@ -108,7 +108,9 @@ test("broadcastRouting drops a client whose write throws and still delivers to h
 
 test("destroying an SSE client socket does not crash the server and unregisters it", async () => {
     const connected = await new Promise((resolve, reject) => {
-        const req = http.get(`${entry.url}events`, (res) => {
+        // Issue #197: /events is token-gated, so the socket under test must
+        // authenticate (as a query param) to reach the registered-stream state.
+        const req = http.get(`${entry.url}events?token=${entry.token}`, (res) => {
             res.once("data", () => resolve({ req, res }));
         });
         req.on("error", reject);
@@ -122,7 +124,7 @@ test("destroying an SSE client socket does not crash the server and unregisters 
     // 'error' event and crash the test process / extension.
     connected.req.destroy();
     connected.res.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise((resolve) => { setTimeout(resolve, 80); });
 
     const out = await post("routing", { roles: { plan: { model: "custom/plan" } } });
     assert.equal(out.status, 200, "the server is alive and broadcasting after a dead SSE socket");

@@ -8,6 +8,18 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.64] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.63...v1.0.64).
+
+## [1.0.63] - 2026-12-05
+
+- fix(persistence): GC cubre tmp de routing.json y removed solo cuenta unlinks exitosos (#192) ([#201](https://github.com/svg153/copilot-model-router/pull/201))
+- fix(renderer): cancelar timer de reconexion SSE en pagehide/unload (#194) ([#203](https://github.com/svg153/copilot-model-router/pull/203))
+- chore(release): documentar drift v1.0.33 y gate CI de integridad tag/CHANGELOG (#195) ([#202](https://github.com/svg153/copilot-model-router/pull/202))
+- hardening(persistence): gatear injectFsFailure tras COPILOT_ROUTER_FS_INJECTION=1 (#198) ([#204](https://github.com/svg153/copilot-model-router/pull/204))
+- chore(ci): eslint de correccion + job en test.yml (#199) ([#205](https://github.com/svg153/copilot-model-router/pull/205))
+
 ## [1.0.62] - 2026-12-05
 
 - fix(persistence): GC de ficheros *.tmp huerfanos en ROUTERS_DIR (#179) ([#190](https://github.com/svg153/copilot-model-router/pull/190))
@@ -138,6 +150,25 @@ release, so its entries mirror the published release notes.
 
 - test(renderer): pin every client module to its own golden (#103) ([#115](https://github.com/svg153/copilot-model-router/pull/115))
 - fix(server): sanear los errores HTTP de las APIs del canvas (#108) ([#116](https://github.com/svg153/copilot-model-router/pull/116))
+
+## [1.0.33] - 2026-12-05
+
+**Anomalía de release (drift): versión bumps que nunca llegó a publicarse.** El
+commit de bump `1bca440 chore(release): v1.0.33` llegó a `main` y subió
+`package.json` a `1.0.33`, pero `release.yml` interrumpió su ejecución justo
+después de ese push: nunca se creó el tag `v1.0.33` ni su GitHub release. El
+único cambio que debía componer v1.0.33 —el PR #115, `test(renderer): pin every
+client module to its own golden (#103)`— quedó absorbido por las notas generadas
+de v1.0.34, porque `gh release create --generate-notes` compara contra el último
+tag existente (`v1.0.32`) y por tanto lista #115 bajo v1.0.34.
+
+Se documenta el hueco aquí en lugar de mover #115 fuera de `[1.0.34]`: moverlo
+sería **menos honesto**, porque este archivo refleja las notas realmente
+publicadas, y la release v1.0.34 sí incluyó #115. Duplicar el bullet en una
+sección `[1.0.33]` inventaría cambios de una release que nunca existió. Esta
+sección existe solo para dejar constancia del drift y como baseline explícito del
+gate de integridad `scripts/check-release-integrity.mjs`, que exime `1.0.33` de
+exigir tag y notas propias para que CI pase. Ver issue #195.
 
 ## [1.0.32] - 2026-12-05
 

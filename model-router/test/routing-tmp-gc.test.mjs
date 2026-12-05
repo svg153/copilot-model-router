@@ -112,3 +112,38 @@ test("reconcileRouters (arranque) ejecuta el GC de tmp huérfanos en ROUTERS_DIR
     assert.ok(Array.isArray(result.routers));
     assert.equal(typeof result.revision, "string");
 });
+
+// Issue #192 (defecto 1): routing.json se escribe de forma atómica en ARTIFACT_DIR,
+// así que un tmp huérfano de ese directorio (no solo de ROUTERS_DIR) debe
+// reclamarse también en el reconcile de arranque.
+test("reconcileRouters reclama también los tmp huérfanos de ARTIFACT_DIR", async () => {
+    const dir = routing.ARTIFACT_DIR;
+    await mkdir(dir, { recursive: true });
+    const orphan = `routing.json.999993.${oldTs()}.7.tmp`;
+    await touch(dir, orphan);
+    await touch(dir, "routing.json.bak", "{}"); // un bak legítimo no debe borrarse
+    const result = await routing.reconcileRouters();
+    const remaining = await list(dir);
+    assert.ok(!remaining.includes(orphan), "el tmp huérfano de ARTIFACT_DIR debería reclamarse");
+    assert.ok(remaining.includes("routing.json.bak"), "el .bak no debe tocarse");
+    assert.ok(Array.isArray(result.routers));
+});
+
+// Issue #192 (defecto 2): `removed` no debe contar los unlink que fallan. Un
+// directorio cuyo nombre encaja en el esquema writeAtomic se lista y parsea como
+// candidato, pero unlink() lanza (EISDIR/EPERM), de modo que el GC debe informarlo
+// como 0 reclamos y dejarlo intacto.
+test("removed solo cuenta los unlink que tienen éxito (fallo de unlink no suma)", async () => {
+    const dir = await scratchDir("failed-unlink");
+    // Directorio (no fichero) con nombre writeAtomic antiguo y de otro PID.
+    const blockerName = `locked.json.999992.${oldTs()}.1.tmp`;
+    await mkdir(join(dir, blockerName), { recursive: true });
+    // Un fichero huérfano real, reclamable, para confirmar que sí cuenta.
+    await touch(dir, `gone.json.999991.${oldTs()}.2.tmp`);
+    const { removed } = await routing.gcOrphanedTmpFiles(dir);
+    assert.equal(removed, 1, "solo el unlink con éxito debe contar");
+    const remaining = await list(dir);
+    assert.ok(remaining.includes(blockerName), "el directorio inamovible permanece");
+    assert.ok(!remaining.some((n) => n.startsWith("gone.json.")));
+});
+

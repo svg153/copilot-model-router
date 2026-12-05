@@ -522,6 +522,13 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 The routing regression tests run with `npm test`, which delegates to
 `node --test model-router/test/` (the whole directory; see `package.json`).
+Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
+a correction-only rule set — the JavaScript recommended rules minus formatting,
+enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
+`node_modules/`, `model-router/data/`, `model-router/vendor/`, the generated
+`__golden__/` pins and the renderer fixtures excluded. A `lint` job in
+`.github/workflows/test.yml` gates every PR with it. There is deliberately no
+formatter: `npm run lint` never complains about style.
 After an intentional, reviewed renderer change, regenerate the pinned golden
 HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
 gets its own `__golden__/client-*.js` pin, and the suite fails if a client
@@ -531,7 +538,8 @@ Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
 ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
 flows over HTTP: router save, config save, router apply (model pins), undo, the
 412 optimistic-concurrency conflict, the 400 ClientError contract, the token
-guard (`403` without `X-Router-Token`), a sanitized `GET /catalog`, and the
+guard (`403` without `X-Router-Token`, and — since #197 — `403` on `GET /events?token=`
+whose anonymous requests also never consume an SSE slot), a sanitized `GET /catalog`, and the
 canvas HTML (`BOOT.routerToken` plus all eight `client-*.mjs` modules embedded).
 It prints `ok N/N` and exits non-zero on any failure, never touches your real
 files, and never logs the token. Teardown is best-effort: closing the server and
@@ -772,20 +780,52 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   los errores JSON): los datos de enrutado no quedan en cachés del webview ni de
   intermediarios. Única excepción deliberada: `/vendor/*` (three.js estático, sin
   datos sensibles) sigue cacheable 24 h.
-- Los GET **no** exigen token a propósito: `EventSource` no puede enviar headers
-  custom y la propia página HTML —que incluye el token— se sirve sin
-  autenticación, por lo que un token en GET no elevaría la barra frente a un
-  proceso local pero sí rompería el SSE. La mitigación es `no-store` más las
-  defensas de transporte.
+- Los GET **no** exigen token a propósito: la propia página HTML —que es quien
+  contiene el token— se sirve sin autenticación, por lo que un token en GET no
+  elevaría la barra frente a un proceso local pero sí complicaría el cliente. Única
+  excepción: `/events`, que sí lo exige desde #197 (ver el siguiente punto), porque
+  allí lo que se protege no es la confidencialidad de un dato sino las 4 plazas del
+  stream. La mitigación del resto de GET es `no-store` más las defensas de transporte.
+- **Autenticación del stream SSE (issue #197)**: `/events` exige el token por
+  instancia como query param `?token=...` (`EventSource` no puede enviar headers
+  custom) y lo valida con la misma comparación *timing-safe* que usa el header
+  `X-Router-Token` de los POST. La comprobación es lo primero del handler, **antes**
+  de contabilizar conexiones: una petición sin token, con token vacío o equivocado
+  recibe un **403** limpio (con `no-store`, sin CORS, no es `text/event-stream` y su
+  cuerpo no devuelve el valor recibido) y **no consume ninguna de las 4 plazas**.
+  Antes de #197 cualquier proceso loopback podía abrir 4 streams inactivos y dejar el
+  canvas con un 503 permanente, agravado por el *backoff* de ~60 s introducido en
+  #177. El renderer (`client-actions.mjs`) compone la URL con `sseUrl()`, es decir
+  `/events?token=<BOOT.routerToken>`, y lo conserva también en las reconexiones con
+  *backoff*. El token nunca se registra: el formateador de logs del servidor
+  (`formatErrorForLog` → `redactToken`) sustituye `?token=...` y `&token=...` por
+  `token=<redacted>` en nombre, mensaje y stack, de modo que una URL con credenciales
+  citada por un error no acaba en el log local.
+  EN: SSE stream authentication (issue #197). `/events` requires the per-instance
+  token as a `?token=...` query param (`EventSource` cannot send custom headers) and
+  validates it with the same constant-time comparison used for the `X-Router-Token`
+  header on POSTs. The check is the first thing in the handler, **before** any slot
+  accounting: a request with no token, an empty one, or a wrong one gets a clean
+  **403** (no-store, no CORS, not a `text/event-stream`, and its body never echoes
+  what was sent) and **does not consume any of the 4 slots**. Before #197 any loopback
+  process could park 4 idle streams and leave the canvas on a permanent 503, made
+  worse by the ~60 s *backoff* introduced in #177. The renderer (`client-actions.mjs`)
+  builds the URL with `sseUrl()`, i.e. `/events?token=<BOOT.routerToken>`, and keeps it
+  on *backoff* reconnects too. The token is never logged: the server log formatter
+  (`formatErrorForLog` → `redactToken`) replaces `?token=...` and `&token=...` with
+  `token=<redacted>` in the name, message and stack, so a credentialed URL quoted by an
+  error cannot end up in the machine-local log.
 - **Endurecimiento del stream SSE (issue #163, corregido en #177)**: `/events`
   admite como máximo **4 conexiones simultáneas** por instancia del servidor; la
-  quinta y siguientes se rechazan con un **503** limpio (con `no-store`, sin CORS,
-  sin credenciales) sin tocar a las clientes ya conectadas. Antes se respondía
+  quinta y siguientes **autenticadas** se rechazan con un **503** limpio (con
+  `no-store`, sin CORS,
+  sin credenciales) sin tocar a las clientes ya conectadas (sin token el rechazo es
+  el 403 de #197, previo a la cuenta de plazas). Antes se respondía
   **429** como `text/event-stream` con un frame `retry: 30000`, pero eso era
   engañoso: según la spec de EventSource cualquier status distinto de 200 es un
   error **fatal** (la fuente pasa a CLOSED, el cuerpo no se parsea y no hay
   reconexión automática), así que una pestaña rechazada con un
-  `new EventSource("/events")` pelado se quedaba **muerta para siempre**. Ahora el
+  `new EventSource("/events")` pelado (sin token y sin *backoff*) se quedaba **muerta para siempre**. Ahora el
   servidor se limita a señalar "vuelve más tarde" con el 503, y el *backoff*
   vive en el cliente (`client-actions.mjs`): reintento exponencial (1 s, 2 s, 4 s…
   con tope ~60 s) que se reinicia tras una apertura correcta. En la conexión
@@ -796,13 +836,15 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   limpieza es garantizada en `req.on("close")`, `error` y cierre del servidor: se
   libera la plaza y se cancela el intervalo, sin fugas de sockets ni de timers.
   EN: SSE stream hardening (issue #163, fixed in #177). `/events` allows at most
-  **4 concurrent connections** per server instance; further ones are refused with
+  **4 concurrent connections** per server instance; further **authenticated** ones are
+  refused with
   a clean **503** (no-store, no CORS, no credentials) while live clients keep
-  receiving broadcasts. It used to answer **429** as a `text/event-stream` with a
+  receiving broadcasts (without a token the refusal is the earlier #197 **403**, before
+  any slot counting). It used to answer **429** as a `text/event-stream` with a
   `retry: 30000` frame, but that was misleading: per the EventSource spec any
   status other than 200 is a **fatal** error (the source goes CLOSED, the body is
   never parsed and there is no automatic reconnect), so a rejected tab opened with
-  a bare `new EventSource("/events")` stayed **dead forever**. Now the server only
+  a bare `new EventSource("/events")` (no token, no *backoff*) stayed **dead forever**. Now the server only
   signals "try again later" with the 503, and the backoff lives in the client
   (`client-actions.mjs): exponential retries (1s, 2s, 4s… capped at ~60s) that
   reset after a successful open. On a normal connection the stream still opens
@@ -812,6 +854,19 @@ El panel habla con un servidor HTTP efímero solo en `127.0.0.1`. Sus proteccion
   immediately). Cleanup is guaranteed on `req.on("close")`, response `error` and
   server close: the slot is released and the interval cancelled, with no socket or
   timer leaks.
+- **Cancelación del backoff SSE al cerrar la página (issue #194)**: el backoff de
+  #177 dejaba un `setTimeout` de reconexión en el aire cuando se cerraba el panel,
+  con su `EventSource` viva asociada. `connectEvents` ahora registra handlers de
+  `pagehide` y `unload` que cancelan el timer pendiente y cierran la fuente, y
+  marcan el cierre para que un `onerror` tardío no rearma nada. Como `pagehide`
+  también dispara al entrar en el bfcache, un `pageshow` con `persisted` reabre el
+  stream para no perder las actualizaciones en vivo. Fuga menor, pero evitable.
+  EN: the #177 backoff left a pending reconnect `setTimeout` (and its live
+  `EventSource`) behind when the panel closed. `connectEvents` now handles
+  `pagehide` and `unload` to clear the pending timer and close the source, and
+  flags the page as leaving so a late `onerror` cannot re-arm the backoff. Because
+  `pagehide` also fires on bfcache entry, a `pageshow` with `persisted` reopens the
+  stream so live updates are not lost.
 - **Anti DNS-rebinding**: se rechaza cualquier `Host` que no sea
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
@@ -853,7 +908,8 @@ ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
 en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` temporal y recorre de
 extremo a extremo por HTTP: guardar router, guardar configuración, aplicar router
 (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el
-`ClientError` 400, el guardián de token (`403` sin `X-Router-Token`), un
+`ClientError` 400, el guardián de token (`403` sin `X-Router-Token` y, desde #197,
+`403` también en `GET /events?token=` sin consumir plazas SSE), un
 `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los ocho
 módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto
 de cero si algo falla; nunca toca tus archivos reales ni registra el token.
@@ -861,6 +917,14 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 `COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
 (`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
+
+ES: el análisis estático se lanza con `npm run lint` (`eslint . --max-warnings 0`,
+issue #199): un conjunto de reglas de corrección — las recomendadas de JavaScript
+sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios
+del repo, dejando fuera `node_modules/`, `model-router/data/`,
+`model-router/vendor/`, los `__golden__/` generados y los fixtures del renderer.
+Un job `lint` en `.github/workflows/test.yml` lo ejecuta en cada PR. No hay
+formateador a propósito: `npm run lint` nunca se queja del estilo.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se
 monta en un sandbox `vm` (con las mismas globales que provee el canvas) y se

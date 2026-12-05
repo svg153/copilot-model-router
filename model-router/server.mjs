@@ -35,13 +35,19 @@ import { renderHtml } from "./renderer/index.mjs";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
-// Issue #163: SSE hardening. /events stayed an unauthenticated (by design —
-// see the #107 note above), never-ending stream with no admission control and
-// no keep-alive: any local process could pin open sockets indefinitely, idle
-// proxies could sever live streams, and an EventSource dropped by the limit or
-// a restart would reconnect instantly, hammering the loopback server.
+// Issue #163: SSE hardening. /events was an unauthenticated, never-ending
+// stream with no admission control and no keep-alive: any local process could
+// pin open sockets indefinitely, idle proxies could sever live streams, and an
+// EventSource dropped by the limit or a restart would reconnect instantly,
+// hammering the loopback server.
 // Defaults below; each is overridable through startServer deps (tests, future
-// tuning) without touching the no-CORS / no-store / token-free-GET contract.
+// tuning) without touching the no-CORS / no-store contract.
+// Issue #197: that admission control was useless while GET /events stayed
+// token-free — any loopback process could occupy all SSE slots and leave the
+// canvas with a permanent 503. The stream now demands the same per-instance
+// token as the POST mutations, carried as a ?token= query param because
+// EventSource cannot send custom headers. Unauthenticated requests are refused
+// BEFORE a slot is taken, so an attacker can no longer exhaust the pool.
 const SSE_MAX_CONNECTIONS = 4;
 // Comment frames ("heartbeat") keep intermediaries alive; SSE clients ignore
 // lines starting with ':'.
@@ -71,13 +77,15 @@ const VENDOR_DIR = join(HERE, "vendor");
 
 // Issue #107: every dynamic response carries no-store so routing data (model
 // pins, provider labels, benchmarks) never persists in the webview's disk
-// cache, an intermediate cache or a Service Worker. The loopback server cannot
-// rely on a bearer token for GET/SSE: EventSource has no custom headers, and
-// the unauthenticated HTML page already embeds BOOT.routerToken, so a GET
-// token check would not raise the bar against a local process while it would
-// break SSE. Host allow-list, no CORS, CSP frame-ancestors and the POST token
-// guard stay as-is; only /vendor/* (static third-party assets, no sensitive
-// data) remains cacheable.
+// cache, an intermediate cache or a Service Worker. Plain state-read GETs
+// (/routing, /routers, /catalog, /data, /defaults) stay token-free: the
+// unauthenticated HTML page already embeds BOOT.routerToken, so a GET token
+// check would not raise the bar against a local process. Issue #197 restores
+// the exception the slot-exhaustion needs: /events DOES require the token,
+// because each open stream holds a scarce resource (see the #163 note above).
+// Host allow-list, no CORS, CSP frame-ancestors and the POST token guard stay
+// as-is; only /vendor/* (static third-party assets, no sensitive data) remains
+// cacheable.
 function sendJson(res, status, payload) {
     const body = JSON.stringify(payload);
     res.writeHead(status, {
@@ -181,6 +189,18 @@ export function scrubPaths(text) {
     return String(text ?? "").replace(DRIVE_PATH_RE, "<path>").replace(POSIX_PATH_RE, "<path>");
 }
 
+// Issue #197: the SSE token travels as a query param (?token=…), so a request
+// URL that ends up inside an error message (fetch/URL failures embed the href
+// they were given) would copy the per-instance secret into the machine-local
+// log. Any text headed for the log is redacted: the parameter name stays so
+// the line is still diagnosable, its value never does.
+const TOKEN_QUERY_RE = /([?&]token=)[^&\s"'`,;)\\]*/gi;
+
+/** Replace `?token=<value>` / `&token=<value>` query params with a placeholder. */
+export function redactToken(text) {
+    return String(text ?? "").replace(TOKEN_QUERY_RE, "$1<redacted>");
+}
+
 /**
  * Default machine-local log line for an unexpected error: "<name>: <message>"
  * with absolute paths scrubbed. With MODEL_ROUTER_DEBUG_STACK=1 the original
@@ -188,7 +208,7 @@ export function scrubPaths(text) {
  * full local diagnostics.
  */
 export function formatErrorForLog(error) {
-    const name = scrubPaths(error?.name ?? "Error");
+    const name = redactToken(scrubPaths(error?.name ?? "Error"));
     let message = error?.message;
     if (typeof message !== "string") {
         // Non-error values (strings thrown by older code, etc.): log them as
@@ -198,10 +218,10 @@ export function formatErrorForLog(error) {
                 ? String(error)
                 : "";
     }
-    message = scrubPaths(message);
+    message = redactToken(scrubPaths(message));
     const head = message ? `${name}: ${message}` : name;
     if (!debugStacksEnabled()) return head;
-    const stack = typeof error?.stack === "string" ? error.stack : "";
+    const stack = typeof error?.stack === "string" ? redactToken(error.stack) : "";
     return stack ? `${head}\n${stack}` : head;
 }
 
@@ -378,6 +398,21 @@ export async function startServer(deps) {
         }
 
         if (req.method === "GET" && url.pathname === "/events") {
+            // Issue #197: SSE admission is gated on the same per-instance token
+            // the POST mutations use. EventSource cannot send custom headers, so
+            // the canvas passes it as ?token=… (client-actions.mjs); the compare
+            // reuses tokenMatches, i.e. the same constant-time hashing as the
+            // header check. This runs BEFORE the slot bookkeeping below, so an
+            // unauthenticated connection can never occupy one of the
+            // sseMaxConnections streams: without the gate any loopback process
+            // could park 4 idle sockets and leave the canvas on a permanent 503
+            // (worse still with the ~60s client backoff of #177). A non-200 is
+            // fatal to EventSource, which is fine here: a legitimate canvas
+            // always knows the token, and the client backoff covers restarts.
+            if (!tokenMatches(url.searchParams.get("token"), token)) {
+                sendJson(res, 403, { error: "missing or invalid token" });
+                return;
+            }
             // Issue #163 (1): admission control. entry.clients is the live-slot
             // registry (broadcastRouting prunes dead entries on write failure),
             // so its size is the authoritative concurrent-connection count.
@@ -711,7 +746,7 @@ export async function startServer(deps) {
         reportUnexpected(error);
     }
 
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve) => { server.listen(0, "127.0.0.1", resolve); });
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     boundPort = port;

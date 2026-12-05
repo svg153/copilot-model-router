@@ -511,18 +511,33 @@ let routersLockTail = Promise.resolve();
 // crash-recovery suite arms one-shot failures at each point of the journaled
 // rename path (journal write, staging write, commit rename) to prove no point
 // of the sequence can leave visible inconsistent state.
+//
+// Hardening (issue #198): the seam is gated behind an explicit env flag
+// `COPILOT_ROUTER_FS_INJECTION === "1"`. Without it, `injectFsFailure` and
+// `clearInjectedFsFailure` are no-ops, so a direct importer of this module
+// (the seams are NOT on the public routing.mjs facade) cannot arm a failure in
+// a real user runtime. They stay exported for test compatibility; the
+// crash-recovery suite opts in via that env in its setup.
 let fsFail = null;
+
+function fsInjectionEnabled() {
+    return process.env.COPILOT_ROUTER_FS_INJECTION === "1";
+}
 
 /** Arm a one-shot failure of `fsName` for the next call whose first string
  *  argument matches `pathIncludes` (a substring, or a predicate on the path).
  *  The arm is consumed by the FIRST call that matches; it never leaks: the
- *  wrappers clear it once fired, and `fsFail` is module-private. */
+ *  wrappers clear it once fired, and `fsFail` is module-private.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
 export function injectFsFailure(fsName, pathIncludes) {
+    if (!fsInjectionEnabled()) return;
     fsFail = { fsName, pathIncludes, fired: false };
 }
 
-/** Disarm a pending injection that never matched, so it cannot leak into a later call. */
+/** Disarm a pending injection that never matched, so it cannot leak into a later call.
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
 export function clearInjectedFsFailure() {
+    if (!fsInjectionEnabled()) return;
     fsFail = null;
 }
 
@@ -607,9 +622,12 @@ function parseTmpName(name) {
 }
 
 /**
- * Removes orphaned writeAtomic temporaries from `dir`. Returns the count removed.
- * Never throws on individual unlink races (a file a concurrent writer just claimed
- * is skipped via `.catch`). Call only while holding the routers lock.
+ * Removes orphaned writeAtomic temporaries from `dir`. Returns the count of
+ * files this pass actually reclaimed. Never throws: an unlink that fails (a
+ * concurrent writer re-claimed the name, a transient lock) is skipped and left
+ * uncounted. Call only while holding the routers lock. Defaults to ROUTERS_DIR;
+ * the reconcile also runs it over dirname(ROUTING_FILE) to catch routing.json
+ * temporaries stranded in ARTIFACT_DIR (#192).
  */
 export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
     let entries;
@@ -626,8 +644,16 @@ export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
         if (!meta) continue;
         if (meta.pid === process.pid) continue;
         if (now - meta.ts < maxAge) continue;
-        await unlink(join(dir, name)).catch(() => {});
-        removed += 1;
+        // Issue #192: only count a file this pass actually reclaimed. A failed
+        // unlink (a concurrent writer re-claimed the name, a transient Windows
+        // lock, or a stray non-file matching the scheme) leaves the entry on
+        // disk, so incrementing the counter there would overstate the result.
+        try {
+            await unlink(join(dir, name));
+            removed += 1;
+        } catch {
+            /* unlink failed: the file is still there, don't count it */
+        }
     }
     return { removed };
 }
@@ -731,7 +757,12 @@ async function reconcileRoutersUnlocked() {
         await finaliseRenameJournal(entry);
     }
     // Issue #179: reclaim stranded writeAtomic temporaries while we are here.
-    await gcOrphanedTmpFiles();
+    // Issue #192: routing.json is written atomically into ARTIFACT_DIR by
+    // saveRouting/resetRouting/undoRouting, so a crash between write and rename
+    // strands `routing.json.<pid>.<ts>.<seq>.tmp` there too. Reclaim both dirs;
+    // they never overlap (routers vs. artifacts), so no double-count.
+    await gcOrphanedTmpFiles(ROUTERS_DIR);
+    await gcOrphanedTmpFiles(dirname(ROUTING_FILE));
     // Issue #196: reconciliation converges the directory after a crash; drop the
     // cached depth so the next read re-scans even if settling a journal moved a
     // level. (A rename settles in ROUTERS_DIR, not the stack, but invalidating is
