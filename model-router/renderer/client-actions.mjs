@@ -523,6 +523,9 @@ try {
       state = next;
       savedRouting = cloneConfig(next);
       if (data && typeof data.revision === "string") routingRevision = data.revision;
+      // Issue #181: sync the routers undo chip from the broadcast depth. Guarded so
+      // a page without the routers tab loaded still consumes the routing push.
+      if (typeof applyBroadcastRoutersUndos === "function") applyBroadcastRoutersUndos(data);
       renderAll();
     } catch (error) { /* ignore malformed push */ }
   });

@@ -121,8 +121,15 @@ function readBody(req) {
     });
 }
 
-function broadcastRouting(entry, routing, revision) {
-    const payload = `event: routing\ndata: ${JSON.stringify({ routing, revision: revision ?? "" })}\n\n`;
+function broadcastRouting(entry, routing, revision, routersUndos) {
+    const data = { routing, revision: revision ?? "" };
+    // Issue #181: the routers undo-stack depth travels with every broadcast so a
+    // second tab can refresh its "Deshacer disponible: N" chip after a remote
+    // mutation. Validated like the BOOT field (renderer/index.mjs): a non-finite
+    // value is omitted, so older or unrelated frames never clobber the depth a
+    // client already knows.
+    if (Number.isFinite(routersUndos)) data.routersUndos = Math.max(0, Math.trunc(routersUndos));
+    const payload = `event: routing\ndata: ${JSON.stringify(data)}\n\n`;
     // Issue #127: a write to a socket that died mid-broadcast must not abort the
     // whole loop (that dropped updates for the healthy windows and, after the #120
     // guard, degraded the user's successful save). Drop the broken client and keep
@@ -308,7 +315,9 @@ export async function startServer(deps) {
             warningCode = "applySubagentSettings";
         }
         try {
-            (broadcast ?? broadcastRouting)(entry, routing, revision);
+            // Issue #181: routing mutations also echo the routers undo-stack depth
+            // so every tab keeps its "Deshacer disponible: N" chip in sync.
+            (broadcast ?? broadcastRouting)(entry, routing, revision, await routersUndoDepth());
         } catch (error) {
             recordDegraded({ endpoint, step: "broadcastRouting", error });
             if (!warning) {
@@ -324,6 +333,25 @@ export async function startServer(deps) {
         const out = diag ?? {};
         out.degraded = degraded.slice();
         return out;
+    }
+
+    /**
+     * Issue #181: routers mutations (save/rename/delete/undo) change the undo-stack
+     * depth but never touch routing.json, so historically they emitted no SSE frame
+     * — a second tab kept showing a stale "Deshacer disponible: N". They now push a
+     * routing frame carrying the fresh depth. routing.json itself is unchanged, so
+     * the current document is echoed back to keep every tab consistent. A failed
+     * notification degrades (recorded) rather than turning a committed mutation into
+     * an error reply, matching the #120 post-persist contract.
+     */
+    async function broadcastRoutersDepth(undos) {
+        try {
+            const routing = await loadRouting();
+            const revision = await routingRevision();
+            (broadcast ?? broadcastRouting)(entry, routing, revision, undos);
+        } catch (error) {
+            recordDegraded({ endpoint: "routers", step: "broadcastRouting", error });
+        }
     }
 
     async function handle(req, res) {
@@ -485,6 +513,13 @@ export async function startServer(deps) {
                 } else {
                     sendJson(res, 404, { error: "not found" });
                     return;
+                }
+                // Issue #181: save/rename/delete/undo already carry the new depth in
+                // `result.undos`; push it over SSE so other tabs sync their undo chip.
+                // /routers/apply changed routing.json and already broadcast it through
+                // notifyAfterPersist, so it is skipped here to avoid a duplicate frame.
+                if (url.pathname !== "/routers/apply") {
+                    await broadcastRoutersDepth(result?.undos);
                 }
                 sendJson(res, 200, result);
             } catch (error) {
