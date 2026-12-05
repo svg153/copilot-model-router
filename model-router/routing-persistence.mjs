@@ -482,9 +482,12 @@ let renameJournalSeq = 0;
  *   else ending in `.tmp` is left untouched;
  * - files carrying OUR pid are never removed — they belong to a writeAtomic still
  *   in flight in this process;
- * - files from another pid are removed only once older than the age threshold, so
- *   a concurrent write in a live process (which stamps a fresh timestamp) is safe.
- *   A dead process stops refreshing its timestamps, so its orphans age out.
+ * - files from another pid are removed once their age reaches the threshold
+ *   (strictly younger files are kept), so a concurrent write in a live process
+ *   (which stamps a fresh timestamp) is safe. A dead process stops refreshing
+ *   its timestamps, so its orphans age out. A threshold of 0 reclaims even a
+ *   same-millisecond foreign tmp, which keeps the test deterministic on fast
+ *   CI runners (the old `<=` comparison raced against Date.now granularity).
  *
  * The threshold defaults to 2 minutes (writeAtomic completes in milliseconds) and
  * is overridable via COPILOT_ROUTER_TMP_GC_MS for tests.
@@ -533,7 +536,7 @@ export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
         const meta = parseTmpName(name);
         if (!meta) continue;
         if (meta.pid === process.pid) continue;
-        if (now - meta.ts <= maxAge) continue;
+        if (now - meta.ts < maxAge) continue;
         await unlink(join(dir, name)).catch(() => {});
         removed += 1;
     }
