@@ -30,6 +30,9 @@ await writeFile(
 
 const { startServer } = await import("../server.mjs");
 const routing = await import("../routing.mjs");
+// Seam de test (#196): `reset` vacía routers.bak por fuera del módulo, así que
+// debe invalidar la caché de profundidad igual que haría un reconcile de arranque.
+const { resetUndoDepthStats } = await import("../routing-persistence.mjs");
 
 const routersDir = routing.ROUTERS_DIR;
 const routersBakDir = routing.ROUTERS_BAK_DIR;
@@ -94,6 +97,8 @@ const getJson = async (path) => {
 async function reset() {
     await rm(routersDir, { recursive: true, force: true });
     await rm(routersBakDir, { recursive: true, force: true });
+    // El borrado cruza el módulo: invalida la caché de profundidad (#196).
+    resetUndoDepthStats();
 }
 
 async function names() {

@@ -43,6 +43,28 @@ export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
 const RENAME_MARKER = ".last-rename";
 
 /**
+ * Issue #196: `routersUndoDepth` scans the whole snapshot stack (readdir +
+ * per-level reads via `readLevels`) on every call, but it also runs on the
+ * hot-path of every routing.json save — `notifyAfterPersist` echoes the depth
+ * so tabs keep their "Deshacer disponible: N" chip in sync (issue #181). A
+ * routing.json save never touches `routers.bak`, so that scan is pure waste
+ * repeated per save. Cache the last computed depth and drop it only where the
+ * stack actually changes (snapshot/push, level drop, undo, reconcile).
+ *
+ * Like `withRoutersLock` (#182), the cache is per-process and best-effort across
+ * separate canvas instances writing the same directory; every mutation this
+ * process performs through the module keeps it correct, and reconcile at
+ * startup / mutation converges it after external changes.
+ */
+let cachedUndoDepth = null;
+let undoDepthScans = 0;
+
+/** Force the next `routersUndoDepth` to re-read the stack from disk. */
+function invalidateUndoDepthCache() {
+    cachedUndoDepth = null;
+}
+
+/**
  * Writes data to `target` atomically via a uniquely named tmp file + rename.
  *
  * Issue #127: the old fixed "target + .tmp" suffix was shared by two concurrent
@@ -204,8 +226,14 @@ async function readLevelMarker(dir) {
  * Stack levels, oldest first. The flat pre-#166 backup, when present, is the
  * oldest level; its timestamp comes from the directory mtime because the old
  * format stored none.
+ *
+ * Issue #196: every read that scans the whole snapshot stack goes through here,
+ * and it is the expensive part (readdir + per-level reads). Counting those scans
+ * is a test-only seam (see `routersUndoDepth`); production leaves it at 0 unless
+ * a test resets/reads it.
  */
 async function readLevels() {
+    undoDepthScans += 1;
     const out = [];
     const flat = await readRouterFiles(ROUTERS_BAK_DIR);
     if (Object.keys(flat).length) {
@@ -251,7 +279,26 @@ async function readLevels() {
 
 /** How many undos are pending: the depth of the snapshot stack. */
 export async function routersUndoDepth() {
-    return (await readLevels()).length;
+    if (cachedUndoDepth === null) {
+        cachedUndoDepth = (await readLevels()).length;
+    }
+    return cachedUndoDepth;
+}
+
+/**
+ * Test-only seam (#196): reports how many full stack scans `readLevels` has done
+ * since the last reset and clears both the counter and the cached depth, so a
+ * test can measure that repeated routing saves scan `routers.bak` only once.
+ * Production code never calls it.
+ */
+export function undoDepthScanStats() {
+    return { scans: undoDepthScans, cached: cachedUndoDepth };
+}
+
+/** Test-only seam (#196): zero the scan counter and invalidate the depth cache. */
+export function resetUndoDepthStats() {
+    undoDepthScans = 0;
+    cachedUndoDepth = null;
 }
 
 /**
@@ -310,6 +357,7 @@ async function snapshotRouters(kind = "save") {
         await dropLevel(levels[cursor]);
         depth -= 1;
     }
+    invalidateUndoDepthCache();
     return dir;
 }
 
@@ -331,9 +379,11 @@ async function dropLevel(level) {
             await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
         }
         await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
+        invalidateUndoDepthCache();
         return;
     }
     await rm(level.dir, { recursive: true, force: true });
+    invalidateUndoDepthCache();
 }
 
 /**
@@ -682,6 +732,11 @@ async function reconcileRoutersUnlocked() {
     }
     // Issue #179: reclaim stranded writeAtomic temporaries while we are here.
     await gcOrphanedTmpFiles();
+    // Issue #196: reconciliation converges the directory after a crash; drop the
+    // cached depth so the next read re-scans even if settling a journal moved a
+    // level. (A rename settles in ROUTERS_DIR, not the stack, but invalidating is
+    // cheap here and keeps the cache honest after any external recovery.)
+    invalidateUndoDepthCache();
 }
 
 /**
