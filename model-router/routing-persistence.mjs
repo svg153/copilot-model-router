@@ -360,7 +360,7 @@ async function restoreLegacyLevel(level) {
         await writeAtomic(target, prevRaw);
     }
     const marker = await readLevelMarker(level.dir);
-    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+    if (marker && typeof marker.to === "string" && isSafeRouterName(marker.to)) {
         try {
             await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
             changed = true;
@@ -393,7 +393,7 @@ async function restoreLevel(level) {
         await unlink(join(ROUTERS_DIR, file)).catch(() => {});
         changed = true;
     }
-    if (marker && typeof marker.to === "string" && ROUTER_NAME_RE.test(marker.to)) {
+    if (marker && typeof marker.to === "string" && isSafeRouterName(marker.to)) {
         try {
             await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
             changed = true;
