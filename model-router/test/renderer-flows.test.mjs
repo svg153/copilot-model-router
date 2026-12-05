@@ -509,13 +509,6 @@ function mountCoreClient(boot, { uiLang = "es" } = {}) {
         console,
         BOOT: boot,
         UI_LANG: uiLang,
-        // isPicked se usa en renderFilterBar (client-core) pero no está definido
-        // en ningún módulo del repo: sin este fallback el boot del harness reventaría.
-        isPicked: function (key) {
-            const filters = sandbox.filters;
-            if (!filters || !filters.picked) return true;
-            return filters.picked[key] === true;
-        },
         document: {
             getElementById: (id) => {
                 if (!nodes.has(id)) nodes.set(id, makeNode("div"));
@@ -811,4 +804,34 @@ test("inter-módulos: un guardado degradado (#120) deja el cliente usable para e
     assert.equal(diskAfterUndo.roles.plan.model, current, "el undo revierte el guardado degradado");
     assert.equal(client.sandbox.routingRevision, await revisionFromDisk());
     assert.equal(client.sandbox.state.roles.plan.model, current);
+});
+
+test("core: los chips del filtro de modelos salen de isPicked, definido en el propio core (#176)", async () => {
+    const boot = await bootCore();
+    // El boot ya no puede apoyarse en un isPicked inyectado desde el harness:
+    // sin la definición del core, renderFilterBar lanza ReferenceError y el
+    // montaje revienta justo aquí.
+    const client = mountCoreClient(boot);
+    const nodeText = (node) => (node.tag === "#text"
+        ? String(node.textContent)
+        : (node.children || []).map(nodeText).join(""));
+    const chips = () => walkButtons(client.node("modelFilter"))
+        .map((b) => ({ label: nodeText(b), pressed: b.attrs["aria-pressed"] }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    assert.deepEqual(chips(), [
+        { label: "Flash", pressed: "true" },
+        { label: "Plan", pressed: "true" },
+        { label: "Think", pressed: "true" },
+    ], "sin filtro de picks todos los modelos visibles están picked");
+
+    const flash = chips().find((c) => c.label === "Flash");
+    const flashButton = walkButtons(client.node("modelFilter")).find((b) => nodeText(b) === "Flash");
+    assert.ok(flash && flashButton);
+    flashButton.onclick();
+    assert.deepEqual(Object.keys(client.sandbox.filters.picked).sort(), ["customplan", "customthink"],
+        "togglePick siembra el set con lo visible y retira solo el modelo pulsado");
+    assert.deepEqual(chips(), [
+        { label: "Plan", pressed: "true" },
+        { label: "Think", pressed: "true" },
+    ], "el chip retirado deja de renderizarse y los demás siguen presionados");
 });

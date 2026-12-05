@@ -1136,6 +1136,15 @@ function invalidateMineKeys() {
 }
 
 /**
+ * Whether a model shows as selected in the filter bar. With no pick filter
+ * active (filters.picked === null) every visible model is on, which is exactly
+ * how togglePick seeds the set on the first click.
+ */
+function isPicked(key) {
+  return !filters.picked || filters.picked[key] === true;
+}
+
+/**
  * Flips one model in or out of the selection. The first click on an unfiltered
  * panel seeds the set with everything currently visible, so a single click
  * removes one model instead of reducing the list to one.
