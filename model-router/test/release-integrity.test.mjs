@@ -559,6 +559,56 @@ test("CLI exits 1 and reports a tag pointing at a wrong tree (issue #248)", { sk
     }
 });
 
+test("CLI reports an orphan PRE-RELEASE tag (issue #274: scan covers all v* tags)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+        });
+        // v1.0.99-rc1 is not strict semver, so isReleaseTagName drops it from
+        // version comparison, but the broadened scan must still catch it as an
+        // orphan: it points at an unreachable branch tip.
+        gitFixture(dir, ["checkout", "-q", "-b", "rc-line"]);
+        writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.99-rc1" }, null, 2) + "\n");
+        gitFixture(dir, ["add", "package.json"]);
+        gitFixture(dir, ["commit", "-q", "-m", "chore(release): v1.0.99-rc1 [skip ci]"]);
+        gitFixture(dir, ["tag", "v1.0.99-rc1"]);
+        gitFixture(dir, ["checkout", "-q", "main"]);
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /huérfano/);
+        assert.match(run.stderr, /v1\.0\.99-rc1/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI ignores a JUNK orphan tag in the scan (issue #274: vfoo stays excluded)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+        });
+        // "vfoo" starts with v but has no digit, so the broad scan predicate
+        // rejects it; the gate must stay green despite the unreachable junk tag.
+        gitFixture(dir, ["checkout", "-q", "-b", "junk-line"]);
+        writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "9.9.9" }, null, 2) + "\n");
+        gitFixture(dir, ["add", "package.json"]);
+        gitFixture(dir, ["commit", "-q", "-m", "junk"]);
+        gitFixture(dir, ["tag", "vfoo"]);
+        gitFixture(dir, ["checkout", "-q", "main"]);
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+        assert.ok(!run.stderr.includes("vfoo"), `vfoo must not be scanned:\n${run.stderr}`);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("CLI passes on the real repository state, including the repaired v1.0.77 (issue #248)", { skip: REPO_ONLY_SKIP }, (t) => {
     // Acceptance criterion: the gate keeps passing against the actual history —
     // every tag (76 as of this issue) is reachable from HEAD and its tree
@@ -602,6 +652,36 @@ test("isReleaseTagName ignores surrounding whitespace and nullish input", { skip
     assert.equal(isReleaseTagName("  v1.0.5  "), true);
     assert.equal(isReleaseTagName(null), false);
     assert.equal(isReleaseTagName(undefined), false);
+});
+
+// ── isScannableTagName: broad tag-scan filter (issue #274) ────────────────────
+// Orphan / wrong-tree monitoring must cover EVERY version-shaped tag, including
+// pre-release and build suffixes that strict semver drops; version comparison
+// still uses isReleaseTagName. Junk tags stay out.
+
+test("isScannableTagName accepts pre-release and build tags strict semver rejects", async () => {
+    const { isScannableTagName, isReleaseTagName } = await import("../../scripts/check-release-integrity.mjs");
+    for (const name of ["v1.0.99-rc1", "v1.0.0-beta.1", "v1.0.0+build", "v2.0.0-alpha+exp", "v1.0.0", "v12.30.7"]) {
+        assert.equal(isScannableTagName(name), true, `expected ${name} to be scanned`);
+    }
+    // Sanity: these pre-release/build shapes are NOT release tags, so the broad
+    // scan predicate is strictly wider than the strict one.
+    assert.equal(isReleaseTagName("v1.0.99-rc1"), false);
+    assert.equal(isReleaseTagName("v1.0.0+build"), false);
+});
+
+test("isScannableTagName rejects junk and non-v-prefixed tags", async () => {
+    const { isScannableTagName } = await import("../../scripts/check-release-integrity.mjs");
+    for (const name of ["vfoo", "release-1", "1.0.0", "v", "v-beta", "", "ver1.0.0"]) {
+        assert.equal(isScannableTagName(name), false, `expected ${JSON.stringify(name)} to be rejected`);
+    }
+});
+
+test("isScannableTagName trims whitespace and tolerates nullish input", async () => {
+    const { isScannableTagName } = await import("../../scripts/check-release-integrity.mjs");
+    assert.equal(isScannableTagName("  v1.0.99-rc1  "), true);
+    assert.equal(isScannableTagName(null), false);
+    assert.equal(isScannableTagName(undefined), false);
 });
 
 // --- Issue #263: scoped mode — the always() post-push gate distinguishes the

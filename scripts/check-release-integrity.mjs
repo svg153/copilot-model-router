@@ -368,6 +368,21 @@ export function isReleaseTagName(name) {
     return /^v\d+\.\d+\.\d+$/.test(String(name ?? "").trim());
 }
 
+/**
+ * Broad tag-scan predicate (issue #274): a tag is worth scanning for orphan /
+ * wrong-tree anomalies when it starts with `v` followed by a digit. Unlike
+ * `isReleaseTagName` (strict `vMAJOR.MINOR.PATCH`), this ACCEPTS pre-release and
+ * build suffixes (`v1.0.99-rc1`, `v1.0.0+build`) so that any version-shaped tag
+ * gets reachability / tree verification, not just the ones the CHANGELOG and
+ * bump-matcher understand. Junk tags (`vfoo`, `v2-beta` is still version-shaped
+ * but `vfoo`/`release-1` are not) stay out because they never begin with
+ * `v`+digit. Version COMPARISON still uses `isReleaseTagName`, so half-supported
+ * pre-release entries never pollute the per-version drift lookups.
+ */
+export function isScannableTagName(name) {
+    return /^v\d+/.test(String(name ?? "").trim());
+}
+
 function readTagVersions(repoRoot) {
     return new Set(
         git(repoRoot, ["tag", "--list", "v*"])
@@ -379,7 +394,9 @@ function readTagVersions(repoRoot) {
     );
 }
 
-/** version -> commit the `vX.Y.Z` tag points at (annotated tags are peeled). */
+/** version -> commit every scannable `v*` tag points at (issue #274: the
+ * orphan / wrong-tree scan covers ALL version-shaped tags, pre-release/build
+ * included; annotated tags are peeled). */
 function readTagCommitShas(repoRoot) {
     const out = {};
     const raw = git(repoRoot, [
@@ -389,7 +406,7 @@ function readTagCommitShas(repoRoot) {
     ]);
     for (const line of raw.split(/\r?\n/)) {
         const [name, type, oid, peeled] = line.split("\x1f").map((s) => (s ?? "").trim());
-        if (!isReleaseTagName(name)) continue;
+        if (!isScannableTagName(name)) continue;
         const commit = type === "tag" ? peeled : oid;
         if (commit) out[name.slice(1)] = commit;
     }
