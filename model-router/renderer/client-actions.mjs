@@ -519,10 +519,18 @@ renderAll();
 // (1s, 2s, 4s, ... con tope ~60s), reiniciado tras una apertura correcta.
 // El calculo del retardo es una funcion pura para poder unit-testearla
 // (ver test/sse-connection-limit.test.mjs).
+// Issue #197: /events exige el token de la instancia. EventSource no puede
+// enviar headers custom, asi que se pasa como query param ?token=… con el mismo
+// valor que el header X-Router-Token de los POST; el servidor lo compara en
+// tiempo constante y lo redacta de cualquier log.
 function sseReconnectDelayMs(attempt) {
   var n = Number(attempt) > 0 ? Math.floor(Number(attempt)) : 1;
   var delay = 1000 * Math.pow(2, n - 1);
   return delay > 60000 ? 60000 : delay;
+}
+
+function sseUrl() {
+  return "/events?token=" + encodeURIComponent(ROUTER_TOKEN || "");
 }
 
 (function connectEvents() {
@@ -536,7 +544,7 @@ function sseReconnectDelayMs(attempt) {
   function open() {
     var events;
     try {
-      events = new EventSource("/events");
+      events = new EventSource(sseUrl());
     } catch (error) {
       return; /* SSE unsupported: the page still works, just not live */
     }

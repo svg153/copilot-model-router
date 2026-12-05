@@ -13,6 +13,7 @@
 //   4. POST /undo -> restores the previous state.
 //   5. POST with a stale revision -> 412 with a ClientError body (never a 500).
 //   6. POST without the token -> 403; GET /catalog answers with the catalog + diagnostics.
+//      GET /events without the token -> 403 and no SSE slot is used (#197).
 //   7. GET / embeds BOOT.routerToken and the eight client-*.mjs modules.
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
@@ -304,9 +305,9 @@ report(
     })
 );
 
-// ---- flow 6: unauthenticated POST -> 403; GET /catalog is sanitized ---------
+// ---- flow 6: unauthenticated POST/SSE -> 403; GET /catalog is sanitized ------
 report(
-    "6/7 POST sin token -> 403; GET /catalog responde catálogo + diagnósticos",
+    "6/7 POST y GET /events sin token -> 403 (sin plazas SSE, #197); GET /catalog responde catálogo + diagnósticos",
     await check("flow 6", async () => {
         const unauth = await fetch(`${base}routing`, {
             method: "POST",
@@ -325,6 +326,24 @@ report(
             body: "{}",
         });
         assert.equal(wrong.status, 403, "a wrong token is rejected too");
+
+        // Issue #197: the SSE endpoint is token-gated as well, and an anonymous
+        // stream request must never occupy one of the 4 slots.
+        const sseNoToken = await fetch(`${base}events`);
+        assert.equal(sseNoToken.status, 403, `GET /events without the token: ${sseNoToken.status}`);
+        assert.equal(sseNoToken.headers.get("cache-control"), "no-store", "the SSE refusal is no-store");
+        const sseBody = await sseNoToken.text();
+        assert.ok(!sseBody.includes(token), "the SSE 403 body never echoes the token");
+
+        for (let i = 0; i < 6; i++) {
+            const refused = await fetch(`${base}events?token=`);
+            assert.equal(refused.status, 403, `anonymous stream attempt ${i + 1} refused`);
+            await refused.body?.cancel?.();
+        }
+        const sseAuth = await fetch(`${base}events?token=${token}`);
+        assert.equal(sseAuth.status, 200, "7 anonymous attempts consumed no slots: the real client still opens");
+        assert.match(sseAuth.headers.get("content-type") || "", /text\/event-stream/, "authenticated stream opens");
+        await sseAuth.body?.cancel?.();
 
         const out = await get("catalog");
         assert.equal(out.res.status, 200);

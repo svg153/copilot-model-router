@@ -1,7 +1,9 @@
 // Issue #107: all dynamic GET/SSE responses of the loopback server must carry
-// `Cache-Control: no-store` so routing data never persists in a cache. GETs
-// stay token-free (EventSource cannot send headers and the HTML page embeds
-// the token anyway); the POST mutation guard must keep working untouched.
+// `Cache-Control: no-store` so routing data never persists in a cache. Plain
+// state-read GETs stay token-free (the HTML page embeds the token anyway); the
+// POST mutation guard must keep working untouched. Issue #197 added the single
+// GET exception: /events demands the token as a ?query param, because every
+// open stream holds one of the scarce SSE slots.
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
@@ -69,11 +71,19 @@ test("GET / (canvas html with the embedded token) is no-store", async () => {
 
 test("SSE /events replies with Cache-Control: no-store", async () => {
     const controller = new AbortController();
-    const res = await fetch(`${base()}events`, { signal: controller.signal });
+    // Issue #197: the stream is token-gated; the token goes as a query param
+    // because EventSource cannot attach custom headers.
+    const res = await fetch(`${base()}events?token=${entry.token}`, { signal: controller.signal });
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
     assert.equal(res.headers.get("cache-control"), "no-store");
     controller.abort();
+});
+
+test("SSE /events without the token is a no-store 403 (#197)", async () => {
+    const res = await fetch(`${base()}events`);
+    assert.equal(res.status, 403, "/events now demands the instance token");
+    assert.equal(res.headers.get("cache-control"), "no-store");
 });
 
 test("error responses (404, 403) are no-store too", async () => {
