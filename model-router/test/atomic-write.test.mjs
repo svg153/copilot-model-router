@@ -9,7 +9,7 @@
 // All paths now funnel through one writeAtomic helper with a pid/timestamp/counter
 // tmp suffix and a finally cleanup.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -84,10 +84,54 @@ function assertTransientOnly(results) {
 }
 
 test("the source uses writeAtomic and no fixed ${target}.tmp path remains", () => {
-    const src = readFileSync(join(here, "..", "persistence", "atomic-write.mjs"), "utf8");
-    assert.match(src, /async function writeAtomic/, "the unified writeAtomic helper is defined");
-    assert.doesNotMatch(src, /`\$\{\s*(?:target|ROUTING_FILE)\s*\}\.tmp`/, "no fixed .tmp path literal");
-    assert.doesNotMatch(src, /writeFile\(\s*ROUTING_FILE\b/, "resetRouting no longer writes the live file directly");
+    const aw = readFileSync(join(here, "..", "persistence", "atomic-write.mjs"), "utf8");
+    assert.match(aw, /async function writeAtomic/, "the unified writeAtomic helper is defined");
+    assert.doesNotMatch(aw, /`\$\{\s*(?:target|ROUTING_FILE)\s*\}\.tmp`/, "no fixed .tmp path literal");
+    // Issue #198 hardening: the fs-failure seam must stay gated behind the explicit env
+    // flag, otherwise a direct importer of atomic-write.mjs could arm failures in a real
+    // runtime. Pinned here so the split #209 refactor cannot silently drop the gate.
+    assert.match(aw, /COPILOT_ROUTER_FS_INJECTION\s*===\s*"1"/, "the fs-injection gate reads the env flag");
+    assert.match(
+        aw,
+        /export function injectFsFailure[\s\S]*?if \(!fsInjectionEnabled\(\)\) return;/,
+        "injectFsFailure stays gated behind fsInjectionEnabled"
+    );
+    assert.match(
+        aw,
+        /export function clearInjectedFsFailure[\s\S]*?if \(!fsInjectionEnabled\(\)\) return;/,
+        "clearInjectedFsFailure stays gated behind fsInjectionEnabled"
+    );
+
+    // Issue #210: after split #209 the live routing.json writes (save/reset/undo) moved to
+    // the routing-persistence facade, so ROUTING_FILE and resetRouting no longer exist in
+    // atomic-write.mjs — the old scan there passed vacuously and the guard was dead. Scan
+    // the facade plus every persistence submodule, the files where ROUTING_FILE actually lives.
+    const sources = new Map([
+        ["routing-persistence.mjs (facade)", readFileSync(join(here, "..", "routing-persistence.mjs"), "utf8")],
+    ]);
+    const persistenceDir = join(here, "..", "persistence");
+    for (const f of readdirSync(persistenceDir)) {
+        if (f.endsWith(".mjs")) sources.set(`persistence/${f}`, readFileSync(join(persistenceDir, f), "utf8"));
+    }
+    // The facade must route the live routing.json write through the atomic seam...
+    assert.match(
+        sources.get("routing-persistence.mjs (facade)"),
+        /writeAtomic\(\s*ROUTING_FILE\b/,
+        "the facade writes routing.json via writeAtomic"
+    );
+    // ...and no persistence source may write the live routing.json directly (bypassing it).
+    for (const [name, src] of sources) {
+        assert.doesNotMatch(
+            src,
+            /writeFile\w*\(\s*ROUTING_FILE\b/,
+            `${name} must not write the live routing.json directly (bypasses the atomic seam)`
+        );
+        assert.doesNotMatch(
+            src,
+            /writeFile\w*\(\s*join\(\s*ARTIFACT_DIR\s*,\s*["']routing\.json["']/,
+            `${name} must not hardcode a direct routing.json write path`
+        );
+    }
 });
 
 test("concurrent saveRouter calls never corrupt the file and strand no tmp", async () => {
