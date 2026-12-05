@@ -68,7 +68,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
 
 - **Guardar / eliminar / deshacer**: cada cambio en `routers/` deja un snapshot en
   `routers.bak/undo-<n>/`, así que el botón **Deshacer** repite paso a paso el último
-  cambio encadenado: se pueden deshacer varios (la pila guarda como máximo 10). Cada
+  cambio encadenado: se pueden deshacer varios (la pila guarda como máximo 10). La única
+  excepción es el primer router creado sobre una carpeta vacía y sin historial previo:
+  no hay estado anterior que capturar, así que no se apila nivel y esa creación no es
+  deshacible. Cada
   snapshot es una foto completa de `routers/`, de modo que los routers creados después
   del snapshot sí desaparecen al deshacer. La pestaña informa en todo momento de
   cuántos deshaceres quedan. Con la pila agotada, `POST /routers/undo` responde `400`
@@ -570,7 +573,9 @@ fichero de índice: se deduce de listar el directorio, de modo que un nivel a me
 cuesta como mucho un deshacer y nunca oculta el resto. `GET /routers` y cada mutación
 devuelven `undos` (cuántos deshaceres quedan), el botón **Deshacer** consume un nivel
 por pulsación y el marcador de la pestaña lo refleja; al agotarse la pila el endpoint
-responde `400`.
+responde `400`. La primera creación con la carpeta `routers/` vacía y sin historial
+previo es la única que no apila nivel: no hay estado anterior que capturar, así que
+queda fuera del alcance del deshacer.
 
 EN: The `routers/` history is a stack bounded to 10 snapshots (issue #166). Each level
 lives in `routers.bak/undo-<id>/` with its own `.meta` record (`kind`, `timestamp` and
@@ -581,7 +586,9 @@ semantics, so upgrading never strands an existing backup. The stack has no index
 it is derived by listing the directory, so a half-written level costs at most one undo
 step and can never hide the rest. `GET /routers` and every mutation return `undos` (how
 many undos remain), the **Undo** button pops one level per press and the tab marker
-follows it; once the stack runs out the endpoint replies `400`.
+follows it; once the stack runs out the endpoint replies `400`. The only case that
+pushes no level is the very first router created over an empty `routers/` folder with no
+prior history: there is no earlier state to capture, so that creation is not undoable.
 
 EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
 (`routing.json`) and `POST /routers/undo` (`routers/`) reply `400` with a readable
