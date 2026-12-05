@@ -31,10 +31,15 @@ import { fingerprintFiles, readRouterFiles } from "./router-files.mjs";
  */
 let cachedUndoDepth = null;
 let undoDepthScans = 0;
+// Issue #215: mutation epoch. Bumped by every point that clears the cache, i.e.
+// whenever the on-disk stack may have changed. `routersUndoDepth` re-checks it
+// after its async scan to refuse caching a value a concurrent mutation superseded.
+let undoDepthEpoch = 0;
 
 /** Force the next `routersUndoDepth` to re-read the stack from disk. */
 export function invalidateUndoDepthCache() {
     cachedUndoDepth = null;
+    undoDepthEpoch += 1;
 }
 
 // ------------------------- undo snapshot stack (issue #166) ------------------
@@ -144,8 +149,23 @@ async function readLevels() {
 
 /** How many undos are pending: the depth of the snapshot stack. */
 export async function routersUndoDepth() {
+    // Issue #215: the scan is awaited, so a mutation can land between the read of
+    // `cachedUndoDepth` and the assignment below and call `invalidateUndoDepthCache`.
+    // Pinning the pre-await result at that moment would cache a depth below the real
+    // one until the next external change. Snapshot the epoch before scanning and only
+    // commit the value while no mutation superseded it; otherwise re-scan. Single
+    // threaded, the epoch cannot change after `readLevels` returns, so this settles on
+    // the first scan that no mutation interrupted.
     if (cachedUndoDepth === null) {
-        cachedUndoDepth = (await readLevels()).length;
+        for (;;) {
+            const epochBeforeScan = undoDepthEpoch;
+            const depth = (await readLevels()).length;
+            if (epochBeforeScan === undoDepthEpoch) {
+                cachedUndoDepth = depth;
+                return depth;
+            }
+            cachedUndoDepth = null;
+        }
     }
     return cachedUndoDepth;
 }
@@ -164,6 +184,9 @@ export function undoDepthScanStats() {
 export function resetUndoDepthStats() {
     undoDepthScans = 0;
     cachedUndoDepth = null;
+    // #215: a reset clears the cache like a mutation would, so it must advance the
+    // epoch too; otherwise an in-flight scan could still commit across the reset.
+    undoDepthEpoch += 1;
 }
 
 /**
