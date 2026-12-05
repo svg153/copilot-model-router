@@ -73,6 +73,16 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-readme.mjs
 
+      - name: Verify README ES/EN parity (#231)
+        # README.md (ES) and README.en.md (EN) must carry the same generated
+        # model-count block and the same mapped `##` section structure, plus the
+        # language switcher link. Runs both counter gates so a drift in either
+        # language fails the PR (EN block: `--write-en`).
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          node scripts/check-readme.mjs
+          node scripts/check-readme-i18n.mjs
+
       - name: Run test suite
         # Explicit bash shell: on windows-latest the default pwsh would pass the
         # glob literally to node, and Node 20 does not expand globs in --test

@@ -11,6 +11,7 @@
     "lint": "eslint . --max-warnings 0",
     "smoke": "node scripts/smoke.mjs",
     "check:readme": "node scripts/check-readme.mjs",
+    "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",
     "regen-golden": "node scripts/regen-golden.mjs",
     "test": "node --test model-router/test/",

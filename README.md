@@ -4,6 +4,8 @@ Extensión de canvas para la app de escritorio **GitHub Copilot**: decide qué m
 de IA se usa para cada tipo de tarea, para que el trabajo masivo no acabe en modelos
 premium por culpa de `Auto`.
 
+Read this in other languages: [ES](README.md) | [EN](README.en.md)
+
 ## Qué incluye
 
 | Pieza | Qué hace |
@@ -531,6 +533,11 @@ El panel se explica solo: la sección **Cómo funciona** resume qué es cada apa
 afecta, y debajo de **Roles del workflow** y **Subagentes fijados** hay una lista con el
 significado de *Effort* (presupuesto de razonamiento del modelo) y de cada valor de
 *Enforcement* (`required` / `preferred` / `inherit`).
+
+Los textos del README están en dos idiomas y ambos se validan en CI: `npm run
+check:readme` verifica las cifras de `README.md` contra `meta.counts`, y `npm run
+check:readme:i18n` verifica además que `README.en.md` tenga el mismo bloque generado y la
+misma estructura de secciones mapeada (issue #231).
 
 Invoke the four-stage workflow with:
 
