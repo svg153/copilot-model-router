@@ -113,3 +113,73 @@ test("a missing or unstamped previous document keeps the fresh timestamp", { ski
     assert.equal(preservePreviousTimestamp({ ...fresh }, null, ["generatedAt"]), false);
     assert.equal(fresh.generatedAt, "2026-11-03T04:00:00.000Z");
 });
+
+// ============================== fetchJson (issue #334) ==============================
+// Upstream responses are untrusted network input: a malformed or non-object body
+// must fail at the boundary naming the URL, never as a contextless SyntaxError
+// (or a later TypeError inside the collectors). The real fetch is stubbed; the
+// script imports cleanly because build-data.mjs only runs its pipeline as the
+// entry point.
+
+function stubFetch(body, init = {}) {
+    const original = globalThis.fetch;
+    const url = init.url ?? "https://upstream.example/api.json";
+    globalThis.fetch = async (u) => {
+        assert.equal(u, url);
+        return {
+            ok: init.ok ?? true,
+            status: init.status ?? 200,
+            statusText: init.statusText ?? "OK",
+            text: async () => body,
+        };
+    };
+    return { url, restore: () => { globalThis.fetch = original; } };
+}
+
+test("fetchJson rejects a malformed upstream body naming the URL", { skip: REPO_ONLY_SKIP }, async () => {
+    const { fetchJson } = await import("../../scripts/build-data.mjs");
+    const stub = stubFetch("<html>502 Bad Gateway</html>");
+    try {
+        await assert.rejects(
+            () => fetchJson(stub.url),
+            (error) => error.message.includes("invalid JSON") && error.message.includes(stub.url)
+        );
+    } finally {
+        stub.restore();
+    }
+});
+
+test("fetchJson rejects a JSON document that is not an object or array", { skip: REPO_ONLY_SKIP }, async () => {
+    const { fetchJson } = await import("../../scripts/build-data.mjs");
+    for (const [body, cause] of [["null", "null"], ["42", "number"], ['"a string"', "string"]]) {
+        const stub = stubFetch(body);
+        try {
+            await assert.rejects(
+                () => fetchJson(stub.url),
+                (error) => error.message.includes("unexpected JSON") && error.message.includes(cause)
+            );
+        } finally {
+            stub.restore();
+        }
+    }
+});
+
+test("fetchJson accepts a valid object response", { skip: REPO_ONLY_SKIP }, async () => {
+    const { fetchJson } = await import("../../scripts/build-data.mjs");
+    const stub = stubFetch('{"providers": {"openai": {"id": "openai"}}}');
+    try {
+        assert.deepEqual(await fetchJson(stub.url), { providers: { openai: { id: "openai" } } });
+    } finally {
+        stub.restore();
+    }
+});
+
+test("fetchJson propagates a non-OK HTTP status with the URL", { skip: REPO_ONLY_SKIP }, async () => {
+    const { fetchJson } = await import("../../scripts/build-data.mjs");
+    const stub = stubFetch("", { ok: false, status: 404, statusText: "Not Found" });
+    try {
+        await assert.rejects(() => fetchJson(stub.url), /404 Not Found for /);
+    } finally {
+        stub.restore();
+    }
+});

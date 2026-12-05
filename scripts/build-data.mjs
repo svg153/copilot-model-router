@@ -16,7 +16,7 @@
 // this itself.
 
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { preservePreviousTimestamp } from "./timestamps.mjs";
@@ -252,7 +252,27 @@ async function fetchText(url) {
     return text;
 }
 
-const fetchJson = async (url) => JSON.parse(await fetchText(url));
+/**
+ * Issue #334: the only unguarded JSON.parse left in the data pipeline parsed an
+ * untrusted upstream response bare: a CDN HTML error page surfaced as a context
+ * -less SyntaxError in the weekly refresh log, and a scalar document (`null`,
+ * `42`) sailed through to the collectors, which crashed later on Object.values
+ * of null. Reject at the boundary instead, naming the URL that produced the bad
+ * body, and require an object/array like every caller assumes.
+ */
+export async function fetchJson(url) {
+    const text = await fetchText(url);
+    let payload;
+    try {
+        payload = JSON.parse(text);
+    } catch (error) {
+        throw new Error(`invalid JSON from ${url}: ${error.message}`);
+    }
+    if (payload === null || typeof payload !== "object") {
+        throw new Error(`unexpected JSON from ${url}: expected an object or array, got ${payload === null ? "null" : typeof payload}`);
+    }
+    return payload;
+}
 
 /** Splits a GitHub-flavoured markdown table into headers plus cell rows. */
 function parseMarkdownTable(text) {
@@ -761,8 +781,13 @@ async function verifyManifest() {
     process.exit(bad ? 1 : 0);
 }
 
-if (process.argv.includes("--verify")) {
-    await verifyManifest();
-} else {
-    await main();
+// Issue #334: run only as the entry point so the guards above can be unit-
+// tested via import without triggering a live build.
+const isEntry = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) {
+    if (process.argv.includes("--verify")) {
+        await verifyManifest();
+    } else {
+        await main();
+    }
 }
