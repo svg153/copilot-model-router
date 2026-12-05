@@ -442,6 +442,14 @@ cd release
 `--repo` hace la descarga independiente del directorio de trabajo: funciona
 fuera de un clone y nunca resuelve el repo equivocado.
 
+El histórico completo de versiones está en [CHANGELOG.md](CHANGELOG.md): `release.yml`
+añade automáticamente la sección de cada release nuevo con un commit a `main` marcado
+`[skip ci]` (para no re-disparar los workflows de CI).
+
+*EN:* The full version history lives in [`CHANGELOG.md`](CHANGELOG.md), kept in sync
+automatically: after every release, `release.yml` prepends the new section and commits
+it to `main` with a `[skip ci]` message so CI is not retriggered.
+
 ## Uso
 
 Abre el panel **Model Router** desde el canvas, cambia lo que quieras y pulsa

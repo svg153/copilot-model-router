@@ -1,0 +1,238 @@
+# Changelog
+
+Histórico de versiones de la extensión model-router. Todas las notas
+destacadas de cada release se documentan en este archivo.
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.1.0/).
+
+All notable changes to the model-router extension are documented here.
+This file is updated automatically by `release.yml` after every GitHub
+release, so its entries mirror the published release notes.
+
+## [1.0.47] - 2026-12-05
+
+- test: e2e renderer flows — CLIENT_ROUTERS vs real loopback server ([#159](https://github.com/svg153/copilot-model-router/pull/159))
+
+## [1.0.46] - 2026-12-05
+
+- feat(routers): rename carries originalName so undo restores it and removes the new file ([#158](https://github.com/svg153/copilot-model-router/pull/158))
+
+## [1.0.45] - 2026-12-05
+
+- fix: truncate machine-local error logs to name+message (issue #144) ([#156](https://github.com/svg153/copilot-model-router/pull/156))
+- ci: add windows-latest matrix to test workflow (issue #145) ([#157](https://github.com/svg153/copilot-model-router/pull/157))
+
+## [1.0.44] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.43...v1.0.44).
+
+## [1.0.43] - 2026-12-05
+
+- test: real end-to-end suite for server + renderer (#128) ([#139](https://github.com/svg153/copilot-model-router/pull/139))
+- security: fijar create-pull-request a SHA + Dependabot github-actions ([#148](https://github.com/svg153/copilot-model-router/pull/148))
+- fix: undoRouting raises 400 on no-op like undoRouters (#141) ([#149](https://github.com/svg153/copilot-model-router/pull/149))
+- ux/docs: i18n degradedWarning, unify setStatus/setSavedStatus, README 500 (#142) ([#150](https://github.com/svg153/copilot-model-router/pull/150))
+- test: resilient e2e teardown and environment-independent guards (#143) ([#151](https://github.com/svg153/copilot-model-router/pull/151))
+
+## [1.0.42] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.41...v1.0.42).
+
+## [1.0.41] - 2026-12-05
+
+- fix(renderer): use the router returned by /routers/save when the list refresh fails (#121) ([#137](https://github.com/svg153/copilot-model-router/pull/137))
+- fix(router): harden SSE broadcast and make disk writes atomic (#127) ([#138](https://github.com/svg153/copilot-model-router/pull/138))
+
+## [1.0.40] - 2026-12-05
+
+- test: guard catalogFilter uniqueness and wiring order (#125) ([#135](https://github.com/svg153/copilot-model-router/pull/135))
+- docs(readme): fix stale test command, routers.json ref and document #116 error contract ([#136](https://github.com/svg153/copilot-model-router/pull/136))
+
+## [1.0.39] - 2026-12-05
+
+- test(persistence): vela el contrato ClientError de los errores de validación (#124) ([#134](https://github.com/svg153/copilot-model-router/pull/134))
+
+## [1.0.38] - 2026-12-05
+
+- fix(persistence): el undo sin cambios avisa en vez de devolver éxito vacío (#118) ([#131](https://github.com/svg153/copilot-model-router/pull/131))
+- fix(server): degrade post-persist failures to 200 instead of 500 (#120) ([#132](https://github.com/svg153/copilot-model-router/pull/132))
+- test: guard the documented no-CORS invariant of the loopback server ([#133](https://github.com/svg153/copilot-model-router/pull/133))
+
+## [1.0.37] - 2026-12-05
+
+- fix(renderer): no dejar la pestaña sucia al aplicar un router (#119) ([#130](https://github.com/svg153/copilot-model-router/pull/130))
+
+## [1.0.36] - 2026-12-05
+
+- test: guard that every client module is embedded in the renderer join ([#129](https://github.com/svg153/copilot-model-router/pull/129))
+
+## [1.0.35] - 2026-12-05
+
+- ux: aclarar que /routers/undo restaura el snapshot completo ([#117](https://github.com/svg153/copilot-model-router/pull/117))
+
+## [1.0.34] - 2026-12-05
+
+- test(renderer): pin every client module to its own golden (#103) ([#115](https://github.com/svg153/copilot-model-router/pull/115))
+- fix(server): sanear los errores HTTP de las APIs del canvas (#108) ([#116](https://github.com/svg153/copilot-model-router/pull/116))
+
+## [1.0.32] - 2026-12-05
+
+- fix(security): reject prototype keys in mergeRouting patch merges ([#114](https://github.com/svg153/copilot-model-router/pull/114))
+
+## [1.0.31] - 2026-12-05
+
+- fix(renderer): keep routers revision out of routing apply responses (#102) ([#113](https://github.com/svg153/copilot-model-router/pull/113))
+
+## [1.0.30] - 2026-12-05
+
+- test(renderer): probar catalogFilter desde la fuente compartida embebida ([#112](https://github.com/svg153/copilot-model-router/pull/112))
+
+## [1.0.29] - 2026-12-05
+
+- hardening: Cache-Control: no-store en los GET/SSE del servidor loopback (#107) ([#111](https://github.com/svg153/copilot-model-router/pull/111))
+
+## [1.0.28] - 2026-12-05
+
+- fix(ci): corregir indentación YAML inválida en test.yml ([#101](https://github.com/svg153/copilot-model-router/pull/101))
+- test: cubrir 403 (token ausente/incorrecto) en los endpoints /routers/* ([#110](https://github.com/svg153/copilot-model-router/pull/110))
+
+## [1.0.27] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.26...v1.0.27).
+
+## [1.0.26] - 2026-12-05
+
+- feat: Routers estilo VS Code — definiciones when, pestaña Routers y decisor explícito ([#98](https://github.com/svg153/copilot-model-router/pull/98))
+- ux: unificar terminología provider vs fabricante en la UI ([#99](https://github.com/svg153/copilot-model-router/pull/99))
+- refactor(routing): dividir el monolito en core/persistence/diagnostics ([#100](https://github.com/svg153/copilot-model-router/pull/100))
+
+## [1.0.25] - 2026-12-05
+
+- feat(routing): validar y persistir el pin de esfuerzo por modelo (Closes #80) ([#97](https://github.com/svg153/copilot-model-router/pull/97))
+
+## [1.0.24] - 2026-12-05
+
+- fix(check-readme): normalize CRLF line endings for portable drift check ([#96](https://github.com/svg153/copilot-model-router/pull/96))
+
+## [1.0.23] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.22...v1.0.23).
+
+## [1.0.22] - 2026-12-05
+
+- test: ampliar goldens del renderer a 1 por modulo (issue #86) ([#94](https://github.com/svg153/copilot-model-router/pull/94))
+- fix: fallbackProviderLabel devuelve fallback reconocible para etiqueta vacia (Closes #83) ([#95](https://github.com/svg153/copilot-model-router/pull/95))
+
+## [1.0.21] - 2026-12-04
+
+- feat: add text search to model catalog ([#92](https://github.com/svg153/copilot-model-router/pull/92))
+
+## [1.0.20] - 2026-12-04
+
+- docs: cifras del README derivadas de meta.counts ([#91](https://github.com/svg153/copilot-model-router/pull/91))
+
+## [1.0.19] - 2026-12-04
+
+- fix(vendor-hints): evitar colisiones de prefijos cortos (#85) ([#90](https://github.com/svg153/copilot-model-router/pull/90))
+
+## [1.0.18] - 2026-12-04
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.17...v1.0.18).
+
+## [1.0.17] - 2026-12-04
+
+- ci: smoke node --check sobre todos los .mjs ([#87](https://github.com/svg153/copilot-model-router/pull/87))
+- refactor: módulo compartido de normalización de ids ([#88](https://github.com/svg153/copilot-model-router/pull/88))
+- test: cover workflow.mjs ([#89](https://github.com/svg153/copilot-model-router/pull/89))
+
+## [1.0.16] - 2026-12-04
+
+- chore: refresh model data snapshot ([#73](https://github.com/svg153/copilot-model-router/pull/73))
+
+## [1.0.15] - 2026-12-04
+
+- test(vendor): exhaustive hint→vendor regression table (Closes #64) ([#72](https://github.com/svg153/copilot-model-router/pull/72))
+
+## [1.0.14] - 2026-12-04
+
+- fix(snapshot): add CURATED_OVERRIDES for runtime-only models (Closes #62) ([#75](https://github.com/svg153/copilot-model-router/pull/75))
+
+## [1.0.13] - 2026-12-04
+
+- fix(vendor-hints): hydrafusion resolves to Microsoft, not GitHub Copilot (Closes #61) ([#74](https://github.com/svg153/copilot-model-router/pull/74))
+
+## [1.0.12] - 2026-12-04
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.11...v1.0.12).
+
+## [1.0.11] - 2026-12-04
+
+- docs(readme): document model data origin pipeline (snapshot vs heuristic) ([#67](https://github.com/svg153/copilot-model-router/pull/67))
+- feat(byok): readable provider labels with rename affordance ([#69](https://github.com/svg153/copilot-model-router/pull/69))
+- refactor(vendor-hints): unify vendor inference into a single shared module ([#66](https://github.com/svg153/copilot-model-router/pull/66))
+
+## [1.0.10] - 2026-12-04
+
+- chore: refresh model data snapshot ([#58](https://github.com/svg153/copilot-model-router/pull/58))
+
+## [1.0.9] - 2026-12-04
+
+- harden: recuperación de errores humanos + fixes teclado/a11y (impeccable P2) ([#59](https://github.com/svg153/copilot-model-router/pull/59))
+
+## [1.0.8] - 2026-11-12
+
+- feat(router): buscador de modelos + panel bilingüe ES/EN (P1-2/P1-3) ([#57](https://github.com/svg153/copilot-model-router/pull/57))
+
+## [1.0.7] - 2026-11-12
+
+- chore: refresh model data snapshot ([#54](https://github.com/svg153/copilot-model-router/pull/54))
+
+## [1.0.6] - 2026-11-12
+
+- docs: PRODUCT.md (impeccable init) ([#55](https://github.com/svg153/copilot-model-router/pull/55))
+- Craft P1-1: guardado protegido con revisión de cambios, conflicto 412 y deshacer ([#56](https://github.com/svg153/copilot-model-router/pull/56))
+
+## [1.0.5] - 2026-11-12
+
+- feat(bench): fijar esfuerzo en Comparativas + snapshot 2026-11 con estimación cross-generación ([#53](https://github.com/svg153/copilot-model-router/pull/53))
+
+## [1.0.4] - 2026-11-12
+
+- feat(routing): modal de fallback accesible y legible (audit P1/P2) ([#52](https://github.com/svg153/copilot-model-router/pull/52))
+
+## [1.0.3] - 2026-11-12
+
+- chore: refresh model data snapshot ([#47](https://github.com/svg153/copilot-model-router/pull/47))
+
+## [1.0.2] - 2026-11-12
+
+- feat(canvas): botón + y modal de catálogo para añadir modelos de fallback ([#51](https://github.com/svg153/copilot-model-router/pull/51))
+
+## [1.0.1] - 2026-11-12
+
+- Add Orchestrate stage and model catalog diagnostics ([#1](https://github.com/svg153/copilot-model-router/pull/1))
+- feat(model-router): provider label editor and configurable fallback chains ([#2](https://github.com/svg153/copilot-model-router/pull/2))
+- ci: run node --test on push and PR (Node 20/22) ([#16](https://github.com/svg153/copilot-model-router/pull/16))
+- fix(install): install.ps1 works on fresh clone and copies data/vendor/test ([#15](https://github.com/svg153/copilot-model-router/pull/15))
+- chore: .gitignore .software-factory/, MIT LICENSE, package.json with npm test ([#17](https://github.com/svg153/copilot-model-router/pull/17))
+- feat: cadenas de fallback visibles en la política (prosa de permiso) ([#18](https://github.com/svg153/copilot-model-router/pull/18))
+- test: servidor HTTP de extension.mjs cubierto (nuevo server.mjs extraído) ([#19](https://github.com/svg153/copilot-model-router/pull/19))
+- fix(routing): normalizar ids de modelo al guardar/cargar + diagnósticos de pins ([#20](https://github.com/svg153/copilot-model-router/pull/20))
+- feat(security): POST /routing exige token por instancia + guarda de Host ([#21](https://github.com/svg153/copilot-model-router/pull/21))
+- feat(data): manifiesto SHA-256 de artefactos generados y vendorizados ([#22](https://github.com/svg153/copilot-model-router/pull/22))
+- docs(skills): routing investigation skills (forensics + persistence debug) ([#25](https://github.com/svg153/copilot-model-router/pull/25))
+- refactor: split renderer.mjs into per-tab modules ([#24](https://github.com/svg153/copilot-model-router/pull/24))
+- docs: templates de issue y PR en .github/ ([#26](https://github.com/svg153/copilot-model-router/pull/26))
+- fix(install): copy renderer/ and skip build-data tests in installed tree ([#28](https://github.com/svg153/copilot-model-router/pull/28))
+- ci: verify data/vendor manifest SHA-256 on every run ([#37](https://github.com/svg153/copilot-model-router/pull/37))
+- security: compare routerToken with crypto.timingSafeEqual ([#38](https://github.com/svg153/copilot-model-router/pull/38))
+- security: Content-Security-Policy frame-ancestors 'none' on canvas HTML ([#39](https://github.com/svg153/copilot-model-router/pull/39))
+- chore: add scripts/regen-golden.mjs for renderer golden regeneration ([#40](https://github.com/svg153/copilot-model-router/pull/40))
+- test: per-module renderer tests + export escapeJsonForScript ([#41](https://github.com/svg153/copilot-model-router/pull/41))
+- chore: pin SOURCE_URLS upstream sources to commit SHAs ([#42](https://github.com/svg153/copilot-model-router/pull/42))
+- ci: refresh-data opens a PR instead of pushing to main ([#43](https://github.com/svg153/copilot-model-router/pull/43))
+- chore: refresh model data snapshot ([#45](https://github.com/svg153/copilot-model-router/pull/45))
+- fix(renderer): fallback rows crash on null select (roles + subagents) ([#48](https://github.com/svg153/copilot-model-router/pull/48))
+- fix(canvas): etiqueta de coste en el selector y esfuerzo filtrado por modelo ([#49](https://github.com/svg153/copilot-model-router/pull/49))
+- feat(canvas): buscador de modelos y chips reordenables para la cadena de fallback ([#50](https://github.com/svg153/copilot-model-router/pull/50))
+- feat: automated extension release on model-router changes ([#46](https://github.com/svg153/copilot-model-router/pull/46))
+
