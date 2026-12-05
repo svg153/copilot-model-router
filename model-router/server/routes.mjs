@@ -27,7 +27,7 @@ import {
     undoRouting,
     undoRouters,
 } from "../routing.mjs";
-import { renderHtml } from "../renderer/index.mjs";
+import { renderHtmlLater } from "./renderer-lazy.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REQUEST_TIMEOUT_ERROR,
@@ -306,6 +306,23 @@ export function createRequestHandler(ctx) {
             const routing = await loadRouting();
             const catalog = await fetchCatalog({ providerLabels: routing.providerLabels });
             const benchmarks = await fetchBenchmarks();
+            // Issue #309: renderHtml resolves through the deferred renderer
+            // import; doing it before writeHead means a load failure still
+            // reaches the sanitized 500 instead of a truncated HTML stream.
+            const html = await renderHtmlLater({
+                routing,
+                catalog,
+                catalogDiagnostics: withDegraded(catalogDiagnostics(routing, catalog)),
+                benchmarks,
+                effortLevels: EFFORT_LEVELS,
+                subagentTypes: BUILTIN_SUBAGENT_TYPES,
+                modelPolicies: MODEL_POLICIES,
+                routerToken: entry.token,
+                routingRevision: await routingRevision(),
+                routers: await loadRouters(),
+                routersRevision: await routersRevision(),
+                routersUndos: await routersUndoDepth(),
+            });
             res.writeHead(200, {
                 "Content-Type": "text/html; charset=utf-8",
                 // The page embeds the per-instance router token: caching it
@@ -322,22 +339,7 @@ export function createRequestHandler(ctx) {
                     "font-src 'self' data:; connect-src 'self'; worker-src blob: 'self'; " +
                     "object-src 'none'; frame-ancestors 'none'",
             });
-            res.end(
-                renderHtml({
-                    routing,
-                    catalog,
-                    catalogDiagnostics: withDegraded(catalogDiagnostics(routing, catalog)),
-                    benchmarks,
-                    effortLevels: EFFORT_LEVELS,
-                    subagentTypes: BUILTIN_SUBAGENT_TYPES,
-                    modelPolicies: MODEL_POLICIES,
-                    routerToken: entry.token,
-                    routingRevision: await routingRevision(),
-                    routers: await loadRouters(),
-                    routersRevision: await routersRevision(),
-                    routersUndos: await routersUndoDepth(),
-                })
-            );
+            res.end(html);
             return;
         }
 

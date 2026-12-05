@@ -8,6 +8,8 @@
 //   server/sse.mjs          — SSE broadcast, heartbeat, /events connect handler
 //   server/persistence.mjs  — post-persist degraded notification flow
 //   server/routes.mjs       — the GET/POST route dispatcher
+//   server/profile.mjs      — opt-in startup profiling (#309)
+//   server/renderer-lazy.mjs — deferred renderer import for "/" (#309)
 // This module only mints the per-instance secret, wires those pieces together,
 // arms the connection limits, runs the startup reconcile hook and listens.
 
@@ -28,6 +30,7 @@ import {
 import { SSE_HEARTBEAT_MS, SSE_MAX_CONNECTIONS, SSE_RETRY_MS } from "./server/sse.mjs";
 import { createPersistence } from "./server/persistence.mjs";
 import { createRequestHandler } from "./server/routes.mjs";
+import { createStartupProfiler } from "./server/profile.mjs";
 
 // Issue #278: anti slow-client. The loopback server had zero timeout handling:
 // a stalled client could hold a connection (and, worse, an in-flight handler
@@ -80,6 +83,11 @@ export { debugStacksEnabled, formatErrorForLog, redactToken, scrubPaths };
  *   overrides (issue #278) tune the anti slow-client limits for tests.
  */
 export async function startServer(deps) {
+    // Issue #309: opt-in boot-stage timings (COPILOT_ROUTER_PROFILE_STARTUP=1).
+    // No-ops unless the flag is set when this call starts, so the production
+    // boot path pays nothing but a falsy check.
+    const profiler = createStartupProfiler();
+    profiler.mark("startServer");
     const {
         fetchCatalog,
         fetchBenchmarks,
@@ -104,6 +112,8 @@ export async function startServer(deps) {
     // names cannot rewrite the routing policy. No Access-Control-Allow-Origin
     // header is ever sent: cross-origin pages cannot read or touch this server.
     entry.token = randomBytes(16).toString("hex");
+    profiler.mark("token-minted");
+    let firstRequestProfiled = false;
 
     /**
      * Issue #108: unexpected failures go out as a generic 500; the detail
@@ -141,11 +151,19 @@ export async function startServer(deps) {
         sseRetryMs,
         vendorDir: VENDOR_DIR,
     });
+    profiler.mark("handler-wired");
 
     // Issue #108: a rejection that escapes `handle` used to crash the server
     // through an unhandled rejection (and could leak internals). It now always
     // replies with the sanitized generic 500.
     const server = createServer((req, res) => {
+        // Issue #309: anchors the listen()→first-request interval for the
+        // profiling script; the guard keeps the hot path free when profiling
+        // is off or after the first hit.
+        if (profiler.enabled && !firstRequestProfiled) {
+            firstRequestProfiled = true;
+            profiler.mark("first-request");
+        }
         handle(req, res).catch((error) => {
             // Issue #278: a timed-out request destroys its socket, which can make
             // the in-flight handler reject with an abort/ECONNRESET-style error.
@@ -176,6 +194,7 @@ export async function startServer(deps) {
     server.requestTimeout = 0;
     server.headersTimeout = headersTimeoutMs;
     server.keepAliveTimeout = keepAliveTimeoutMs;
+    profiler.mark("server-configured");
 
     // Issue #163 (3): teardown belt — any heartbeat still registered when the
     // server closes is cleared, so shutdown cannot leave intervals running.
@@ -199,8 +218,10 @@ export async function startServer(deps) {
     } catch (error) {
         reportUnexpected(error);
     }
+    profiler.mark("reconciled");
 
     await new Promise((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    profiler.mark("listening");
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     entry.boundPort = port;
