@@ -3,7 +3,7 @@
 // Everything here is plain data so both the canvas renderer and the workflow
 // body can share one source of truth.
 
-import { copyFile, mkdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -425,6 +425,39 @@ export function defaultRoutingFor(catalog = []) {
     };
 }
 
+/**
+ * The `<model-routing-policy>` lines for an applied router (issue #68): its
+ * routes with `when` criteria, so the agent picks by task shape instead of by
+ * habit. Routing only takes effect where a model is chosen — delegation
+ * boundaries — and the block says so, so nobody expects mid-turn rerouting.
+ */
+function activeRouterLines(active) {
+    if (!active || typeof active !== "object" || !Array.isArray(active.routes) || !active.routes.length) return [];
+    const switching = active.switching === "auto" ? "auto" : "manual";
+    const lines = [
+        `Active router: "${active.displayName || active.name}" (switching: ${switching}).`,
+        "Routes of the active router — pick the route whose `when` criterion matches the task; if none matches, keep the role defaults above:",
+        ...active.routes.map((route) => {
+            const models = Array.isArray(route.models) ? route.models.join(", ") : "(none)";
+            const bits = [`- ${route.name}: models ${models}`];
+            if (route.effort) bits.push(`(effort: ${route.effort})`);
+            if (route.enforcement === "required") bits.push("(required)");
+            return bits.join(" ");
+        }),
+        ...active.routes.filter((route) => route.when).map((route) => `  - ${route.name} when: ${route.when}`),
+    ];
+    if (switching === "auto") {
+        lines.push(
+            "With switching \"auto\", the plan-then-execute workflow consults a cheap decider model per stage and may override the stage model with the chosen route's first model.",
+            "To decide a route explicitly, invoke run_dynamic_workflow with name \"router-decide\" and args { task }."
+        );
+    }
+    lines.push(
+        "Limitation: routing applies at delegation boundaries (subagent spawns, workflow stages, session kickoff). It cannot re-route a turn that is already in flight."
+    );
+    return lines;
+}
+
 /** Human-readable policy injected into the session so the agent routes deliberately. */
 export function policyProse(routing, catalog = []) {
     // A non-empty fallback array is a permission to the agent, not an automatic
@@ -494,6 +527,7 @@ export function policyProse(routing, catalog = []) {
         ...budget,
         `For the plan-then-execute workflow, invoke run_dynamic_workflow with name "plan-then-execute".`,
         "Do not switch the session to Auto for bulk work; Auto escalates to premium models.",
+        ...activeRouterLines(routing.activeRouter),
         "</model-routing-policy>",
     ].join("\n");
 }
@@ -568,6 +602,14 @@ function mergeRouting(base, patch, { replaceAgentEntries = false } = {}) {
         const value = patch.subagents?.[key];
         if (value === null) delete out.subagents[key];
         else if (Number.isInteger(value) && value > 0) out.subagents[key] = value;
+    }
+    // The applied-router snapshot (issue #68) travels as a whole document:
+    // "Aplicar router" writes it, null clears it, and a partial patch is never
+    // merged into it so a stale fragment cannot masquerade as the active router.
+    if (base.activeRouter) out.activeRouter = base.activeRouter;
+    if (patch.activeRouter !== undefined) {
+        if (patch.activeRouter === null) delete out.activeRouter;
+        else if (patch.activeRouter && typeof patch.activeRouter === "object") out.activeRouter = patch.activeRouter;
     }
     return out;
 }
@@ -738,4 +780,388 @@ export function toSubagentSettings(routing) {
         settings.maxDepth = routing.subagents.maxDepth;
     }
     return settings;
+}
+
+// ============================== Routers (issue #68) ==============================
+//
+// A router is a named, versioned set of routes: each route lists candidate
+// model ids plus a `when` criterion, and one JSON file per router is persisted
+// under $COPILOT_HOME/extensions/model-router/routers/. Applying a router pins
+// its routes onto the workflow roles in routing.json and snapshots the
+// definition into routing.activeRouter, which policyProse injects into the
+// session. Unresolvable model ids are reported, never silently substituted.
+
+export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
+export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
+
+const ROUTER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/**
+ * Resolves an id the way resolveModelId does, but reports failure instead of
+ * returning the input: null means "the live catalog cannot confirm this id".
+ * An empty catalog is a strict no-op (nothing to check against), and a
+ * provider-prefixed id is always accepted because remapping it onto another
+ * provider's same-named model would change who is billed.
+ */
+export function resolveOrNull(id, models) {
+    if (typeof id !== "string" || !id) return null;
+    const list = Array.isArray(models) ? models : [];
+    if (!list.length) return id;
+    if (list.some((model) => model?.id === id)) return id;
+    if (id.includes("/")) return id;
+    const matches = list.filter((model) => typeof model?.id === "string" && model.id.endsWith(`/${id}`));
+    return matches.length === 1 ? matches[0].id : null;
+}
+
+/**
+ * Validates and normalizes a router document. Throws with human-readable
+ * Spanish messages (the canvas shows them verbatim). `strictModels` decides
+ * what an id the catalog cannot confirm means: a save refuses it, a load keeps
+ * it as written so a catalog blip does not hide a whole router (the apply step
+ * reports unresolved ids instead).
+ */
+export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {}) {
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+        throw new Error("El router debe ser un objeto JSON.");
+    }
+    if (doc.version !== undefined && doc.version !== 1) {
+        throw new Error("El router debe tener version: 1.");
+    }
+    const name = typeof doc.name === "string" ? doc.name.trim() : "";
+    if (!ROUTER_NAME_RE.test(name)) {
+        throw new Error(
+            "Nombre de router inválido: 1-64 caracteres en minúsculas (letras, dígitos y guiones), empezando por letra o dígito."
+        );
+    }
+    const switching = doc.switching === undefined ? "manual" : doc.switching;
+    if (switching !== "auto" && switching !== "manual") {
+        throw new Error(`El router «${name}»: switching debe ser "auto" o "manual".`);
+    }
+    if (!Array.isArray(doc.routes) || !doc.routes.length) {
+        throw new Error(`El router «${name}» necesita al menos una ruta.`);
+    }
+    const list = Array.isArray(models) ? models : [];
+    const seen = new Set();
+    const routes = doc.routes.map((route, index) => {
+        if (!route || typeof route !== "object" || Array.isArray(route)) {
+            throw new Error(`El router «${name}»: la ruta #${index + 1} debe ser un objeto.`);
+        }
+        const routeName = typeof route.name === "string" ? route.name.trim() : "";
+        if (!ROUTER_NAME_RE.test(routeName)) {
+            throw new Error(
+                `El router «${name}»: nombre de ruta inválido en la ruta #${index + 1}; usa el mismo formato que el nombre del router.`
+            );
+        }
+        if (seen.has(routeName)) {
+            throw new Error(`El router «${name}»: nombre de ruta duplicado «${routeName}».`);
+        }
+        seen.add(routeName);
+        if (!Array.isArray(route.models) || !route.models.length) {
+            throw new Error(`El router «${name}»: la ruta «${routeName}» necesita al menos un modelo.`);
+        }
+        const modelIds = [];
+        for (const raw of route.models) {
+            if (typeof raw !== "string" || !raw.trim()) {
+                throw new Error(`El router «${name}»: la ruta «${routeName}» tiene un modelo vacío o no textual.`);
+            }
+            const id = raw.trim();
+            const resolved = resolveOrNull(id, list);
+            if (resolved === null) {
+                if (strictModels && list.length) {
+                    throw new Error(
+                        `El router «${name}»: el modelo «${id}» de la ruta «${routeName}» no se resuelve contra el catálogo actual.`
+                    );
+                }
+                modelIds.push(id);
+            } else {
+                modelIds.push(resolved);
+            }
+        }
+        const effort = route.effort === undefined || route.effort === null ? undefined : route.effort;
+        if (effort !== undefined && !EFFORT_LEVELS.includes(effort)) {
+            throw new Error(
+                `El router «${name}»: effort inválido «${effort}» en la ruta «${routeName}»; usa ${EFFORT_LEVELS.join(", ")}.`
+            );
+        }
+        const enforcement = route.enforcement === undefined ? "preferred" : route.enforcement;
+        if (!MODEL_POLICIES.includes(enforcement)) {
+            throw new Error(
+                `El router «${name}»: enforcement debe ser "preferred" o "required" en la ruta «${routeName}».`
+            );
+        }
+        const out = { name: routeName, models: modelIds };
+        if (effort !== undefined) out.effort = effort;
+        if (typeof route.when === "string" && route.when.trim()) out.when = route.when.trim();
+        if (typeof route.guidance === "string" && route.guidance.trim()) out.guidance = route.guidance.trim();
+        out.enforcement = enforcement;
+        return out;
+    });
+    const out = { version: 1, name, switching, routes };
+    if (typeof doc.displayName === "string" && doc.displayName.trim()) out.displayName = doc.displayName.trim();
+    if (typeof doc.description === "string" && doc.description.trim()) out.description = doc.description.trim();
+    return out;
+}
+
+/** Reads every *.json in a directory into { filename: content }, skipping unreadable files. */
+async function readRouterFiles(dir) {
+    const out = {};
+    let entries;
+    try {
+        entries = await readdir(dir);
+    } catch {
+        return out;
+    }
+    for (const file of entries.filter((entry) => entry.endsWith(".json")).sort()) {
+        try {
+            out[file] = await readFile(join(dir, file), "utf8");
+        } catch {
+            /* unreadable file: skipped, the tab keeps working with the rest */
+        }
+    }
+    return out;
+}
+
+/**
+ * Valid router definitions, sorted by filename. Structurally invalid files are
+ * skipped rather than breaking the whole tab; model ids are kept as written
+ * (strictModels off) so catalog drift cannot hide a router the user saved.
+ */
+export async function loadRouters() {
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const out = [];
+    for (const raw of Object.values(await readRouterFiles(ROUTERS_DIR))) {
+        try {
+            out.push(normalizeRouterDoc(parseRouting(raw), models, { strictModels: false }));
+        } catch {
+            /* broken router file: skipped */
+        }
+    }
+    return out;
+}
+
+/**
+ * Content fingerprint of the whole routers directory (sorted filename +
+ * content), so one revision covers every router the way routingRevision
+ * covers routing.json. "absent" is the normal first-run state.
+ */
+export async function routersRevision() {
+    const files = await readRouterFiles(ROUTERS_DIR);
+    const names = Object.keys(files);
+    if (!names.length) return "absent";
+    const hash = createHash("sha256");
+    for (const name of names) {
+        hash.update(name);
+        hash.update(files[name]);
+    }
+    return hash.digest("hex").slice(0, 16);
+}
+
+/**
+ * Single-step undo backup for the whole routers directory, mirroring
+ * routing.json.bak: snapshot the current files before each mutation, and skip
+ * the snapshot when it would be identical so a no-op write cannot clobber a
+ * good backup (same lesson as backupRouting). Routers created after the
+ * snapshot are not removed by an undo; that is the documented single-step limit.
+ */
+async function snapshotRouters() {
+    const current = await readRouterFiles(ROUTERS_DIR);
+    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
+    const same =
+        Object.keys(current).length === Object.keys(backup).length &&
+        Object.keys(current).every((file) => backup[file] === current[file]);
+    if (same) return;
+    await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+    for (const file of Object.keys(backup)) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
+    for (const [file, content] of Object.entries(current)) {
+        await writeFile(join(ROUTERS_BAK_DIR, file), content, "utf8");
+    }
+}
+
+function routerConflictError(current, routers) {
+    const error = new Error("Otra ventana guardó cambios en los routers antes que tú.");
+    error.status = 412;
+    error.routers = routers;
+    error.revision = current;
+    return error;
+}
+
+export async function saveRouter(doc, { baseRevision } = {}) {
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const router = normalizeRouterDoc(doc, models);
+    if (typeof baseRevision === "string" && baseRevision) {
+        const current = await routersRevision();
+        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+    }
+    await snapshotRouters();
+    const json = `${JSON.stringify(router, null, 2)}\n`;
+    await mkdir(ROUTERS_DIR, { recursive: true });
+    const target = join(ROUTERS_DIR, `${router.name}.json`);
+    const tmp = `${target}.tmp`;
+    await writeFile(tmp, json, "utf8");
+    await rename(tmp, target);
+    return { router, revision: await routersRevision() };
+}
+
+export async function deleteRouter(name, { baseRevision } = {}) {
+    const slug = typeof name === "string" ? name.trim() : "";
+    if (!ROUTER_NAME_RE.test(slug)) throw new Error("Nombre de router inválido.");
+    if (typeof baseRevision === "string" && baseRevision) {
+        const current = await routersRevision();
+        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+    }
+    await snapshotRouters();
+    try {
+        await unlink(join(ROUTERS_DIR, `${slug}.json`));
+    } catch {
+        throw new Error(`No existe el router «${slug}».`);
+    }
+    return { revision: await routersRevision() };
+}
+
+/** Restores the snapshot taken before the last mutation, one file at a time (swap, like undoRouting). */
+export async function undoRouters() {
+    const backup = await readRouterFiles(ROUTERS_BAK_DIR);
+    const files = Object.keys(backup);
+    if (!files.length) throw new Error("No hay una versión anterior de los routers que deshacer.");
+    for (const file of files) {
+        const prevRaw = backup[file];
+        const target = join(ROUTERS_DIR, file);
+        let curRaw = null;
+        try {
+            curRaw = await readFile(target, "utf8");
+        } catch {
+            /* deleted since the backup: undo restores it */
+        }
+        if (curRaw === prevRaw) continue;
+        await mkdir(ROUTERS_DIR, { recursive: true });
+        const tmp = `${target}.tmp`;
+        await writeFile(tmp, prevRaw, "utf8");
+        await rename(tmp, target);
+        if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
+        else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
+    }
+    return { routers: await loadRouters(), revision: await routersRevision() };
+}
+
+/**
+ * Keyword hints that map a route (by name, `when` or `guidance`) onto a
+ * workflow role when a router is applied. Matching is deliberately loose: the
+ * first route matching a role wins, and a role with no matching route keeps
+ * its current pin.
+ */
+const ROLE_ROUTE_HINTS = {
+    verify: /verif|review|test|check|comprob|valid/i,
+    plan: /architect|design|reason|analy|planif|plan|estrateg/i,
+    orchestrate: /orchestr|coordinat|descompos|decompos|deleg/i,
+    execute: /quick|simple|edit|doc|rename|bulk|mechanic|implement|code|execut|refactor|trivial/i,
+};
+
+/**
+ * Builds the routing.json patch that applies a router: role pins from the
+ * matched routes plus the router definition snapshot as routing.activeRouter.
+ *
+ * A role whose route contains any id the live catalog cannot confirm is left
+ * unpinned and the ids are reported in `unresolved` — the extension never
+ * substitutes a different model for one that does not resolve.
+ */
+export function applyRouterPatch(router, catalog = []) {
+    if (!router || typeof router !== "object" || !Array.isArray(router.routes) || !router.routes.length) {
+        throw new Error("El router no tiene rutas válidas que aplicar.");
+    }
+    const models = modelsFromCatalog(catalog);
+    const roles = {};
+    const matched = {};
+    const unresolved = [];
+    for (const role of WORKFLOW_ROLES) {
+        const hint = ROLE_ROUTE_HINTS[role];
+        const route = router.routes.find(
+            (entry) =>
+                hint.test(entry.name) ||
+                (typeof entry.when === "string" && hint.test(entry.when)) ||
+                (typeof entry.guidance === "string" && hint.test(entry.guidance))
+        );
+        if (!route) continue;
+        const resolved = route.models.map((id) => resolveOrNull(id, models));
+        const missing = route.models.filter((id, index) => resolved[index] === null);
+        if (missing.length) {
+            unresolved.push(...missing);
+            continue;
+        }
+        roles[role] = { model: resolved[0], ...(route.effort ? { effort: route.effort } : {}) };
+        matched[role] = route.name;
+    }
+    const activeRouter = {
+        name: router.name,
+        ...(router.displayName ? { displayName: router.displayName } : {}),
+        switching: router.switching === "auto" ? "auto" : "manual",
+        routes: router.routes.map((route) => ({
+            name: route.name,
+            models: [...route.models],
+            ...(route.effort ? { effort: route.effort } : {}),
+            ...(route.when ? { when: route.when } : {}),
+            ...(route.guidance ? { guidance: route.guidance } : {}),
+            enforcement: route.enforcement === "required" ? "required" : "preferred",
+        })),
+    };
+    return { patch: { roles, activeRouter }, unresolved, matched };
+}
+
+/** The prompt the cheap decider model receives to pick one route for a task. */
+export function routerDecidePrompt(router, task, stage = "task") {
+    const routeLines = (Array.isArray(router?.routes) ? router.routes : [])
+        .map((route) => {
+            const bits = [`- ${route.name}: models ${(route.models ?? []).join(", ")}`];
+            if (route.when) bits.push(`when: ${route.when}`);
+            if (route.guidance) bits.push(`guidance: ${route.guidance}`);
+            return bits.join("; ");
+        })
+        .join("\n");
+    return [
+        "You are the routing decider for the Model Router extension.",
+        "Pick exactly ONE route that best fits the work described, using each route's `when` criterion.",
+        "Prefer the cheaper route unless the task clearly needs more capability.",
+        'Return only a JSON object, no prose: {"route": "<route name>", "reason": "<one short sentence>"}.',
+        "",
+        `Router "${router?.name ?? ""}" routes:`,
+        routeLines,
+        "",
+        `Stage: ${stage}`,
+        `Task: ${task}`,
+    ].join("\n");
+}
+
+/**
+ * Parses the decider's strict-JSON answer. Tolerates code fences and prose
+ * around the object and matches route names case-insensitively; anything that
+ * does not name a real route returns null, so callers keep their default model
+ * instead of guessing.
+ */
+export function parseRouteDecision(text, router) {
+    if (!router || !Array.isArray(router.routes) || !router.routes.length) return null;
+    const raw =
+        typeof text === "string" ? text : text === null || text === undefined ? "" : JSON.stringify(text);
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    let payload;
+    try {
+        payload = JSON.parse(raw.slice(start, end + 1));
+    } catch {
+        return null;
+    }
+    if (!payload || typeof payload.route !== "string") return null;
+    const wanted = payload.route.trim().toLowerCase();
+    if (!wanted) return null;
+    const route =
+        router.routes.find((entry) => entry.name.toLowerCase() === wanted) ??
+        router.routes.find((entry) => wanted.includes(entry.name.toLowerCase()));
+    if (!route) return null;
+    return {
+        route: route.name,
+        model: typeof route.models?.[0] === "string" ? route.models[0] : null,
+        effort: typeof route.effort === "string" ? route.effort : null,
+        reason: typeof payload.reason === "string" ? payload.reason.trim() : "",
+    };
 }

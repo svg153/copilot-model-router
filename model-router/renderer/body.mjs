@@ -22,6 +22,7 @@ export const BODY = `
 
 <nav class="tabs" id="tabs">
   <button data-tab="routing" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg><span class="ie">Enrutado</span><span class="ien">Routing</span></button>
+  <button data-tab="routers" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span class="ie">Routers</span><span class="ien">Routers</span></button>
   <button data-tab="catalog" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg><span class="ie">Catálogo</span><span class="ien">Catalog</span></button>
   <button data-tab="bench" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span class="ie">Comparativa</span><span class="ien">Benchmarks</span></button>
   <button data-tab="scene" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>3D</button>
@@ -45,6 +46,27 @@ export const BODY = `
   <div class="section">
     <h2><span class="ie">Qué significa cada ajuste</span><span class="ien">What each setting means</span></h2>
     <dl class="defs" id="routingDefs"></dl>
+  </div>
+</section>
+
+<section class="panel" data-panel="routers">
+  <div class="banner" id="routersBanner" style="display:none"></div>
+  <div class="section">
+    <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
+    <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
+    <div id="routersList"></div>
+    <p class="sub" id="routersStatus"></p>
+    <button id="routersUndo"><span class="ie">Deshacer el último cambio en routers</span><span class="ien">Undo last routers change</span></button>
+  </div>
+
+  <div class="section">
+    <h2><span class="ie">Editor de router</span><span class="ien">Router editor</span></h2>
+    <div id="routerEditor"></div>
+  </div>
+
+  <div class="section">
+    <h2><span class="ie">Cómo decide el router</span><span class="ien">How the router decides</span></h2>
+    <p class="sub"><span class="ie">Con <span class="mono">switching: auto</span>, el flujo <span class="mono">plan-then-execute</span> consulta a un modelo barato (el rol execute) antes de cada etapa: elige la ruta cuya condición <span class="mono">when</span> encaja y fija su modelo en esa etapa. Si la respuesta no nombra una ruta válida, la etapa conserva su modelo predeterminado. Para decidir a mano, usa el workflow <span class="mono">router-decide</span> con <span class="mono">{ task }</span>. El enrutado actúa en las fronteras de delegación (etapas del workflow, subagentes, arranque de sesión); no puede re-enrutar un turno ya en marcha.</span><span class="ien">With <span class="mono">switching: auto</span>, the <span class="mono">plan-then-execute</span> workflow consults a cheap model (the execute role) before each stage: it picks the route whose <span class="mono">when</span> condition matches and pins that stage to its model. If the answer names no valid route, the stage keeps its default model. To decide by hand, use the <span class="mono">router-decide</span> workflow with <span class="mono">{ task }</span>. Routing acts at delegation boundaries (workflow stages, subagents, session kickoff); it cannot re-route a turn already in flight.</span></p>
   </div>
 </section>
 

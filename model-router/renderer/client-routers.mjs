@@ -1,0 +1,322 @@
+// Client section "routers tab" (issue #68).
+export const CLIENT_ROUTERS = String.raw`// --- routers tab ------------------------------------------------------------
+
+var routerEditorDraft = null;
+
+function setRoutersStatus(text, tone) {
+  var node = document.getElementById("routersStatus");
+  if (!node) return;
+  node.textContent = text || "";
+  if (tone) node.dataset.tone = tone; else delete node.dataset.tone;
+}
+
+function activeRouterName() {
+  return state.activeRouter && state.activeRouter.name ? state.activeRouter.name : null;
+}
+
+function renderRouters() {
+  var host = clear("routersList");
+  if (!host) return;
+  var active = activeRouterName();
+  if (!routers.length) {
+    host.append(el("p", {
+      className: "sub",
+      textContent: L("No hay routers guardados en extensions/model-router/routers/. Crea uno con el editor de abajo.",
+        "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
+    }));
+  } else {
+    routers.forEach(function (router) {
+      var card = el("div", { className: "card" });
+      card.append(el("strong", { textContent: router.displayName || router.name }));
+      if (router.displayName) {
+        card.append(el("div", { className: "mono tiny muted", textContent: router.name }));
+      }
+      var badges = el("div", { style: { margin: "6px 0", display: "flex", gap: "6px", flexWrap: "wrap" } }, [
+        el("span", {
+          className: "chip",
+          textContent: router.switching === "auto" ? L("cambio automático", "auto switching") : L("cambio manual", "manual switching")
+        }),
+        router.name === active
+          ? el("span", { className: "chip", textContent: L("aplicado", "applied") })
+          : null
+      ].filter(Boolean));
+      card.append(badges);
+      if (router.description) card.append(el("p", { className: "sub", textContent: router.description }));
+      router.routes.forEach(function (route) {
+        var bits = [];
+        bits.push(el("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" } }, [
+          el("strong", { textContent: route.name }),
+          el("span", {
+            className: "tiny",
+            textContent: route.models.join(", ") +
+              (route.effort ? "  ·  " + route.effort : "") +
+              (route.enforcement === "required" ? "  ·  required" : "")
+          })
+        ]));
+        if (route.when) bits.push(el("div", { className: "tiny muted", textContent: "when: " + route.when }));
+        if (route.guidance) bits.push(el("div", { className: "tiny muted", textContent: "guidance: " + route.guidance }));
+        card.append(bits);
+      });
+      card.append(el("div", { style: { marginTop: "10px", display: "flex", gap: "6px" } }, [
+        el("button", { className: "primary mini", textContent: L("Aplicar router", "Apply router"), onclick: function () { doApplyRouter(router.name); } }),
+        el("button", { className: "mini", textContent: L("Editar", "Edit"), onclick: function () { renderRouterEditor(router); } }),
+        el("button", { className: "danger mini", textContent: L("Borrar", "Delete"), onclick: function (event) { confirmDeleteRouter(event.currentTarget, router.name); } })
+      ]));
+      host.append(card);
+    });
+  }
+  if (!routerEditorDraft) renderRouterEditor(null);
+}
+
+function confirmDeleteRouter(button, name) {
+  if (button.dataset.armed) {
+    button.textContent = L("Borrar", "Delete");
+    delete button.dataset.armed;
+    doDeleteRouter(name);
+    return;
+  }
+  button.dataset.armed = "1";
+  button.textContent = L("¿Seguro?", "Are you sure?");
+}
+
+async function refreshRoutersFromServer() {
+  try {
+    var payload = await (await fetch("/routers")).json();
+    routers = Array.isArray(payload.routers) ? payload.routers : [];
+    routersRevision = payload.revision || "absent";
+  } catch (_) {
+    // Si falla el refresco, seguimos con lo que tenemos en memoria.
+  }
+}
+
+function adoptRoutersConflict(payload) {
+  routers = Array.isArray(payload.routers) ? payload.routers : routers;
+  routersRevision = payload.revision || routersRevision;
+  renderRouters();
+}
+
+async function doApplyRouter(name) {
+  setRoutersStatus(L("Aplicando router…", "Applying router…"));
+  try {
+    var payload = await post("/routers/apply", { name: name });
+    state = JSON.parse(JSON.stringify(payload.routing));
+    routersRevision = payload.revision || routersRevision;
+    await refreshRoutersFromServer();
+    renderAll();
+    var matched = (payload.matched || []).join(", ");
+    var unresolved = (payload.unresolved || []);
+    var message = L("Router «" + name + "» aplicado. Roles actualizados: ", "Applied router «" + name + "». Updated roles: ") + matched;
+    if (unresolved.length) {
+      message += L(". Sin resolver (no se tocaron): ", ". Unresolved (untouched): ") + unresolved.join(", ");
+    }
+    setRoutersStatus(message, "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo aplicar el router: ", "Could not apply the router: ") + friendlyError(error), "err");
+  }
+}
+
+async function doDeleteRouter(name) {
+  try {
+    var payload = await post("/routers/delete", { name: name, baseRevision: routersRevision });
+    routersRevision = payload.revision || routersRevision;
+    if (routerEditorDraft && routerEditorDraft.name === name) routerEditorDraft = null;
+    await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change."), "ok");
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Conflicto de revisión en routers; recarga la página.", "Routers revision conflict; reload the page."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo borrar el router: ", "Could not delete the router: ") + friendlyError(error), "err");
+  }
+}
+
+async function doUndoRouters() {
+  try {
+    var payload = await post("/routers/undo", {});
+    routers = Array.isArray(payload.routers) ? payload.routers : routers;
+    routersRevision = payload.revision || routersRevision;
+    routerEditorDraft = null;
+    renderAll();
+    setRoutersStatus(L("Último cambio en routers deshecho.", "Undid the last routers change."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
+  }
+}
+
+function blankRouterRoute() {
+  return { name: "", models: "", effort: "", when: "", guidance: "", enforcement: "preferred" };
+}
+
+function cloneRouterForEditor(router) {
+  return {
+    name: router.name,
+    displayName: router.displayName || "",
+    description: router.description || "",
+    switching: router.switching === "auto" ? "auto" : "manual",
+    routes: router.routes.map(function (route) {
+      return {
+        name: route.name || "",
+        models: (route.models || []).join(", "),
+        effort: route.effort || "",
+        when: route.when || "",
+        guidance: route.guidance || "",
+        enforcement: route.enforcement === "required" ? "required" : "preferred"
+      };
+    })
+  };
+}
+
+function renderRouterEditor(router) {
+  routerEditorDraft = router ? cloneRouterForEditor(router) : (routerEditorDraft || {
+    name: "", displayName: "", description: "", switching: "manual", routes: [blankRouterRoute()]
+  });
+  var draft = routerEditorDraft;
+  var host = clear("routerEditor");
+  if (!host) return;
+
+  function textField(labelEs, labelEn, key) {
+    return el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L(labelEs, labelEn) }),
+      el("input", {
+        type: "text", value: draft[key], oninput: function (event) { draft[key] = event.target.value; }
+      })
+    ]);
+  }
+
+  var head = el("div", {}, [
+    el("h3", { textContent: router ? L("Editar router", "Edit router") : L("Nuevo router", "New router") }),
+    textField("Nombre", "Name", "name")
+  ]);
+  if (router) {
+    // Renombrar dejaría el fichero anterior huérfano; el nombre se fija al editar.
+    head.lastChild.lastChild.disabled = true;
+  }
+  host.append(head);
+  host.append(textField("Título visible", "Display title", "displayName"));
+  host.append(textField("Descripción", "Description", "description"));
+
+  var switching = el("select", { onchange: function (event) { draft.switching = event.target.value; } }, [
+    el("option", { value: "manual", textContent: L("manual (se aplica a mano)", "manual (applied by hand)") }),
+    el("option", { value: "auto", textContent: L("auto (el decisor elige por etapa)", "auto (the decider picks per stage)") })
+  ]);
+  switching.value = draft.switching;
+  host.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+    el("span", { className: "tiny muted", textContent: L("Modo de cambio", "Switching mode") }),
+    switching
+  ]));
+
+  var routesHost = el("div", {});
+  draft.routes.forEach(function (route, index) {
+    var row = el("div", { className: "card", style: { marginTop: "8px" } });
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Nombre de ruta", "Route name") }),
+      el("input", { type: "text", value: route.name, oninput: function (event) { route.name = event.target.value; } })
+    ]));
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Modelos (separados por coma)", "Models (comma-separated)") }),
+      el("input", { type: "text", value: route.models, oninput: function (event) { route.models = event.target.value; } })
+    ]));
+
+    var effortOptions = [""].concat(effortLevels);
+    var effort = el("select", { onchange: function (event) { route.effort = event.target.value; } });
+    effortOptions.forEach(function (value) {
+      var option = el("option", { value: value, textContent: value || L("(heredado)", "(inherit)") });
+      if (value === route.effort) option.selected = true;
+      effort.append(option);
+    });
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Esfuerzo", "Effort") }),
+      effort
+    ]));
+
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: "when" }),
+      el("input", { type: "text", value: route.when, oninput: function (event) { route.when = event.target.value; } })
+    ]));
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: "guidance" }),
+      el("input", { type: "text", value: route.guidance, oninput: function (event) { route.guidance = event.target.value; } })
+    ]));
+
+    var enforcement = el("select", { onchange: function (event) { route.enforcement = event.target.value; } });
+    modelPolicies.forEach(function (value) {
+      var option = el("option", { value: value, textContent: value });
+      if (value === route.enforcement) option.selected = true;
+      enforcement.append(option);
+    });
+    enforcement.value = route.enforcement;
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Exigencia", "Enforcement") }),
+      enforcement
+    ]));
+
+    if (draft.routes.length > 1) {
+      row.append(el("button", {
+        className: "danger mini",
+        textContent: L("Quitar ruta", "Remove route"),
+        onclick: function () { draft.routes.splice(index, 1); renderRouterEditor(router || draft); }
+      }));
+    }
+    routesHost.append(row);
+  });
+  host.append(routesHost);
+
+  host.append(el("div", { style: { marginTop: "8px", display: "flex", gap: "6px" } }, [
+    el("button", {
+      className: "mini", textContent: L("+ Añadir ruta", "+ Add route"),
+      onclick: function () { draft.routes.push(blankRouterRoute()); renderRouterEditor(router || draft); }
+    }),
+    el("button", {
+      className: "primary", textContent: router ? L("Guardar cambios", "Save changes") : L("Guardar router", "Save router"),
+      onclick: function () { doSaveRouter(router ? router.name : null); }
+    })
+  ]));
+}
+
+async function doSaveRouter(originalName) {
+  var draft = routerEditorDraft;
+  var name = (draft.name || "").trim();
+  var doc = { version: 1, name: name, switching: draft.switching === "auto" ? "auto" : "manual" };
+  if (draft.displayName && draft.displayName.trim()) doc.displayName = draft.displayName.trim();
+  if (draft.description && draft.description.trim()) doc.description = draft.description.trim();
+  doc.routes = draft.routes
+    .filter(function (route) { return (route.name || "").trim(); })
+    .map(function (route) {
+      var entry = {
+        name: route.name.trim(),
+        models: String(route.models || "").split(",").map(function (m) { return m.trim(); }).filter(Boolean)
+      };
+      if (route.effort) entry.effort = route.effort;
+      if ((route.when || "").trim()) entry.when = route.when.trim();
+      if ((route.guidance || "").trim()) entry.guidance = route.guidance.trim();
+      if (route.enforcement === "required") entry.enforcement = "required";
+      return entry;
+    });
+  doc.baseRevision = routersRevision;
+  try {
+    await post("/routers/save", doc);
+    routerEditorDraft = null;
+    await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(L("Router «", "Saved router «") + name + L("» guardado.", "» saved."), "ok");
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Conflicto de revisión en routers; recarga la página.", "Routers revision conflict; reload the page."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo guardar el router: ", "Could not save the router: ") + friendlyError(error), "err");
+  }
+}
+
+function wireRoutersTab() {
+  var undo = document.getElementById("routersUndo");
+  if (undo && !undo.dataset.wired) {
+    undo.dataset.wired = "1";
+    undo.addEventListener("click", function () { doUndoRouters(); });
+  }
+}
+`;

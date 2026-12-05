@@ -5,6 +5,9 @@ export const CLIENT_CORE = String.raw`var state = JSON.parse(JSON.stringify(BOOT
 // can detect that another window wrote first (HTTP 412).
 var savedRouting = JSON.parse(JSON.stringify(state));
 var routingRevision = BOOT.routingRevision || "absent";
+// Router definitions and their directory fingerprint (issue #68).
+var routers = BOOT.routers || [];
+var routersRevision = BOOT.routersRevision || "absent";
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
 var catalogSnapshot = BOOT.catalog || {};

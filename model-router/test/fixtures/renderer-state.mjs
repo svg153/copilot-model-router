@@ -25,4 +25,17 @@ export const FIXTURE = {
     effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
     subagentTypes: ["explore", "task", "code-review"],
     modelPolicies: ["required", "preferred", "inherit"],
+    routers: [
+        {
+            version: 1,
+            name: "fast-lane",
+            displayName: "Fast lane",
+            description: "Rutas baratas para tareas mecánicas.",
+            switching: "auto",
+            routes: [
+                { name: "cheap", models: ["custom/flash"], effort: "low", when: "tareas triviales", guidance: "no toca código crítico" },
+            ],
+        },
+    ],
+    routersRevision: "goldenrev1",
 };

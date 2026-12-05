@@ -58,6 +58,34 @@ Cada fila de subagente tiene un desplegable **Enforcement** con tres opciones:
 `inherit` borra la clave del fichero de configuración en lugar de escribir un valor, así
 que la entrada del subagente vuelve a comportarse como si esta extensión no la tocara.
 
+## Routers (estilo VS Code)
+
+Un **router** es una definición reutilizable de rutas de modelo: cada ruta tiene un
+nombre, una lista de modelos, un `effort` opcional y un criterio `when` que describe
+qué tipo de tarea debe tomarse por esa ruta. Los routers se persisten en
+`$COPILOT_HOME/extensions/model-router/routers/*.json` (fuera de `routing.json`, uno
+por fichero) y se administran desde la pestaña **Routers** del canvas.
+
+- **Guardar / eliminar / deshacer**: cada guardado conserva una copia anterior
+  (`.bak`) para el botón **Deshacer**; hay control de concurrencia (si otro proceso
+  cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
+  pisar el cambio ajeno).
+- **Aplicar router**: el botón *Aplicar router* traduce las rutas del router a
+  pines por rol de `routing.json` (orquestar/planificar/ejecutar/verificar) usando
+  los criterios `when` y el catálogo de modelos. Los ids de modelo que no existen en
+  el catálogo **se reportan, nunca se sustituyen**: la operación falla de forma
+  visible en lugar de fijar un modelo inventado. Además guarda un snapshot
+  `activeRouter` en `routing.json` para que el workflow sepa qué router estaba activo.
+- **Switching `auto` + decisor explícito**: si el router usa `switching: "auto"`, el
+  workflow *plan-then-execute* consulta en cada etapa a un modelo barato (el rol
+  `execute`) con un prompt de decisión estricta en JSON; la ruta elegida fija el
+  modelo y el `effort` de esa etapa. Si el decisor no responde algo parseable, se
+  cae al modelo del rol sin interrumpir el workflow. También existe el workflow
+  **`router-decide`** (registrado como herramienta) para pedir una decisión puntual
+  a un router activo o por nombre, sin ejecutar nada.
+- **Límite conocido**: el decisor solo se consulta en las etapas del workflow interno
+  (`planThenExecute`); la decisión no reescrite los pines de subagentes externos.
+
 ## Cómo llega el modelo a un subagente
 
 Orden de resolución, de mayor a menor prioridad:

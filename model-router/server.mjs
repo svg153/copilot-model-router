@@ -14,13 +14,19 @@ import {
     EFFORT_LEVELS,
     BUILTIN_SUBAGENT_TYPES,
     MODEL_POLICIES,
+    applyRouterPatch,
     catalogDiagnostics,
     defaultsRouting,
+    deleteRouter,
     loadRouting,
+    loadRouters,
     resetRouting,
+    routersRevision,
     routingRevision,
+    saveRouter,
     saveRouting,
     undoRouting,
+    undoRouters,
 } from "./routing.mjs";
 import { renderHtml } from "./renderer/index.mjs";
 
@@ -155,6 +161,59 @@ export async function startServer(deps) {
             return;
         }
 
+        // Routers endpoints (issue #68). POSTs are already token-guarded by
+        // the check above; save/delete/undo carry the same optimistic
+        // concurrency as routing.json, via routersRevision.
+        if (req.method === "GET" && url.pathname === "/routers") {
+            sendJson(res, 200, { routers: await loadRouters(), revision: await routersRevision() });
+            return;
+        }
+
+        if (req.method === "POST" && url.pathname.startsWith("/routers/")) {
+            try {
+                const body = await readBody(req);
+                let result;
+                if (url.pathname === "/routers/save") {
+                    result = await saveRouter(body, { baseRevision: body.baseRevision });
+                } else if (url.pathname === "/routers/delete") {
+                    result = await deleteRouter(body?.name, { baseRevision: body.baseRevision });
+                } else if (url.pathname === "/routers/undo") {
+                    result = await undoRouters();
+                } else if (url.pathname === "/routers/apply") {
+                    const all = await loadRouters();
+                    const wanted = typeof body?.name === "string" ? body.name.trim() : "";
+                    const router = wanted ? all.find((r) => r.name === wanted) : all[0];
+                    if (!router) {
+                        sendJson(res, 400, { error: wanted ? `No existe el router «${wanted}».` : "No hay routers que aplicar." });
+                        return;
+                    }
+                    const catalog = await fetchCatalog({ refresh: true });
+                    const { patch, unresolved, matched } = applyRouterPatch(router, catalog?.providers ?? catalog);
+                    const routing = await saveRouting(patch);
+                    const applied = await applySubagentSettings(routing);
+                    const revision = await routingRevision();
+                    broadcastRouting(entry, routing, revision);
+                    result = { routing, revision, applied, unresolved, matched };
+                } else {
+                    sendJson(res, 404, { error: "not found" });
+                    return;
+                }
+                sendJson(res, 200, result);
+            } catch (error) {
+                if (error && typeof error === "object" && error.status === 412) {
+                    sendJson(res, 412, {
+                        error: String(error?.message ?? error),
+                        conflict: true,
+                        routers: error.routers ?? [],
+                        revision: error.revision ?? "",
+                    });
+                    return;
+                }
+                sendJson(res, 400, { error: String(error?.message ?? error) });
+            }
+            return;
+        }
+
         if (
             req.method === "POST" &&
             (url.pathname === "/routing" || url.pathname === "/reset" || url.pathname === "/undo")
@@ -247,6 +306,8 @@ export async function startServer(deps) {
                     modelPolicies: MODEL_POLICIES,
                     routerToken: token,
                     routingRevision: await routingRevision(),
+                    routers: await loadRouters(),
+                    routersRevision: await routersRevision(),
                 })
             );
             return;

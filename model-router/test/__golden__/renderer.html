@@ -536,6 +536,7 @@ h2::before {
 
 <nav class="tabs" id="tabs">
   <button data-tab="routing" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg><span class="ie">Enrutado</span><span class="ien">Routing</span></button>
+  <button data-tab="routers" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span class="ie">Routers</span><span class="ien">Routers</span></button>
   <button data-tab="catalog" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg><span class="ie">Catálogo</span><span class="ien">Catalog</span></button>
   <button data-tab="bench" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span class="ie">Comparativa</span><span class="ien">Benchmarks</span></button>
   <button data-tab="scene" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>3D</button>
@@ -559,6 +560,27 @@ h2::before {
   <div class="section">
     <h2><span class="ie">Qué significa cada ajuste</span><span class="ien">What each setting means</span></h2>
     <dl class="defs" id="routingDefs"></dl>
+  </div>
+</section>
+
+<section class="panel" data-panel="routers">
+  <div class="banner" id="routersBanner" style="display:none"></div>
+  <div class="section">
+    <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
+    <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
+    <div id="routersList"></div>
+    <p class="sub" id="routersStatus"></p>
+    <button id="routersUndo"><span class="ie">Deshacer el último cambio en routers</span><span class="ien">Undo last routers change</span></button>
+  </div>
+
+  <div class="section">
+    <h2><span class="ie">Editor de router</span><span class="ien">Router editor</span></h2>
+    <div id="routerEditor"></div>
+  </div>
+
+  <div class="section">
+    <h2><span class="ie">Cómo decide el router</span><span class="ien">How the router decides</span></h2>
+    <p class="sub"><span class="ie">Con <span class="mono">switching: auto</span>, el flujo <span class="mono">plan-then-execute</span> consulta a un modelo barato (el rol execute) antes de cada etapa: elige la ruta cuya condición <span class="mono">when</span> encaja y fija su modelo en esa etapa. Si la respuesta no nombra una ruta válida, la etapa conserva su modelo predeterminado. Para decidir a mano, usa el workflow <span class="mono">router-decide</span> con <span class="mono">{ task }</span>. El enrutado actúa en las fronteras de delegación (etapas del workflow, subagentes, arranque de sesión); no puede re-enrutar un turno ya en marcha.</span><span class="ien">With <span class="mono">switching: auto</span>, the <span class="mono">plan-then-execute</span> workflow consults a cheap model (the execute role) before each stage: it picks the route whose <span class="mono">when</span> condition matches and pins that stage to its model. If the answer names no valid route, the stage keeps its default model. To decide by hand, use the <span class="mono">router-decide</span> workflow with <span class="mono">{ task }</span>. Routing acts at delegation boundaries (workflow stages, subagents, session kickoff); it cannot re-route a turn already in flight.</span></p>
   </div>
 </section>
 
@@ -695,7 +717,7 @@ h2::before {
 </section>
 
 <script>
-const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent"};
+const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent","routers":[{"version":1,"name":"fast-lane","displayName":"Fast lane","description":"Rutas baratas para tareas mecánicas.","switching":"auto","routes":[{"name":"cheap","models":["custom/flash"],"effort":"low","when":"tareas triviales","guidance":"no toca código crítico"}]}],"routersRevision":"goldenrev1"};
 var UI_LANG = document.documentElement.getAttribute("data-lang") === "en" ? "en" : "es";
 
 var state = JSON.parse(JSON.stringify(BOOT.routing));
@@ -704,6 +726,9 @@ var state = JSON.parse(JSON.stringify(BOOT.routing));
 // can detect that another window wrote first (HTTP 412).
 var savedRouting = JSON.parse(JSON.stringify(state));
 var routingRevision = BOOT.routingRevision || "absent";
+// Router definitions and their directory fingerprint (issue #68).
+var routers = BOOT.routers || [];
+var routersRevision = BOOT.routersRevision || "absent";
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
 var catalogSnapshot = BOOT.catalog || {};
@@ -1849,6 +1874,327 @@ function renderRoutingDefs() {
     [L("Exigencia", "Requirement") + " (modelPolicy) — inherit", L("Sin opinión propia: se aplica lo que tenga configurado el runtime. Es el valor que se escribe cuando eliges esta opción.", "No opinion of its own: whatever the runtime has configured applies. This is the value written when you choose this option.")],
     ["maxConcurrency", L("Cuántos subagentes pueden ejecutarse a la vez. Más alto termina antes y dispara el gasto; más bajo es más barato y más lento.", "How many subagents can run at once. Higher finishes sooner and spikes spend; lower is cheaper and slower.")]
   ]);
+}
+
+// --- routers tab ------------------------------------------------------------
+
+var routerEditorDraft = null;
+
+function setRoutersStatus(text, tone) {
+  var node = document.getElementById("routersStatus");
+  if (!node) return;
+  node.textContent = text || "";
+  if (tone) node.dataset.tone = tone; else delete node.dataset.tone;
+}
+
+function activeRouterName() {
+  return state.activeRouter && state.activeRouter.name ? state.activeRouter.name : null;
+}
+
+function renderRouters() {
+  var host = clear("routersList");
+  if (!host) return;
+  var active = activeRouterName();
+  if (!routers.length) {
+    host.append(el("p", {
+      className: "sub",
+      textContent: L("No hay routers guardados en extensions/model-router/routers/. Crea uno con el editor de abajo.",
+        "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
+    }));
+  } else {
+    routers.forEach(function (router) {
+      var card = el("div", { className: "card" });
+      card.append(el("strong", { textContent: router.displayName || router.name }));
+      if (router.displayName) {
+        card.append(el("div", { className: "mono tiny muted", textContent: router.name }));
+      }
+      var badges = el("div", { style: { margin: "6px 0", display: "flex", gap: "6px", flexWrap: "wrap" } }, [
+        el("span", {
+          className: "chip",
+          textContent: router.switching === "auto" ? L("cambio automático", "auto switching") : L("cambio manual", "manual switching")
+        }),
+        router.name === active
+          ? el("span", { className: "chip", textContent: L("aplicado", "applied") })
+          : null
+      ].filter(Boolean));
+      card.append(badges);
+      if (router.description) card.append(el("p", { className: "sub", textContent: router.description }));
+      router.routes.forEach(function (route) {
+        var bits = [];
+        bits.push(el("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" } }, [
+          el("strong", { textContent: route.name }),
+          el("span", {
+            className: "tiny",
+            textContent: route.models.join(", ") +
+              (route.effort ? "  ·  " + route.effort : "") +
+              (route.enforcement === "required" ? "  ·  required" : "")
+          })
+        ]));
+        if (route.when) bits.push(el("div", { className: "tiny muted", textContent: "when: " + route.when }));
+        if (route.guidance) bits.push(el("div", { className: "tiny muted", textContent: "guidance: " + route.guidance }));
+        card.append(bits);
+      });
+      card.append(el("div", { style: { marginTop: "10px", display: "flex", gap: "6px" } }, [
+        el("button", { className: "primary mini", textContent: L("Aplicar router", "Apply router"), onclick: function () { doApplyRouter(router.name); } }),
+        el("button", { className: "mini", textContent: L("Editar", "Edit"), onclick: function () { renderRouterEditor(router); } }),
+        el("button", { className: "danger mini", textContent: L("Borrar", "Delete"), onclick: function (event) { confirmDeleteRouter(event.currentTarget, router.name); } })
+      ]));
+      host.append(card);
+    });
+  }
+  if (!routerEditorDraft) renderRouterEditor(null);
+}
+
+function confirmDeleteRouter(button, name) {
+  if (button.dataset.armed) {
+    button.textContent = L("Borrar", "Delete");
+    delete button.dataset.armed;
+    doDeleteRouter(name);
+    return;
+  }
+  button.dataset.armed = "1";
+  button.textContent = L("¿Seguro?", "Are you sure?");
+}
+
+async function refreshRoutersFromServer() {
+  try {
+    var payload = await (await fetch("/routers")).json();
+    routers = Array.isArray(payload.routers) ? payload.routers : [];
+    routersRevision = payload.revision || "absent";
+  } catch (_) {
+    // Si falla el refresco, seguimos con lo que tenemos en memoria.
+  }
+}
+
+function adoptRoutersConflict(payload) {
+  routers = Array.isArray(payload.routers) ? payload.routers : routers;
+  routersRevision = payload.revision || routersRevision;
+  renderRouters();
+}
+
+async function doApplyRouter(name) {
+  setRoutersStatus(L("Aplicando router…", "Applying router…"));
+  try {
+    var payload = await post("/routers/apply", { name: name });
+    state = JSON.parse(JSON.stringify(payload.routing));
+    routersRevision = payload.revision || routersRevision;
+    await refreshRoutersFromServer();
+    renderAll();
+    var matched = (payload.matched || []).join(", ");
+    var unresolved = (payload.unresolved || []);
+    var message = L("Router «" + name + "» aplicado. Roles actualizados: ", "Applied router «" + name + "». Updated roles: ") + matched;
+    if (unresolved.length) {
+      message += L(". Sin resolver (no se tocaron): ", ". Unresolved (untouched): ") + unresolved.join(", ");
+    }
+    setRoutersStatus(message, "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo aplicar el router: ", "Could not apply the router: ") + friendlyError(error), "err");
+  }
+}
+
+async function doDeleteRouter(name) {
+  try {
+    var payload = await post("/routers/delete", { name: name, baseRevision: routersRevision });
+    routersRevision = payload.revision || routersRevision;
+    if (routerEditorDraft && routerEditorDraft.name === name) routerEditorDraft = null;
+    await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(L("Router «", "Deleted router «") + name + L("» borrado. Puedes deshacer el cambio.", "» deleted. You can undo the change."), "ok");
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Conflicto de revisión en routers; recarga la página.", "Routers revision conflict; reload the page."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo borrar el router: ", "Could not delete the router: ") + friendlyError(error), "err");
+  }
+}
+
+async function doUndoRouters() {
+  try {
+    var payload = await post("/routers/undo", {});
+    routers = Array.isArray(payload.routers) ? payload.routers : routers;
+    routersRevision = payload.revision || routersRevision;
+    routerEditorDraft = null;
+    renderAll();
+    setRoutersStatus(L("Último cambio en routers deshecho.", "Undid the last routers change."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
+  }
+}
+
+function blankRouterRoute() {
+  return { name: "", models: "", effort: "", when: "", guidance: "", enforcement: "preferred" };
+}
+
+function cloneRouterForEditor(router) {
+  return {
+    name: router.name,
+    displayName: router.displayName || "",
+    description: router.description || "",
+    switching: router.switching === "auto" ? "auto" : "manual",
+    routes: router.routes.map(function (route) {
+      return {
+        name: route.name || "",
+        models: (route.models || []).join(", "),
+        effort: route.effort || "",
+        when: route.when || "",
+        guidance: route.guidance || "",
+        enforcement: route.enforcement === "required" ? "required" : "preferred"
+      };
+    })
+  };
+}
+
+function renderRouterEditor(router) {
+  routerEditorDraft = router ? cloneRouterForEditor(router) : (routerEditorDraft || {
+    name: "", displayName: "", description: "", switching: "manual", routes: [blankRouterRoute()]
+  });
+  var draft = routerEditorDraft;
+  var host = clear("routerEditor");
+  if (!host) return;
+
+  function textField(labelEs, labelEn, key) {
+    return el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L(labelEs, labelEn) }),
+      el("input", {
+        type: "text", value: draft[key], oninput: function (event) { draft[key] = event.target.value; }
+      })
+    ]);
+  }
+
+  var head = el("div", {}, [
+    el("h3", { textContent: router ? L("Editar router", "Edit router") : L("Nuevo router", "New router") }),
+    textField("Nombre", "Name", "name")
+  ]);
+  if (router) {
+    // Renombrar dejaría el fichero anterior huérfano; el nombre se fija al editar.
+    head.lastChild.lastChild.disabled = true;
+  }
+  host.append(head);
+  host.append(textField("Título visible", "Display title", "displayName"));
+  host.append(textField("Descripción", "Description", "description"));
+
+  var switching = el("select", { onchange: function (event) { draft.switching = event.target.value; } }, [
+    el("option", { value: "manual", textContent: L("manual (se aplica a mano)", "manual (applied by hand)") }),
+    el("option", { value: "auto", textContent: L("auto (el decisor elige por etapa)", "auto (the decider picks per stage)") })
+  ]);
+  switching.value = draft.switching;
+  host.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+    el("span", { className: "tiny muted", textContent: L("Modo de cambio", "Switching mode") }),
+    switching
+  ]));
+
+  var routesHost = el("div", {});
+  draft.routes.forEach(function (route, index) {
+    var row = el("div", { className: "card", style: { marginTop: "8px" } });
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Nombre de ruta", "Route name") }),
+      el("input", { type: "text", value: route.name, oninput: function (event) { route.name = event.target.value; } })
+    ]));
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Modelos (separados por coma)", "Models (comma-separated)") }),
+      el("input", { type: "text", value: route.models, oninput: function (event) { route.models = event.target.value; } })
+    ]));
+
+    var effortOptions = [""].concat(effortLevels);
+    var effort = el("select", { onchange: function (event) { route.effort = event.target.value; } });
+    effortOptions.forEach(function (value) {
+      var option = el("option", { value: value, textContent: value || L("(heredado)", "(inherit)") });
+      if (value === route.effort) option.selected = true;
+      effort.append(option);
+    });
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Esfuerzo", "Effort") }),
+      effort
+    ]));
+
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: "when" }),
+      el("input", { type: "text", value: route.when, oninput: function (event) { route.when = event.target.value; } })
+    ]));
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: "guidance" }),
+      el("input", { type: "text", value: route.guidance, oninput: function (event) { route.guidance = event.target.value; } })
+    ]));
+
+    var enforcement = el("select", { onchange: function (event) { route.enforcement = event.target.value; } });
+    modelPolicies.forEach(function (value) {
+      var option = el("option", { value: value, textContent: value });
+      if (value === route.enforcement) option.selected = true;
+      enforcement.append(option);
+    });
+    enforcement.value = route.enforcement;
+    row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
+      el("span", { className: "tiny muted", textContent: L("Exigencia", "Enforcement") }),
+      enforcement
+    ]));
+
+    if (draft.routes.length > 1) {
+      row.append(el("button", {
+        className: "danger mini",
+        textContent: L("Quitar ruta", "Remove route"),
+        onclick: function () { draft.routes.splice(index, 1); renderRouterEditor(router || draft); }
+      }));
+    }
+    routesHost.append(row);
+  });
+  host.append(routesHost);
+
+  host.append(el("div", { style: { marginTop: "8px", display: "flex", gap: "6px" } }, [
+    el("button", {
+      className: "mini", textContent: L("+ Añadir ruta", "+ Add route"),
+      onclick: function () { draft.routes.push(blankRouterRoute()); renderRouterEditor(router || draft); }
+    }),
+    el("button", {
+      className: "primary", textContent: router ? L("Guardar cambios", "Save changes") : L("Guardar router", "Save router"),
+      onclick: function () { doSaveRouter(router ? router.name : null); }
+    })
+  ]));
+}
+
+async function doSaveRouter(originalName) {
+  var draft = routerEditorDraft;
+  var name = (draft.name || "").trim();
+  var doc = { version: 1, name: name, switching: draft.switching === "auto" ? "auto" : "manual" };
+  if (draft.displayName && draft.displayName.trim()) doc.displayName = draft.displayName.trim();
+  if (draft.description && draft.description.trim()) doc.description = draft.description.trim();
+  doc.routes = draft.routes
+    .filter(function (route) { return (route.name || "").trim(); })
+    .map(function (route) {
+      var entry = {
+        name: route.name.trim(),
+        models: String(route.models || "").split(",").map(function (m) { return m.trim(); }).filter(Boolean)
+      };
+      if (route.effort) entry.effort = route.effort;
+      if ((route.when || "").trim()) entry.when = route.when.trim();
+      if ((route.guidance || "").trim()) entry.guidance = route.guidance.trim();
+      if (route.enforcement === "required") entry.enforcement = "required";
+      return entry;
+    });
+  doc.baseRevision = routersRevision;
+  try {
+    await post("/routers/save", doc);
+    routerEditorDraft = null;
+    await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(L("Router «", "Saved router «") + name + L("» guardado.", "» saved."), "ok");
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Conflicto de revisión en routers; recarga la página.", "Routers revision conflict; reload the page."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo guardar el router: ", "Could not save the router: ") + friendlyError(error), "err");
+  }
+}
+
+function wireRoutersTab() {
+  var undo = document.getElementById("routersUndo");
+  if (undo && !undo.dataset.wired) {
+    undo.dataset.wired = "1";
+    undo.addEventListener("click", function () { doUndoRouters(); });
+  }
 }
 
 // --- catalog tab ------------------------------------------------------------
@@ -3605,6 +3951,7 @@ function renderAll() {
   renderRoles();
   renderSubagents();
   renderRoutingDefs();
+  renderRouters();
   renderCatalog();
   renderCatalogDefs();
   renderProviderLabelsEditor();
@@ -3643,6 +3990,7 @@ document.getElementById("catalogSearch").addEventListener("input", function (eve
   filters.search = event.target.value.trim();
   renderCatalog();
 });
+wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {
   if (!dirty) return;

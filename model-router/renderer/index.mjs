@@ -14,12 +14,13 @@ import { STYLES } from "./styles.mjs";
 import { BODY } from "./body.mjs";
 import { CLIENT_CORE } from "./client-core.mjs";
 import { CLIENT_ROUTING } from "./client-routing.mjs";
+import { CLIENT_ROUTERS } from "./client-routers.mjs";
 import { CLIENT_CATALOG } from "./client-catalog.mjs";
 import { CLIENT_BENCH } from "./client-bench.mjs";
 import { CLIENT_SCENE } from "./client-scene.mjs";
 import { CLIENT_GUIDE } from "./client-guide.mjs";
 import { CLIENT_ACTIONS } from "./client-actions.mjs";
-const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_GUIDE, CLIENT_ACTIONS].join("\n") + "\n";
+const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_GUIDE, CLIENT_ACTIONS].join("\n") + "\n";
 
 /** Serialize a value for embedding inside an inline <script> block. */
 export function escapeJsonForScript(value) {
@@ -40,7 +41,7 @@ export function escapeJsonForScript(value) {
  * @param {string[]} options.subagentTypes
  * @param {string[]} options.modelPolicies
  */
-export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision }) {
+export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision }) {
     const boot = {
         routing,
         catalog,
@@ -54,6 +55,9 @@ export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, e
         // Content fingerprint of routing.json at page load; echoed on save so
         // the server can refuse to overwrite a newer file (412 conflict).
         routingRevision: routingRevision ?? "absent",
+        // Saved router definitions (issue #68) and their directory fingerprint.
+        routers: Array.isArray(routers) ? routers : [],
+        routersRevision: routersRevision ?? "absent",
     };
 
     return `<!doctype html>

@@ -34,7 +34,7 @@ import {
     loadEnrichment,
     resetEnrichmentCache,
 } from "./enrichment.mjs";
-import { planThenExecute } from "./workflow.mjs";
+import { planThenExecute, routerDecide } from "./workflow.mjs";
 import { startServer as startHttpServer } from "./server.mjs";
 
 /** Machine-local copy of the downloaded snapshot, so the TTL survives restarts. */
@@ -147,7 +147,7 @@ async function startServer(session) {
 }
 
 const session = await joinSession({
-    workflows: [planThenExecute],
+    workflows: [planThenExecute, routerDecide],
     hooks: {
         onSessionStart: async () => {
             const routing = await loadRouting();

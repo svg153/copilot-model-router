@@ -10,6 +10,7 @@ const { STYLES } = await import("../renderer/styles.mjs");
 const { BODY } = await import("../renderer/body.mjs");
 const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
 const { CLIENT_ROUTING } = await import("../renderer/client-routing.mjs");
+const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
 const { CLIENT_CATALOG } = await import("../renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
 const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
@@ -21,6 +22,7 @@ const { FIXTURE } = await import("./fixtures/renderer-state.mjs");
 const CLIENT_MODULES = {
     "client-core": CLIENT_CORE,
     "client-routing": CLIENT_ROUTING,
+    "client-routers": CLIENT_ROUTERS,
     "client-catalog": CLIENT_CATALOG,
     "client-bench": CLIENT_BENCH,
     "client-scene": CLIENT_SCENE,

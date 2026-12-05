@@ -437,6 +437,7 @@ function renderAll() {
   renderRoles();
   renderSubagents();
   renderRoutingDefs();
+  renderRouters();
   renderCatalog();
   renderCatalogDefs();
   renderProviderLabelsEditor();
@@ -475,6 +476,7 @@ document.getElementById("catalogSearch").addEventListener("input", function (eve
   filters.search = event.target.value.trim();
   renderCatalog();
 });
+wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {
   if (!dirty) return;

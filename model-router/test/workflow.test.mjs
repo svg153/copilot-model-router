@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as module from "node:module";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -19,7 +19,7 @@ if (typeof module.registerHooks === "function") {
     module.register(new URL("./workflow-hooks.mjs", import.meta.url));
 }
 
-const { planThenExecute } = await import("../workflow.mjs");
+const { planThenExecute, routerDecide } = await import("../workflow.mjs");
 
 after(async () => {
     await rm(home, { recursive: true, force: true });
@@ -304,4 +304,131 @@ test("supplied targets are trimmed, filtered, become execution targets, and merg
     const execCalls = stages.calls.filter((c) => c.label.startsWith("exec:"));
     assert.equal(execCalls.length, 3);
     assert.match(execCalls[0].prompt, /Your unit:\nsupplied-b/);
+});
+
+// --- Auto-router (activeRouter with switching:"auto") -------------------------
+
+const ROUTING_FILE = join(home, "extensions", "model-router", "artifacts", "routing.json");
+
+const AUTO_ROUTER_FIXTURE = {
+    version: 1,
+    roles: {
+        orchestrate: { model: "custom/orch", effort: "high" },
+        plan: { model: "custom/plan", effort: "max" },
+        execute: { model: "custom/exec", effort: "low" },
+        verify: { model: "custom/verify", effort: "medium" },
+    },
+    subagents: { agents: {} },
+    activeRouter: {
+        name: "test-lane",
+        switching: "auto",
+        routes: [
+            { name: "planning", models: ["custom/deep-think"], effort: "high" },
+            { name: "cheap-docs", models: ["custom/quick"], effort: "low", when: "documentaci\u00f3n trivial" },
+            { name: "verify-checks", models: ["custom/verifier"], effort: "medium" },
+        ],
+    },
+};
+
+async function writeAutoRouterRouting() {
+    await writeFile(ROUTING_FILE, JSON.stringify(AUTO_ROUTER_FIXTURE, null, 2), "utf8");
+}
+
+async function cleanAutoRouterRouting() {
+    await rm(ROUTING_FILE, { force: true });
+}
+
+test("auto-router overrides plan model via decider", async () => {
+    await writeAutoRouterRouting();
+    try {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "orchestrate") return orchestration;
+            if (label.startsWith("decide:")) return '{"route": "planning", "reason": "design task"}';
+            if (label === "plan") return "plan";
+            if (label.startsWith("exec:")) return "ok";
+            if (label === "verify") return "verdict";
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, true);
+        // Plan stage should use the model from the "planning" route
+        assert.ok(result.models.plan.endsWith("deep-think"));
+        // Verify decider was called for plan stage
+        assert.ok(stages.calls.some((c) => c.label === "decide:plan"));
+    } finally {
+        await cleanAutoRouterRouting();
+    }
+});
+
+test("auto-router falls back to role model on garbage decide answer", async () => {
+    await writeAutoRouterRouting();
+    try {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "orchestrate") return orchestration;
+            if (label.startsWith("decide:")) return "not a valid route name";
+            if (label === "plan") return "plan";
+            if (label.startsWith("exec:")) return "ok";
+            if (label === "verify") return "verdict";
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, true);
+        // Should fall back to the role's default model
+        assert.ok(result.models.plan.endsWith("plan"));
+    } finally {
+        await cleanAutoRouterRouting();
+    }
+});
+
+test("auto-router verify:false skips decide:verify", async () => {
+    await writeAutoRouterRouting();
+    try {
+        const stages = contextWith({ task: "T", verify: false }, (label) => {
+            if (label === "orchestrate") return orchestration;
+            if (label.startsWith("decide:")) return '{"route": "cheap-docs", "reason": "trivial"}';
+            if (label === "plan") return "plan";
+            if (label.startsWith("exec:")) return "ok";
+            throw new Error(`unexpected stage ${label}`);
+        });
+        const result = await planThenExecute.run(stages.ctx);
+        assert.equal(result.ok, true);
+        assert.equal(stages.calls.some((c) => c.label === "decide:verify"), false);
+        assert.equal(result.verification, null);
+    } finally {
+        await cleanAutoRouterRouting();
+    }
+});
+
+// --- routerDecide workflow ----------------------------------------------------
+
+test("routerDecide resolves router from activeRouter and returns decision", async () => {
+    await writeAutoRouterRouting();
+    try {
+        const stages = contextWith({ task: "revisar el c\u00f3digo" }, (label) => {
+            if (label === "decide") return '{"route": "verify-checks", "reason": "revisi\u00f3n"}';
+            throw new Error(`unexpected ${label}`);
+        });
+        const result = await routerDecide.run(stages.ctx);
+        assert.equal(result.ok, true);
+        assert.equal(result.router, "test-lane");
+        assert.equal(result.route, "verify-checks");
+        assert.ok(result.model.endsWith("verifier"));
+    } finally {
+        await cleanAutoRouterRouting();
+    }
+});
+
+test("routerDecide returns ok:false on unparseable answer", async () => {
+    await writeAutoRouterRouting();
+    try {
+        const stages = contextWith({ task: "T" }, (label) => {
+            if (label === "decide") return "no json here";
+            throw new Error(`unexpected ${label}`);
+        });
+        const result = await routerDecide.run(stages.ctx);
+        assert.equal(result.ok, false);
+        assert.equal(result.router, "test-lane");
+    } finally {
+        await cleanAutoRouterRouting();
+    }
 });
