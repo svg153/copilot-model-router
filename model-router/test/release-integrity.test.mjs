@@ -206,14 +206,39 @@ test("parseLogRecords splits sha, subject and body", { skip: REPO_ONLY_SKIP }, a
     ]);
 });
 
-test("KNOWN_DRIFT entries are bound to a real bump commit (issue #232)", { skip: REPO_ONLY_SKIP }, async () => {
-    const { KNOWN_DRIFT } = await import("../../scripts/check-release-integrity.mjs");
+// The test-suite job checks out the repository with the default fetch-depth (1),
+// so the historical bump commits are not present in the CI clone while they are
+// in a full local checkout. This helper distinguishes the two cases: a shallow
+// repository means "the object was never fetched", anything else means the commit
+// really is missing and the exemption table is wrong.
+function repoHistoryState(sha) {
+    const probe = spawnSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: REPO_ROOT, encoding: "utf8" });
+    if (probe.status === 0) return "full";
+    const shallow = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: REPO_ROOT, encoding: "utf8" });
+    return shallow.stdout.trim() === "true" ? "shallow" : "missing";
+}
+
+test("KNOWN_DRIFT entries are bound to a real bump commit (issue #232)", { skip: REPO_ONLY_SKIP }, async (t) => {
+    const { KNOWN_DRIFT, shaMatches } = await import("../../scripts/check-release-integrity.mjs");
     const gitDir = join(REPO_ROOT, ".git");
     if (!existsSync(gitDir)) return; // installed copy without history
     for (const [version, entry] of Object.entries(KNOWN_DRIFT)) {
         assert.ok(Array.isArray(entry.bumpShas) && entry.bumpShas.length, `${version} must pin its bump commit`);
         const sha = entry.bumpShas[0];
         assert.match(sha, /^[0-9a-f]{7,40}$/, `${version} bump sha must be hex`);
+        // The rationale has to name the same commit the entry pins, otherwise the
+        // table is self-contradictory even when the objects cannot be inspected.
+        const named = String(entry.reason ?? "").match(/\b[0-9a-f]{7,40}\b/)?.[0];
+        if (named) assert.ok(shaMatches(sha, named), `${version} reason cites ${named}, not ${sha}`);
+        const state = repoHistoryState(sha);
+        if (state !== "full") {
+            // Shallow CI checkout: the commit was never fetched, so only the
+            // structural checks above are possible. A missing object in a repo
+            // with full history is a real failure.
+            assert.equal(state, "shallow", `${sha} is not in the repository history`);
+            t.diagnostic(`skipped commit inspection of ${sha}: shallow checkout (fetch-depth 1)`);
+            continue;
+        }
         const subject = gitFixture(REPO_ROOT, ["log", "-1", "--pretty=%s", sha]).trim();
         assert.equal(subject, `chore(release): v${version} [skip ci]`,
             `${sha} must be the v${version} bump commit`);
