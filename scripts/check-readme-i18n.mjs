@@ -30,21 +30,23 @@ export const MARKER_END   = '<!-- model-counts:end -->';
 export const LANG_LINK =
   'Read this in other languages: [ES](README.md) | [EN](README.en.md)';
 
-// Ordered ES → EN mapping of the first-level (`##`) sections. Parity is checked
-// positionally, so adding a section to one file means adding the pair here too.
-export const SECTION_MAP = [
-  ['Qué incluye', "What's included"],
-  ['Default workflow routing', 'Default workflow routing'],
-  ['Routers (estilo VS Code)', 'Routers (VS Code style)'],
-  ['Cómo llega el modelo a un subagente', 'How a model reaches a subagent'],
-  ['Session catalog and model diagnostics', 'Session catalog and model diagnostics'],
-  ['Instalación', 'Installation'],
-  ['Uso', 'Usage'],
-  ['Configuración', 'Configuration'],
-  ['Seguridad del servidor loopback', 'Loopback server security'],
-  ['Notas', 'Notes'],
-  ['Runtime availability', 'Runtime availability'],
-];
+// Name-based ES → EN mapping of the first-level (`##`) sections (issue #250).
+// Parity is checked by heading name, NOT by position: reordering a section in
+// both READMEs coherently keeps the pair mapped. Adding a section to one file
+// means adding the pair here too.
+export const SECTION_MAP = {
+  'Qué incluye': "What's included",
+  'Default workflow routing': 'Default workflow routing',
+  'Routers (estilo VS Code)': 'Routers (VS Code style)',
+  'Cómo llega el modelo a un subagente': 'How a model reaches a subagent',
+  'Session catalog and model diagnostics': 'Session catalog and model diagnostics',
+  'Instalación': 'Installation',
+  'Uso': 'Usage',
+  'Configuración': 'Configuration',
+  'Seguridad del servidor loopback': 'Loopback server security',
+  'Notas': 'Notes',
+  'Runtime availability': 'Runtime availability',
+};
 
 export function normalizeEol(text) {
   return text.replace(/\r\n/g, '\n');
@@ -135,34 +137,43 @@ export function checkCounters(esText, enText, counts) {
   return problems;
 }
 
-/** Section parity: mapped `##` headings in order, plus sub-level counts. */
+/**
+ * Section parity by NAME (issue #250): every `##` heading in each file must be
+ * declared in SECTION_MAP, mapped pairs must appear in both languages, and
+ * headings must not repeat. Order is irrelevant — a coherent reorder in both
+ * READMEs keeps the pairs mapped. Sub-level counts must still match.
+ */
 export function checkSections(esText, enText) {
   const problems = [];
   const esSections = headingsOf(esText, 2);
   const enSections = headingsOf(enText, 2);
+  const esNames = Object.keys(SECTION_MAP);
+  const enValues = new Set(Object.values(SECTION_MAP));
 
-  if (esSections.length !== SECTION_MAP.length) {
-    problems.push(`README.md: ${esSections.length} secciones de primer nivel, pero SECTION_MAP define ${SECTION_MAP.length}.`);
-  }
-  if (enSections.length !== esSections.length) {
-    problems.push(`Paridad de secciones roto: README.md tiene ${esSections.length} (${esSections.join(', ')}) ` +
-      `y README.en.md tiene ${enSections.length} (${enSections.join(', ')}).`);
-  }
-
-  const pairs = Math.max(SECTION_MAP.length, esSections.length, enSections.length);
-  for (let i = 0; i < pairs; i++) {
-    const map = SECTION_MAP[i];
-    const es = esSections[i];
-    const en = enSections[i];
-    if (!map) {
-      problems.push(`Sección extra en la posición ${i}: ES="${es ?? '—'}" / EN="${en ?? '—'}" no está en SECTION_MAP.`);
-      continue;
+  for (const sec of esSections) {
+    if (!Object.prototype.hasOwnProperty.call(SECTION_MAP, sec)) {
+      problems.push(`README.md: sección «${sec}» no está declarada en SECTION_MAP (mapeo por nombre).`);
     }
-    if (es !== undefined && es !== map[0]) {
-      problems.push(`README.md sección ${i + 1}: se esperaba «${map[0]}» pero hay «${es}».`);
+  }
+  for (const sec of enSections) {
+    if (!enValues.has(sec)) {
+      problems.push(`README.en.md: sección «${sec}» no es un equivalente EN declarado en SECTION_MAP.`);
     }
-    if (en !== undefined && en !== map[1]) {
-      problems.push(`README.en.md sección ${i + 1}: se esperaba «${map[1]}» (equivalente EN de «${map[0]}») pero hay «${en}».`);
+  }
+  for (const [esName, enName] of Object.entries(SECTION_MAP)) {
+    const inEs = esSections.includes(esName);
+    const inEn = enSections.includes(enName);
+    if (inEs && !inEn) {
+      problems.push(`Paridad de secciones roto: «${esName}» (ES) está presente pero falta su equivalente «${enName}» (EN).`);
+    }
+    if (inEn && !inEs) {
+      problems.push(`Paridad de secciones roto: «${enName}» (EN) está presente pero falta «${esName}» (ES).`);
+    }
+  }
+  for (const [label, sections] of [['README.md', esSections], ['README.en.md', enSections]]) {
+    const dup = sections.filter((s, i) => sections.indexOf(s) !== i);
+    if (dup.length > 0) {
+      problems.push(`${label}: secciones de primer nivel duplicadas: ${dup.join(', ')}.`);
     }
   }
 

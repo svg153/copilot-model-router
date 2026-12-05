@@ -81,7 +81,7 @@ test('checkSections fails when a heading breaks the ES/EN mapping', () => {
   const renamed = en.replace("## What's included", '## Included');
   assert.notEqual(renamed, en, 'fixture mutation must rename the section heading');
   const problems = checkSections(es, renamed);
-  assert.ok(problems.some((p) => p.includes('README.en.md sección 1')));
+  assert.ok(problems.some((p) => p.includes('README.en.md') && p.includes('Included') && p.includes('SECTION_MAP')));
 });
 
 test('checkSections fails when a section is added to the Spanish README only', () => {
@@ -100,7 +100,30 @@ test('checkLangLink fails when either language loses the switcher link', () => {
 test('section map covers both READMEs with identical structure', () => {
   const esSections = headingsOf(es, 2);
   const enSections = headingsOf(en, 2);
-  assert.equal(esSections.length, SECTION_MAP.length);
-  assert.deepEqual(esSections, SECTION_MAP.map(([spanish]) => spanish));
-  assert.deepEqual(enSections, SECTION_MAP.map(([, english]) => english));
+  const spanish = Object.keys(SECTION_MAP);
+  const english = Object.values(SECTION_MAP);
+  assert.equal(esSections.length, spanish.length);
+  // Name-based map (issue #250): compare as sets, order is irrelevant.
+  assert.deepEqual([...esSections].sort(), [...spanish].sort());
+  assert.deepEqual([...enSections].sort(), [...english].sort());
+});
+
+test('checkSections stays green when both READMEs reorder sections coherently (issue #250)', () => {
+  const swapBlocks = (text, headingA, headingB) => {
+    const starts = [...text.matchAll(/^## /gm)].map((m) => m.index);
+    const blocks = starts.map((s, i) => text.slice(s, i + 1 < starts.length ? starts[i + 1] : text.length));
+    const iA = blocks.findIndex((b) => b.startsWith(`## ${headingA}\n`));
+    const iB = blocks.findIndex((b) => b.startsWith(`## ${headingB}\n`));
+    assert.notEqual(iA, -1, `fixture must find section «${headingA}»`);
+    assert.notEqual(iB, -1, `fixture must find section «${headingB}»`);
+    [blocks[iA], blocks[iB]] = [blocks[iB], blocks[iA]];
+    const prefix = text.slice(0, starts[0]);
+    return prefix + blocks.join('');
+  };
+  const reorderedEs = swapBlocks(es, 'Instalación', 'Uso');
+  const reorderedEn = swapBlocks(en, 'Installation', 'Usage');
+  assert.notEqual(reorderedEs, es, 'fixture mutation must reorder the Spanish sections');
+  assert.notEqual(reorderedEn, en, 'fixture mutation must reorder the English sections');
+  // Positional mapping would fail here; name-based mapping must stay green.
+  assert.deepEqual(checkSections(reorderedEs, reorderedEn), []);
 });
