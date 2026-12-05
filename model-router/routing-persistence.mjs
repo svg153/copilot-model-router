@@ -3,7 +3,7 @@
 // routing-core.mjs. routing.mjs re-exports everything so existing consumers
 // keep importing from one module.
 
-import { copyFile, mkdir, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { copyFile, mkdir, open, readdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -52,14 +52,35 @@ const RENAME_MARKER = ".last-rename";
  * tmp name per write (pid + timestamp + counter) makes every write independent:
  * neither writer can rename the other's tmp away, and the live file is only ever
  * replaced by a complete rename.
+ *
+ * Issue #164: with COPILOT_ROUTER_FSYNC=1 the tmp is additionally flushed to disk
+ * (filehandle sync, FlushFileBuffers on Windows) before the rename, so a power
+ * loss cannot leave a target whose bytes never reached the platter. The flag is
+ * read per write; without it the write keeps the fast writeFile+rename path with
+ * no extra disk round-trip.
  */
 let tmpSeq = 0;
+
+function fsyncRequested() {
+    return process.env.COPILOT_ROUTER_FSYNC === "1";
+}
+
 async function writeAtomic(target, data) {
     tmpSeq = (tmpSeq + 1) % 1_000_000;
     const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.${tmpSeq.toString(36)}.tmp`;
     let landed = false;
     try {
-        await writeFile(tmp, data, "utf8");
+        if (fsyncRequested()) {
+            const handle = await open(tmp, "w");
+            try {
+                await handle.writeFile(data, "utf8");
+                await handle.sync();
+            } finally {
+                await handle.close();
+            }
+        } else {
+            await writeFile(tmp, data, "utf8");
+        }
         await rename(tmp, target);
         landed = true;
     } finally {

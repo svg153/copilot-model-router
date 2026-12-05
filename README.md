@@ -521,6 +521,13 @@ se recupera automáticamente el `.bak` en lugar de caer a los valores por defect
 que un *Restaurar por defecto* accidental o un archivo corrupto se puede deshacer a
 mano copiando el `.bak` sobre el `.json`.
 
+Opcionalmente, `COPILOT_ROUTER_FSYNC=1` refuerza cada escritura atómica: el fichero
+temporal se sincroniza a disco (en Windows, `FlushFileBuffers`) antes del `rename`,
+así que un corte de luz no puede dejar un destino cuyos bytes nunca llegaron al
+disco. Cuesta una vuelta extra al disco por guardado, por eso viene desactivado: sin
+la variable —o con cualquier valor que no sea exactamente `1`— se mantiene el camino
+rápido `writeFile` + `rename` de siempre (issue #164).
+
 Los dos endpoints de deshacer comparten semántica (issue #141): `POST /undo`
 (`routing.json`) y `POST /routers/undo` (`routers/`) responden `400` con un mensaje
 `ClientError` legible tanto cuando no hay copia anterior como cuando la copia ya
@@ -549,6 +556,13 @@ the rename restores the old name and deletes the new one in the same step. The
 server leaves a `.last-rename` sidecar (no `.json` extension, so invisible to the
 listing) in `routers.bak/`; a later snapshot clears it, so it can never delete a
 file it did not create.
+
+EN: Optionally, `COPILOT_ROUTER_FSYNC=1` hardens every atomic write: the tmp file
+is synced to disk (`FlushFileBuffers` on Windows) before the rename, so a power
+loss cannot leave a target whose bytes never reached the platter. It costs one
+extra disk round-trip per save, which is why it is off by default; without the
+variable —or with any value other than exactly `1`— writes keep the usual fast
+`writeFile` + `rename` path (issue #164).
 
 El parser tolera un BOM UTF-8 inicial (`\uFEFF`). No es un detalle menor: `JSON.parse`
 lo rechaza, y hay editores y herramientas de Windows que lo añaden sin avisar. Sin esa
