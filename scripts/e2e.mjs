@@ -15,6 +15,15 @@
 //   6. POST without the token -> 403; GET /catalog answers with the catalog + diagnostics.
 //      GET /events without the token -> 403 and no SSE slot is used (#197).
 //   7. GET / embeds BOOT.routerToken and the eight client-*.mjs modules.
+//   8. The pins /routers/apply wrote survive a restart: a second, independent
+//      server over the same COPILOT_HOME reads them back from disk, and undo on
+//      that rebooted process restores the saved state (issue #264).
+//   9. A save sent with the real revision a client was handed, after a second
+//      writer advanced the file, is rejected with a 412 conflict (If-Match style
+//      precondition) on both /routing and /routers/save; a non-stale save passes.
+//   10. GET /catalog is partitioned by provider so the renderer can filter to a
+//      single manufacturer: selecting one provider yields exactly its models and
+//      never leaks another's (issue #264).
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
 // secrets are logged: the per-instance token is only ever printed masked. The
@@ -66,6 +75,16 @@ const STUB_CATALOG = {
                 { id: "custom/plan", label: "Plan", vendor: "custom", tier: "mid" },
                 { id: "custom/flash", label: "Flash", vendor: "custom", tier: "cheap" },
                 { id: "custom/strong", label: "Strong", vendor: "custom", tier: "high" },
+            ],
+        },
+        // Issue #264: a second provider so the catalog can be filtered by it (the
+        // renderer's provider filter is what the flow 10 invariant test pins).
+        {
+            id: "other",
+            label: "other",
+            name: "other",
+            models: [
+                { id: "other/big", label: "Big", vendor: "other", tier: "high" },
             ],
         },
     ],
@@ -165,7 +184,7 @@ console.log(`e2e: server on ${base} (token ${mask(token)}), data dir ${relative(
 
 // ---- flow 1: GETs are no-store and carry a revision -------------------------
 report(
-    "1/7 GET /routing + /routers answer no-store with a revision",
+    "1/10 GET /routing + /routers answer no-store with a revision",
     await check("flow 1", async () => {
         for (const path of ["routing", "routers"]) {
             const out = await get(path);
@@ -190,7 +209,7 @@ const ROUTER = {
     ],
 };
 report(
-    "2/7 POST /routers/save (token) -> 200 and the router lists in GET /routers",
+    "2/10 POST /routers/save (token) -> 200 and the router lists in GET /routers",
     await check("flow 2", async () => {
         const out = await post("routers/save", ROUTER);
         assert.equal(out.res.status, 200, `save status ${out.res.status}: ${out.text}`);
@@ -214,7 +233,7 @@ report(
 // ---- flow 3: save config + apply router -> pins land in GET /routing --------
 let preApplyRevision;
 report(
-    "3/7 POST /routing -> new revision; POST /routers/apply -> GET /routing shows the pins",
+    "3/10 POST /routing -> new revision; POST /routers/apply -> GET /routing shows the pins",
     await check("flow 3", async () => {
         // A plain config save (model + effort pins) must bump the revision.
         const before = await get("routing");
@@ -258,7 +277,7 @@ report(
 
 // ---- flow 4: undo restores the previous state -------------------------------
 report(
-    "4/7 POST /undo restores the state from before the apply",
+    "4/10 POST /undo restores the state from before the apply",
     await check("flow 4", async () => {
         const out = await post("undo", {});
         assert.equal(out.res.status, 200, `undo: ${out.text}`);
@@ -279,7 +298,7 @@ report(
 
 // ---- flow 5: stale revision -> 412 ClientError, never a 500 -----------------
 report(
-    "5/7 POST with a stale baseRevision -> 412 conflict (no 500, no internals)",
+    "5/10 POST with a stale baseRevision -> 412 conflict (no 500, no internals)",
     await check("flow 5", async () => {
         const stale = await post("routing", { roles: { plan: { model: "custom/flash" } }, baseRevision: "stale00000000000" });
         assert.equal(stale.res.status, 412, `expected 412, got ${stale.res.status}: ${stale.text}`);
@@ -307,7 +326,7 @@ report(
 
 // ---- flow 6: unauthenticated POST/SSE -> 403; GET /catalog is sanitized ------
 report(
-    "6/7 POST y GET /events sin token -> 403 (sin plazas SSE, #197); GET /catalog responde catálogo + diagnósticos",
+    "6/10 POST y GET /events sin token -> 403 (sin plazas SSE, #197); GET /catalog responde catálogo + diagnósticos",
     await check("flow 6", async () => {
         const unauth = await fetch(`${base}routing`, {
             method: "POST",
@@ -362,7 +381,7 @@ report(
 
 // ---- flow 7: canvas HTML embeds BOOT.routerToken + the 8 client modules -----
 report(
-    "7/7 GET / embeds BOOT.routerToken and the eight client-*.mjs modules",
+    "7/10 GET / embeds BOOT.routerToken and the eight client-*.mjs modules",
     await check("flow 7", async () => {
         const out = await fetch(base);
         assert.equal(out.status, 200);
@@ -394,9 +413,148 @@ report(
     })
 );
 
+// ---- flow 8: applied pins survive a server restart (issue #264) -------------
+//
+// The first seven flows all run against one long-lived process. This flow proves
+// that what /routers/apply wrote actually landed on disk: it boots a SECOND,
+// independent server over the same throwaway COPILOT_HOME and reads the pins back
+// through it — a real reload of the persisted state, not an in-memory read.
+let restartEntry;
+report(
+    "8/10 los pins aplicados sobreviven a un reinicio del servidor (reload desde disco)",
+    await check("flow 8", async () => {
+        // Park the state on a known save first, then apply the router on top.
+        const saved = await post("routing", { roles: { plan: { model: "custom/strong", effort: "low" } } });
+        assert.equal(saved.res.status, 200, `pre-restart save: ${saved.text}`);
+        const applied = await post("routers/apply", { name: ROUTER.name });
+        assert.equal(applied.res.status, 200, `pre-restart apply: ${applied.text}`);
+        assert.equal(applied.json.routing.roles.plan.model, "custom/plan", "apply pinned the plan role");
+
+        // A second process sees the same disk: this is the persistence proof.
+        restartEntry = await startServer({
+            fetchCatalog: async () => STUB_CATALOG,
+            fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+            applySubagentSettings: async () => true,
+            logError: (error) => {
+                failures.push(`unexpected server error logged (restart): ${error?.stack ?? error}`);
+            },
+        });
+        const rebooted = await fetch(`${restartEntry.url}routing`);
+        assert.equal(rebooted.status, 200, `GET /routing after restart: ${rebooted.status}`);
+        assert.equal(rebooted.headers.get("cache-control"), "no-store", "the rebooted read is no-store");
+        const reloaded = await rebooted.json();
+        assert.equal(reloaded.routing.roles.plan.model, "custom/plan", "the pin persisted across the restart");
+        assert.equal(reloaded.routing.roles.plan.effort, "high", "the effort pin persisted across the restart");
+        assert.equal(reloaded.routing.activeRouter?.name, ROUTER.name, "activeRouter persisted across the restart");
+
+        // Undo over the restarted process walks the same on-disk backup, so the
+        // restore is a property of the persisted state, not of process memory.
+        const undo = await fetch(`${restartEntry.url}undo`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Router-Token": restartEntry.token },
+            body: "{}",
+        });
+        assert.equal(undo.status, 200, `undo after restart: ${undo.status}`);
+        const undone = await undo.json();
+        assert.equal(undone.routing.roles.plan.model, "custom/strong", "undo over the rebooted process restored the saved pin");
+
+        // Leave the primary process parked on the saved (pre-apply) state again so
+        // the disk agrees with the first server's in-memory view for flow 9.
+        await post("undo", {});
+    })
+);
+
+// ---- flow 9: If-Match style precondition on the save endpoint (issue #264) --
+//
+// Flow 5 fired the conflict with a made-up revision. This one uses the *real*
+// revision a client would have been handed, then advances the file out from under
+// it (a second writer), so the stale-revision 412 is proven to be the actual
+// optimistic-concurrency guard rather than a string comparison against garbage.
+report(
+    "9/10 412 precondition sobre /routing y /routers/save con la revisión real obsoleta",
+    await check("flow 9", async () => {
+        // Capture the live revisions exactly as the canvas would.
+        const rBefore = await get("routing");
+        const routersBefore = await get("routers");
+        const liveRoutingRev = rBefore.json.revision;
+        const liveRoutersRev = routersBefore.json.revision;
+        assert.ok(liveRoutingRev && liveRoutersRev, "both revisions are present before the conflict");
+
+        // A second writer advances routing.json, invalidating liveRoutingRev.
+        const secondWriter = await post("routing", { roles: { plan: { model: "custom/flash", effort: "medium" } } });
+        assert.equal(secondWriter.res.status, 200, `second writer save: ${secondWriter.text}`);
+        assert.notEqual(secondWriter.json.revision, liveRoutingRev, "the revision advanced after the second write");
+
+        // The original client now retries with its (now stale) revision -> 412.
+        const stale = await post("routing", { roles: { plan: { model: "custom/plan" } }, baseRevision: liveRoutingRev });
+        assert.equal(stale.res.status, 412, `stale routing save: ${stale.res.status}: ${stale.text}`);
+        assert.equal(stale.json.conflict, true, "the 412 is flagged as a conflict");
+        assert.equal(stale.json.revision, secondWriter.json.revision, "the conflict echoes the current revision");
+        assert.ok(stale.json.routing, "the conflict carries the current routing for the client to rebase");
+        assert.equal(stale.res.headers.get("cache-control"), "no-store", "the conflict answer is no-store");
+        assert.ok(!stale.text.includes(token), "no token leak in the conflict body");
+        assertNoPathLeak(stale.text, "the routing 412 body");
+
+        // The same contract over the routers save endpoint.
+        const routersSecond = await post("routers/save", { ...ROUTER, name: "e2e-conflict" });
+        assert.equal(routersSecond.res.status, 200, `routers second writer: ${routersSecond.text}`);
+        assert.notEqual(routersSecond.json.revision, liveRoutersRev, "the routers revision advanced after the second write");
+        const routersStale = await post("routers/save", { ...ROUTER, name: "e2e-conflict-2", baseRevision: liveRoutersRev });
+        assert.equal(routersStale.res.status, 412, `stale routers save: ${routersStale.res.status}: ${routersStale.text}`);
+        assert.equal(routersStale.json.conflict, true, "the routers 412 is flagged as a conflict");
+        assert.ok(Array.isArray(routersStale.json.routers), "the routers conflict returns the current list");
+        assertNoPathLeak(routersStale.text, "the routers 412 body");
+
+        // And a save that *does* carry the fresh revision succeeds (the guard is
+        // the revision, not the endpoint): proves a non-stale If-Match passes.
+        const freshRoutersRev = routersSecond.json.revision;
+        const okSave = await post("routers/save", { ...ROUTER, name: "e2e-conflict-2", baseRevision: freshRoutersRev });
+        assert.equal(okSave.res.status, 200, `non-stale routers save: ${okSave.res.status}: ${okSave.text}`);
+    })
+);
+
+// ---- flow 10: catálogo filtrado por proveedor (issue #264) ------------------
+//
+// The renderer narrows the whole UI to one manufacturer (client-core providerOf +
+// activeModels). That filter is a pure function of the served catalog, so the
+// e2e-level contract is: GET /catalog must return providers that are cleanly
+// partitioned by provider id, so that filtering to one provider yields exactly
+// that provider's models and no one else's. This flow pins that partition over
+// HTTP against a two-provider stub.
+report(
+    "10/10 GET /catalog se puede filtrar por proveedor sin fugas entre proveedores",
+    await check("flow 10", async () => {
+        const out = await get("catalog");
+        assert.equal(out.res.status, 200, `GET /catalog: ${out.res.status}`);
+        const providers = out.json.catalog.providers;
+        assert.ok(Array.isArray(providers) && providers.length >= 2, `expected 2+ providers to filter, got ${providers?.length}`);
+
+        // The provider filter the renderer applies: a BYOK model belongs to the
+        // provider equal to the "<provider>/" prefix of its id (client-core).
+        const providerOf = (model) => {
+            const slash = String(model.id).indexOf("/");
+            return slash > 0 ? model.id.slice(0, slash) : "copilot";
+        };
+        for (const provider of providers) {
+            const forProvider = providers
+                .flatMap((p) => p.models)
+                .filter((model) => providerOf(model) === provider.id);
+            assert.equal(forProvider.length, provider.models.length, `filtering to «${provider.id}» returned the exact partition`);
+            assert.ok(forProvider.every((m) => providerOf(m) === provider.id), "no model leaked from another provider");
+        }
+
+        // Concretely: selecting the custom provider must exclude the other's model.
+        const customOnly = providers.flatMap((p) => p.models).filter((m) => providerOf(m) === "custom");
+        assert.ok(customOnly.some((m) => m.id === "custom/plan"), "custom models survive the filter");
+        assert.ok(!customOnly.some((m) => m.id === "other/big"), "the other provider's model is filtered out");
+        assert.ok(!out.text.includes(token), "no token in the catalog payload");
+    })
+);
+
 // ---- teardown ---------------------------------------------------------------
 // Best-effort (issue #143): a Windows EBUSY on the temp home used to reject here
 // and mask the flow results. Close first, then remove, then report.
+if (restartEntry) await closeServer(restartEntry);
 await closeServer(entry);
 const cleanedUp = await removeTempDir(home);
 
@@ -406,7 +564,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 7;
+const total = 10;
 if (failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${failures.length} problem(s):`);
     for (const failure of failures) console.error(` - ${failure}`);
