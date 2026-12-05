@@ -490,3 +490,80 @@ test("CLI fails when an exempted version reappears without its documented bump S
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// ── issue #248: tag-side anomaly detection ────────────────────────────────────
+
+test("findOrphanTags reports a tag whose commit is unreachable from HEAD", async () => {
+    const { findOrphanTags } = await import("../../scripts/check-release-integrity.mjs");
+    const reachable = new Set(["deadbeef00000000000000000000000000000000"]);
+    assert.deepEqual(
+        findOrphanTags({ "1.0.99": "cafebabedeadbeefcafebabe", "1.0.2": "deadbeef00000000000000000000000000000000" }, reachable),
+        [{ kind: "orphan", version: "1.0.99", sha: "cafebabedeadbeefcafebabe" }],
+    );
+});
+
+test("findWrongTreeTags reports a tag whose tree declares a different version", async () => {
+    const { findWrongTreeTags } = await import("../../scripts/check-release-integrity.mjs");
+    const tv = {
+        "deadbeef00000000000000000000000000000000": "1.0.2",
+        "cafebabedeadbeefcafebabe": "1.0.3",
+    };
+    assert.deepEqual(
+        findWrongTreeTags({ "1.0.99": "cafebabedeadbeefcafebabe", "1.0.2": "deadbeef00000000000000000000000000000000" }, tv),
+        [{ kind: "wrong-tree", version: "1.0.99", sha: "cafebabedeadbeefcafebabe", treeVersion: "1.0.3" }],
+    );
+});
+
+test("CLI exits 1 and reports an orphan tag (issue #248)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1"],
+            tagged: ["1.0.1"],
+            sections: ["1.0.1"],
+        });
+        // Simulate round-10 v1.0.77 scenario: tag on an unreachable commit.
+        gitFixture(dir, ["checkout", "-q", "-b", "orphan-line"]);
+        writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "1.0.9" }, null, 2) + "\n");
+        gitFixture(dir, ["add", "package.json"]);
+        gitFixture(dir, ["commit", "-q", "-m", "chore(release): v1.0.9 [skip ci]"]);
+        gitFixture(dir, ["tag", "v1.0.9"]);
+        gitFixture(dir, ["checkout", "-q", "main"]);
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /huérfano/);
+        assert.match(run.stderr, /v1\.0\.9/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI exits 1 and reports a tag pointing at a wrong tree (issue #248)", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, {
+            versions: ["1.0.1", "1.0.2"],
+            tagged: ["1.0.1", "1.0.2"],
+            sections: ["1.0.1", "1.0.2"],
+        });
+        // Move v1.0.1 tag to HEAD (which is the v1.0.2 bump → tree says 1.0.2).
+        gitFixture(dir, ["tag", "-d", "v1.0.1"]);
+        gitFixture(dir, ["tag", "v1.0.1", "HEAD"]);
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 1, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /wrong tree/);
+        assert.match(run.stderr, /v1\.0\.1/);
+        assert.match(run.stderr, /1\.0\.2/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI passes on the real repository state, including the repaired v1.0.77 (issue #248)", { skip: REPO_ONLY_SKIP }, () => {
+    // Acceptance criterion: the gate keeps passing against the actual history —
+    // every tag (76 as of this issue) is reachable from HEAD and its tree
+    // declares the tagged version.
+    const run = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" });
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    assert.match(run.stdout, /coherentes/);
+});

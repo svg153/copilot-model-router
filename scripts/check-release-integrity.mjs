@@ -33,6 +33,14 @@
 // contract: an unexplained drift fails, a documented one passes. See the entry
 // in KNOWN_DRIFT below for the rationale.
 //
+// Tag-side anomalies (issue #248): the release-commit walk above only sees
+// commits reachable from HEAD, so it cannot see a tag whose commit never landed
+// on main — exactly how an orphan `v1.0.77` slipped through the gate in round
+// 10. Every `vX.Y.Z` tag is now checked independently: its commit must be
+// reachable from HEAD (otherwise it is an orphan) and the tree it points at
+// must declare the tagged version in package.json (otherwise it is a wrong
+// tree, e.g. a tag moved onto a later bump or a random commit).
+//
 // Usage:
 //   node scripts/check-release-integrity.mjs
 //     [--repo-root <dir>] [--changelog <path>] [--allow-drift <v1,v2>]
@@ -267,6 +275,37 @@ export function findDrift(releases, tagVersions, changelogVersions, exempt = {},
     return findings;
 }
 
+/**
+ * Orphan tags (issue #248): entries of `tagShas` (version -> commit sha) whose
+ * commit is NOT reachable from HEAD. `reachableShas` is the set of commit shas
+ * returned by `git rev-list HEAD`. Shape: { kind: "orphan", version, sha }.
+ */
+export function findOrphanTags(tagShas, reachableShas) {
+    const reachable = reachableShas instanceof Set ? reachableShas : new Set(reachableShas ?? []);
+    const out = [];
+    for (const [version, sha] of Object.entries(tagShas ?? {})) {
+        if (!reachable.has(sha)) out.push({ kind: "orphan", version, sha });
+    }
+    return out;
+}
+
+/**
+ * Wrong-tree tags (issue #248): entries of `tagShas` whose (reachable) commit
+ * tree declares a different version in package.json. `treeVersions` maps
+ * commit sha -> version string; a sha missing from the map (package.json
+ * unreadable at that tree) is never flagged — an unverifiable tree is not
+ * evidence of drift. Shape: { kind: "wrong-tree", version, sha, treeVersion }.
+ */
+export function findWrongTreeTags(tagShas, treeVersions) {
+    const out = [];
+    for (const [version, sha] of Object.entries(tagShas ?? {})) {
+        const declared = treeVersions?.[sha];
+        if (declared == null || declared === version) continue;
+        out.push({ kind: "wrong-tree", version, sha, treeVersion: declared });
+    }
+    return out;
+}
+
 // ── git / file IO (only used by the CLI, not the pure helpers) ────────────────
 
 function git(repoRoot, args) {
@@ -305,10 +344,20 @@ function readTagCommitShas(repoRoot) {
     return out;
 }
 
+/** package.json version declared by the tree of `sha`, or null when unreadable. */
+function readTreeVersion(repoRoot, sha) {
+    try {
+        return JSON.parse(git(repoRoot, ["show", `${sha}:package.json`])).version ?? null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Run the gate against a repository, returning { findings, checked, exempted,
- * rollbackExemptions }. Throws if git or the CHANGELOG cannot be read, so the
- * caller fails loudly.
+ * rollbackExemptions }. `findings` mixes release-commit drift with tag-side
+ * anomalies (issue #248: orphan tags and wrong-tree tags). Throws if git or the
+ * CHANGELOG cannot be read, so the caller fails loudly.
  */
 export function runIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHANGELOG, extraAllow = [] } = {}) {
     const changelogText = readFileSync(changelogPath, "utf8");
@@ -334,6 +383,15 @@ export function runIntegrity({ repoRoot = REPO_ROOT, changelogPath = DEFAULT_CHA
     }
     for (const v of extraAllow) if (v) exempt[v] = "(allowed via --allow-drift)";
     const findings = findDrift(releaseCommits, tagVersions, changelogVersions, exempt, tagShas);
+    // Issue #248: the tag side. Reachability comes from `git rev-list HEAD`; the
+    // tree check only runs for reachable tags so an orphan is reported once, as
+    // an orphan, instead of twice.
+    const headShas = new Set(git(repoRoot, ["rev-list", "HEAD"]).split(/\r?\n/).filter(Boolean));
+    const treeVersions = {};
+    for (const sha of Object.values(tagShas)) {
+        if (headShas.has(sha)) treeVersions[sha] = readTreeVersion(repoRoot, sha);
+    }
+    findings.push(...findOrphanTags(tagShas, headShas), ...findWrongTreeTags(tagShas, treeVersions));
     return {
         findings,
         checked: releaseCommits.length,
@@ -372,6 +430,12 @@ function parseArgs(argv) {
 }
 
 function formatFinding(f) {
+    if (f.kind === "orphan") {
+        return `  - v${f.version}: tag huérfano → ${f.sha.slice(0, 8)} no alcanzable desde HEAD`;
+    }
+    if (f.kind === "wrong-tree") {
+        return `  - v${f.version}: tag → ${f.sha.slice(0, 8)} (wrong tree: package.json declara v${f.treeVersion})`;
+    }
     const parts = [];
     if (f.missingTag) parts.push(`falta tag v${f.version}`);
     if (f.missingChangelog) parts.push(`falta sección [${f.version}] en CHANGELOG`);
@@ -397,6 +461,7 @@ if (isCli) {
             console.error(formatFinding(f));
         }
         console.error("Cada commit 'chore(release): vX.Y.Z' debe tener su tag 'vX.Y.Z' y su sección '## [X.Y.Z]'.");
+        console.error("Cada tag 'vX.Y.Z' debe apuntar a un commit alcanzable desde HEAD cuyo package.json declare X.Y.Z (issue #248).");
         // Issue #232: an exemption is bound to a bump commit. When the drifting
         // commit is not the documented one, the version stays in the table on
         // purpose; say so instead of letting the reader think the gate is broken.
