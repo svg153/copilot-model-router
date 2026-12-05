@@ -35,6 +35,38 @@ let undoDepthScans = 0;
 // whenever the on-disk stack may have changed. `routersUndoDepth` re-checks it
 // after its async scan to refuse caching a value a concurrent mutation superseded.
 let undoDepthEpoch = 0;
+// Issue #233: bound the #215 re-scan loop. Under continuous invalidation the loop
+// could otherwise run without limit; on overflow the depth read by the last
+// complete scan is returned uncached (fail-open) and a warning is logged once.
+// Exported so tests can assert the production bound.
+export const UNDO_SCAN_MAX_ITERATIONS = 50;
+// Backoff base for re-scans within one call: iteration n waits 5ms * n so the
+// loop keeps the event loop responsive under sustained invalidation pressure.
+const UNDO_SCAN_BACKOFF_BASE_MS = 5;
+// Test seam (#233): shrinks the two bounds above so the overflow path is unit
+// testable without dozens of seconds of backoff sleeps. Production never calls it.
+let undoScanLoopLimits = { maxIterations: UNDO_SCAN_MAX_ITERATIONS, backoffBaseMs: UNDO_SCAN_BACKOFF_BASE_MS };
+// Issue #233: the overflow signal is "log warn (una vez)": one warning per
+// overflow event. A fresh stats reset (a test standing in for a fresh process)
+// re-arms it.
+let undoScanOverflowWarned = false;
+
+/** Test-only seam (#233): reports whether the last overflow logged a warning. */
+export function undoScanOverflowLogged() {
+    return undoScanOverflowWarned;
+}
+
+/**
+ * Test-only seam (#233): override the scan-loop bounds (null restores the
+ * production defaults) and re-arm the one-shot overflow warning.
+ */
+export function setUndoScanLoopLimitsForTests({ maxIterations = null, backoffBaseMs = null } = {}) {
+    undoScanLoopLimits = {
+        maxIterations: maxIterations ?? UNDO_SCAN_MAX_ITERATIONS,
+        backoffBaseMs: backoffBaseMs ?? UNDO_SCAN_BACKOFF_BASE_MS,
+    };
+    undoScanOverflowWarned = false;
+}
 
 /** Force the next `routersUndoDepth` to re-read the stack from disk. */
 export function invalidateUndoDepthCache() {
@@ -147,25 +179,89 @@ async function readLevels() {
     return out.sort((a, b) => a.id - b.id);
 }
 
+/**
+ * Issue #233: helper for the regression test. Starts `work` (which must schedule
+ * its first asynchronous step synchronously, as `readLevels` does), calls
+ * `onInvalidate` repeatedly until `work` settles, and yields one event-loop turn
+ * (setImmediate) between calls so the pending fs callbacks `work` awaits can
+ * actually progress while invalidations keep landing. Every `onInvalidate` run is
+ * therefore guaranteed to interleave with `work`'s in-flight scans — the
+ * deterministic "continuous invalidation" the capped loop must survive. The loop
+ * stops before running another callback once `work` has settled, so no stray
+ * invalidation leaks into later tests.
+ */
+async function runUntilSettledInvalidating(work, onInvalidate) {
+    const result = work();
+    let settled = false;
+    result.then(
+        () => {
+            settled = true;
+        },
+        () => {
+            settled = true;
+        }
+    );
+    while (!settled) {
+        onInvalidate();
+        await new Promise((resolve) => {
+            setImmediate(resolve);
+        });
+    }
+    return result;
+}
+
+const delay = (ms) =>
+    new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
+
 /** How many undos are pending: the depth of the snapshot stack. */
 export async function routersUndoDepth() {
-    // Issue #215: the scan is awaited, so a mutation can land between the read of
-    // `cachedUndoDepth` and the assignment below and call `invalidateUndoDepthCache`.
-    // Pinning the pre-await result at that moment would cache a depth below the real
-    // one until the next external change. Snapshot the epoch before scanning and only
-    // commit the value while no mutation superseded it; otherwise re-scan. Single
-    // threaded, the epoch cannot change after `readLevels` returns, so this settles on
-    // the first scan that no mutation interrupted.
+    // Issue #215: the scan is awaited, so a mutation can land while it is in
+    // flight and call `invalidateUndoDepthCache`. Pin the epoch before scanning
+    // and only commit the value when no mutation bumped it meanwhile; otherwise
+    // the value read is possibly stale and must be re-scanned.
+    //
+    // The invariant that makes the re-scan settle is NOT "the epoch cannot change
+    // after `readLevels` returns" (the old wording was wrong): another mutation
+    // can always land while the next scan is in flight. What holds is that this
+    // function runs synchronously from the moment `readLevels`'s promise resolves
+    // until the epoch comparison below, so nothing can interleave between the
+    // resolution of that `await` and the comparison itself. The loop can only
+    // converge once invalidations stop racing the scan.
+    //
+    // Issue #233: sustained invalidation could keep that race alive without any
+    // bound, so the loop is capped at `UNDO_SCAN_MAX_ITERATIONS` scans with an
+    // incrementing backoff between them. On overflow the depth read by the last
+    // completed scan is returned without caching it (fail-open: a possibly stale
+    // value beats no value, the caller still gets a defined number) and a warning
+    // is logged once per overflow event so the situation is visible.
     if (cachedUndoDepth === null) {
-        for (;;) {
+        const { maxIterations, backoffBaseMs } = undoScanLoopLimits;
+        let lastDepth = null;
+        for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
             const epochBeforeScan = undoDepthEpoch;
             const depth = (await readLevels()).length;
+            lastDepth = depth;
             if (epochBeforeScan === undoDepthEpoch) {
                 cachedUndoDepth = depth;
                 return depth;
             }
             cachedUndoDepth = null;
+            if (iteration < maxIterations && backoffBaseMs > 0) {
+                await delay(backoffBaseMs * iteration);
+            }
         }
+        if (!undoScanOverflowWarned) {
+            undoScanOverflowWarned = true;
+            console.warn(
+                `undo depth cache: re-scan loop hit its ${maxIterations}-iteration cap under continuous invalidation; ` +
+                    "returning the last scanned depth without caching it. Check for a mutation loop invalidating the cache."
+            );
+        }
+        // Fail-open with the value read by the last complete iteration; uncached
+        // so the next call gets a fresh chance to converge.
+        return lastDepth;
     }
     return cachedUndoDepth;
 }
@@ -187,6 +283,9 @@ export function resetUndoDepthStats() {
     // #215: a reset clears the cache like a mutation would, so it must advance the
     // epoch too; otherwise an in-flight scan could still commit across the reset.
     undoDepthEpoch += 1;
+    // #233: a reset stands in for a fresh process, so the one-shot overflow
+    // warning is re-armed with it.
+    undoScanOverflowWarned = false;
 }
 
 /**
@@ -344,3 +443,7 @@ export async function restoreLevel(level) {
 
 /** Exposed so the facade's undoRouters can walk the stack oldest-first. */
 export { readLevels };
+
+// #233: exposed for the regression test, which uses it to reproduce deterministic
+// continuous invalidation of the bounded re-scan loop.
+export { runUntilSettledInvalidating };
