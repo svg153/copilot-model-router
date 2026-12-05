@@ -898,9 +898,44 @@ test('#292 a verified remote reports the digest it was accepted on', async () =>
     );
     assert.equal(enrichment.source, 'downloaded');
     assert.equal(enrichment.snapshotInfo.integrity, 'verified');
-    assert.equal(enrichment.snapshotInfo.sha256, expected, 'the manifest statement is the snapshot identity');
+    assert.equal(enrichment.snapshotInfo.sha256, expected, 'the digest reported is the one of the bytes in use');
     assert.equal(enrichment.snapshotInfo.bytes, Buffer.byteLength(remoteText));
     assert.equal(enrichment.snapshotInfo.expired, false);
+    resetEnrichmentCache();
+});
+
+test('#292 a trailing-newline tolerant match reports the digest of the bytes held', async () => {
+    resetEnrichmentCache();
+    const remote = {
+        meta: { generatedAt: new Date(Date.now() + 60_000).toISOString() },
+        models: { 'newline-tolerant-model': { label: 'Newline Tolerant Model' } },
+    };
+    const body = JSON.stringify(remote);
+    const served = body + '\n';
+    // The manifest declares the digest of the stripped bytes, which #218 accepts.
+    const expected = sha256Hex(body);
+    const maniText = manifestDeclaring(expected);
+    const routes = {
+        [MANI_URL]: () => jsonResponse(maniText),
+        [SNAP_URL]: () => jsonResponse(served),
+    };
+    const { result: enrichment } = await capturingWarnings(() =>
+        withFetchMock(routes, () =>
+            loadEnrichment({
+                force: true,
+                snapshotUrl: SNAP_URL,
+                manifestUrl: MANI_URL,
+                manifestPin: null,
+            }),
+        ),
+    );
+    assert.equal(enrichment.snapshotInfo.integrity, 'verified');
+    assert.equal(
+        enrichment.snapshotInfo.sha256,
+        sha256Hex(served),
+        'the reported digest is recomputable from the bytes, not the tolerant manifest statement',
+    );
+    assert.notEqual(enrichment.snapshotInfo.sha256, expected);
     resetEnrichmentCache();
 });
 

@@ -506,11 +506,13 @@ export async function fetchVerifiedSnapshot({
     try {
         const parsed = JSON.parse(snapshotText);
         if (parsed?.models) {
-            // Issue #292: hands the caller the digest the bytes were accepted on, so it
-            // can report the integrity of the snapshot in use without re-reading it.
+            // Issue #292: hands the caller the digest of the bytes just accepted, so it
+            // can report the identity of the snapshot in use without re-reading it.
+            // `digest` (not `expected`) because the manifest is tolerant of a missing
+            // trailing newline: the bytes we hold are what a client can recompute.
             if (typeof onVerified === "function") {
                 try {
-                    onVerified({ sha256: expected, bytes: Buffer.byteLength(snapshotText) });
+                    onVerified({ sha256: digest, bytes: Buffer.byteLength(snapshotText) });
                 } catch {
                     // Diagnostics only: a throwing hook must not discard verified bytes.
                 }
