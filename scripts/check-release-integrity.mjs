@@ -45,6 +45,9 @@
 //   node scripts/check-release-integrity.mjs
 //     [--repo-root <dir>] [--changelog <path>] [--allow-drift <v1,v2>]
 //
+// Exit codes (issue #275): 0 = clean; 1 = drift or invalid scope value; 2 = CLI
+// usage error, e.g. a flag such as --scope-to or --changelog passed with no value.
+//
 // Scoped mode (issue #263): `--scope-to <version>` (e.g. 1.2.3) limits the
 // failure condition to drift belonging to that version — every other finding
 // is reported as a warning and the run stays green (exit 0). When omitted the
@@ -466,16 +469,31 @@ function structuredCloneOf(table) {
 const isCli = process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
+// Issue #275: a value-taking flag passed with no value (--scope-to as the last
+// argv token, or followed by another flag) must be a hard usage error exiting
+// 2. Before this, `--scope-to` with no value silently degraded to "no scope"
+// (the post-push gate lost its scope without anyone noticing) and `--changelog`
+// threw an opaque resolve(undefined) TypeError exiting 1.
+function requireValue(argv, i, key) {
+    const value = argv[i + 1];
+    if (!value || value.startsWith("--")) {
+        const err = new Error(`${key} requires a value`);
+        err.usage = true;
+        throw err;
+    }
+    return value;
+}
+
 function parseArgs(argv) {
     const opts = { extraAllow: [] };
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
-        if (key === "--repo-root") opts.repoRoot = resolve(argv[++i]);
-        else if (key === "--changelog") opts.changelog = resolve(argv[++i]);
+        if (key === "--repo-root") opts.repoRoot = resolve(requireValue(argv, i++, key));
+        else if (key === "--changelog") opts.changelog = resolve(requireValue(argv, i++, key));
         else if (key === "--allow-drift") {
-            opts.extraAllow.push(...String(argv[++i]).split(",").map((s) => s.trim()).filter(Boolean));
+            opts.extraAllow.push(...requireValue(argv, i++, key).split(",").map((s) => s.trim()).filter(Boolean));
         } else if (key === "--scope-to") {
-            opts.scopeTo = argv[++i];
+            opts.scopeTo = requireValue(argv, i++, key);
         } else {
             throw new Error(`unknown argument: ${key}`);
         }
@@ -584,6 +602,8 @@ if (isCli) {
         process.exit(1);
     } catch (error) {
         console.error(`check-release-integrity: ${error.message}`);
-        process.exit(1);
+        // Issue #275: usage errors (flag without a value) exit 2; the gate's own
+        // failures keep exiting 1.
+        process.exit(error.usage ? 2 : 1);
     }
 }

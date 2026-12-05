@@ -728,3 +728,44 @@ test("CLI rejects an invalid --scope-to value", { skip: REPO_ONLY_SKIP }, () => 
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// Issue #275: a value-taking flag passed with no value is a hard usage error
+// (exit 2, clear stderr), never a silent degrade to "no scope" nor an opaque
+// resolve(undefined) TypeError.
+test("CLI exits 2 when --scope-to is passed with no value", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, { versions: ["1.0.1"], tagged: ["1.0.1"], sections: ["1.0.1"] });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog", cl, "--scope-to"], { encoding: "utf8" });
+        assert.equal(run.status, 2, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /--scope-to requires a value/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("CLI exits 2 when --changelog is passed with no value", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        makeReleaseRepo(dir, { versions: ["1.0.1"], tagged: ["1.0.1"], sections: ["1.0.1"] });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--changelog"], { encoding: "utf8" });
+        assert.equal(run.status, 2, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /--changelog requires a value/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// The value must not be another flag: `--scope-to --changelog x` means the
+// scope value is missing, not "--changelog".
+test("CLI exits 2 when --scope-to is followed by another flag", { skip: REPO_ONLY_SKIP }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-integrity-"));
+    try {
+        const cl = makeReleaseRepo(dir, { versions: ["1.0.1"], tagged: ["1.0.1"], sections: ["1.0.1"] });
+        const run = spawnSync(process.execPath, [SCRIPT, "--repo-root", dir, "--scope-to", "--changelog", cl], { encoding: "utf8" });
+        assert.equal(run.status, 2, `${run.stdout}\n${run.stderr}`);
+        assert.match(run.stderr, /--scope-to requires a value/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
