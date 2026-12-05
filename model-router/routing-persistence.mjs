@@ -431,8 +431,9 @@ function routerConflictError(current, routers) {
 // written onto the OLD path, then a single atomic filesystem move swaps the
 // name: the two files never coexist because the new name appears at the exact
 // instant the old one disappears. A crash at any point leaves the marker behind,
-// and reconcileRouters() — run at the head of every mutation, under the lock —
-// completes or abandons the swap deterministically from the marker's own data.
+// and reconcileRouters() — run at the head of every mutation, under the lock,
+// and again at every server startup (issue #178) — completes or abandons the
+// swap deterministically from the marker's own data.
 
 let routersLockTail = Promise.resolve();
 
@@ -531,9 +532,11 @@ async function reconcileRoutersUnlocked() {
 /**
  * Public entry point of rename recovery: converges the routers directory after
  * a process died mid-rename. Every mutation reconciles internally under the
- * serialisation lock before touching anything, so this is what a startup hook
- * (or a test simulating a restart) calls directly; it takes the same lock, so
- * calling it concurrently with a mutation is safe.
+ * serialisation lock before touching anything, and server.mjs's startServer()
+ * awaits this at every boot (issue #178) so a directory left inconsistent by a
+ * crash is converged before the canvas can read it; a test simulating a restart
+ * calls it the same way. It takes the same lock as the mutations, so calling it
+ * concurrently with a mutation is safe.
  */
 export async function reconcileRouters() {
     await withRoutersLock(reconcileRoutersUnlocked);

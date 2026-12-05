@@ -79,6 +79,29 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
   pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
   `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
+- **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
+  router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
+  escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
+  hace aparecer el nombre nuevo en el instante exacto en que desaparece el viejo: los dos
+  nombres no coexisten nunca. Cada mutación agota antes los journals pendientes bajo el mutex
+  de serialización, **y el arranque del servidor también**: `startServer` espera a
+  `reconcileRouters()` antes de que el servidor pueda servir una lectura de `routers/`. Así, un
+  proceso muerto a mitad de rename ya no deja el directorio incoherente (contenido nuevo bajo el
+  nombre viejo + journal huérfano) hasta que el usuario vuelve a guardar: se converge solo al
+  relanzarse la extensión. Un fallo de esa reconciliación no impide arrancar —queda en el log
+  local y la siguiente mutación la reintenta—, y un journal ilegible o con nombres inseguros se
+  retira sin tocar ningún router.
+  EN: Transactional rename and startup reconciliation (issues #167/#178). Renaming a router is a
+  journalled swap. The intent (`from`, `to`, new and previous content) lands first in a hidden
+  `.rename-*` sidecar inside `routers/`, then a single atomic `rename` makes the new name appear
+  at the exact instant the old one disappears, so the two names never coexist. Every mutation
+  settles pending journals first under the serialisation mutex, **and so does the server
+  startup**: `startServer` awaits `reconcileRouters()` before the server can serve any routers
+  read. A process that died mid-rename therefore no longer leaves the directory inconsistent
+  (new content under the old name plus an orphan journal) until the user saves again — it
+  converges on its own when the extension restarts. A failing reconcile never blocks startup
+  (it goes to the local log and the next mutation retries it), and an unreadable journal or one
+  carrying unsafe names is dropped without touching any router.
 - **Aplicar router**: el botón *Aplicar router* traduce las rutas del router a
   pines por rol de `routing.json` (orquestar/planificar/ejecutar/verificar) usando
   los criterios `when` y el catálogo de modelos. Los ids de modelo que no existen en

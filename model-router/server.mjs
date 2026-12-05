@@ -21,6 +21,7 @@ import {
     deleteRouter,
     loadRouting,
     loadRouters,
+    reconcileRouters,
     resetRouting,
     routersRevision,
     routersUndoDepth,
@@ -196,12 +197,15 @@ export function formatErrorForLog(error) {
  * Boot a loopback server on an ephemeral port.
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
- *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs } —
+ *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, sseOverLimitRetryMs,
+ *         reconcileRouters } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
  *   (issue #163) tune the /events hardening and default to the production
- *   policy documented in the README.
+ *   policy documented in the README; reconcileRouters (issue #178) is the
+ *   rename-recovery hook run before the server can serve a single routers
+ *   read, overridable so tests can simulate a failing recovery.
  */
 export async function startServer(deps) {
     const {
@@ -214,6 +218,7 @@ export async function startServer(deps) {
         sseHeartbeatMs = SSE_HEARTBEAT_MS,
         sseRetryMs = SSE_RETRY_MS,
         sseOverLimitRetryMs = SSE_OVER_LIMIT_RETRY_MS,
+        reconcileRouters: reconcile = reconcileRouters,
     } = deps;
     // Issue #163: heartbeats is the per-response interval registry backing the
     // connection slots; it lives on the entry so tests can assert that closing
@@ -647,6 +652,22 @@ export async function startServer(deps) {
         for (const timer of entry.heartbeats.values()) clearInterval(timer);
         entry.heartbeats.clear();
     });
+
+    // Issue #178: startup hook for rename recovery. A crash between staging the
+    // new content and moving it left the routers directory inconsistent (new
+    // bytes under the OLD name plus an orphan ".rename-*" marker) until some
+    // later mutation happened to reconcile it — and a user who never edits a
+    // router again never sees the correction. Every boot now converges the
+    // directory here, before the first routers read can be served. Recovery
+    // takes the same serialisation lock as the mutations, so a concurrent
+    // writer cannot interleave. A failing reconcile must not take the canvas
+    // down: the detail goes to the machine-local log (#108/#144) and the next
+    // mutation reconciles again.
+    try {
+        await reconcile();
+    } catch (error) {
+        reportUnexpected(error);
+    }
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
