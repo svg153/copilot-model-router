@@ -412,6 +412,189 @@ function routerConflictError(current, routers) {
     return error;
 }
 
+// ---------------- mutation serialisation + rename transaction (issue #167) -----
+//
+// The optimistic 412 on baseRevision used to be a read-then-write separated by
+// awaits: two concurrent /routers/save calls carrying the same revision both
+// passed the check and the second silently overwrote the first (the TOCTOU
+// window the r5 security review flagged). Every routers-directory mutation now
+// runs through one promise-chain mutex, so the revision check and the write that
+// follows it are one indivisible step against other in-process mutations: among
+// concurrent writers sharing a baseRevision exactly one wins and the rest get 412.
+//
+// A rename used to be "write the new file, then unlink the old one": between the
+// two a window existed where both routers were visible, and a crash inside it
+// left the duplicate on disk. The rename is now a swap journalled by a marker:
+// the intent ({from, to, staged content, previous content}) lands first as a
+// hidden ".rename-*" sidecar — deliberately not .json, so readRouterFiles (and
+// therefore every revision fingerprint) never sees it. The new content is
+// written onto the OLD path, then a single atomic filesystem move swaps the
+// name: the two files never coexist because the new name appears at the exact
+// instant the old one disappears. A crash at any point leaves the marker behind,
+// and reconcileRouters() — run at the head of every mutation, under the lock —
+// completes or abandons the swap deterministically from the marker's own data.
+
+let routersLockTail = Promise.resolve();
+
+/** Serialises routers mutations: `task` starts once every earlier one settled. */
+function withRoutersLock(task) {
+    const run = routersLockTail.then(() => task());
+    // A failed mutation must never wedge the chain: swallow before chaining,
+    // while the caller still sees the rejection through `run`.
+    routersLockTail = run.catch(() => {});
+    return run;
+}
+
+const RENAME_JOURNAL_PREFIX = ".rename-";
+let renameJournalSeq = 0;
+
+async function listRenameJournals() {
+    let entries;
+    try {
+        entries = await readdir(ROUTERS_DIR);
+    } catch {
+        return [];
+    }
+    return entries.filter((entry) => entry.startsWith(RENAME_JOURNAL_PREFIX)).sort();
+}
+
+/**
+ * Settles one rename marker. The staged-new-content case completes the move
+ * (that is the committed intent of a write-ahead marker); a create-only intent
+ * whose target never appeared is replayed; every other case (the old file still
+ * holds the pre-rename bytes, a later external write owns the directory, the
+ * move already landed) abandons the marker and leaves the current bytes alone,
+ * so recovery never clobbers a newer truth. Markers carrying unsafe names are
+ * stale or tampered artifacts: dropped without touching any router file, the
+ * same #162 guard the mutation paths apply.
+ */
+async function finaliseRenameJournal(entry) {
+    const journalPath = join(ROUTERS_DIR, entry);
+    let journal;
+    try {
+        journal = JSON.parse(await readFile(journalPath, "utf8"));
+    } catch {
+        // A marker too broken to parse carries no recoverable intent: drop it.
+        await unlink(journalPath).catch(() => {});
+        return;
+    }
+    const from = journal?.from;
+    const to = journal?.to;
+    const content = journal?.content;
+    if (
+        typeof from !== "string" ||
+        typeof to !== "string" ||
+        typeof content !== "string" ||
+        !isSafeRouterName(from) ||
+        !isSafeRouterName(to)
+    ) {
+        await unlink(journalPath).catch(() => {});
+        return;
+    }
+    const fromFile = join(ROUTERS_DIR, `${from}.json`);
+    const toFile = join(ROUTERS_DIR, `${to}.json`);
+    let fromRaw = null;
+    try {
+        fromRaw = await readFile(fromFile, "utf8");
+    } catch {
+        /* the old name is already gone */
+    }
+    let toExists = false;
+    try {
+        toExists = (await stat(toFile)).isFile();
+    } catch {
+        /* the new name has not appeared yet */
+    }
+    if (fromRaw === content) {
+        // Crashed between staging the content and moving it: complete the swap.
+        try {
+            await rename(fromFile, toFile);
+        } catch {
+            await writeAtomic(toFile, content).catch(() => {});
+            await unlink(fromFile).catch(() => {});
+        }
+    } else if (fromRaw === null && !toExists) {
+        // The old name was already absent when the rename started: the intent
+        // was a plain create under the new name; replay it.
+        await writeAtomic(toFile, content).catch(() => {});
+    }
+    await unlink(journalPath).catch(() => {});
+}
+
+/** Resolves every interrupted rename. Call only while holding the routers lock. */
+async function reconcileRoutersUnlocked() {
+    for (const entry of await listRenameJournals()) {
+        await finaliseRenameJournal(entry);
+    }
+}
+
+/**
+ * Public entry point of rename recovery: converges the routers directory after
+ * a process died mid-rename. Every mutation reconciles internally under the
+ * serialisation lock before touching anything, so this is what a startup hook
+ * (or a test simulating a restart) calls directly; it takes the same lock, so
+ * calling it concurrently with a mutation is safe.
+ */
+export async function reconcileRouters() {
+    await withRoutersLock(reconcileRoutersUnlocked);
+    return { routers: await loadRouters(), revision: await routersRevision() };
+}
+
+/**
+ * Old-path-first rename under the marker, so both names are never visible at
+ * once and a mid-operation death leaves a recoverable journal behind. On any
+ * in-process failure the staged bytes are rolled back (the client saw an error,
+ * so it must see the old state), and the marker is retired either way.
+ */
+async function commitJournaledRename({ from, to, json }) {
+    await mkdir(ROUTERS_DIR, { recursive: true });
+    const fromFile = join(ROUTERS_DIR, `${from}.json`);
+    const toFile = join(ROUTERS_DIR, `${to}.json`);
+    renameJournalSeq = (renameJournalSeq + 1) % 1_000_000;
+    const journalPath = join(
+        ROUTERS_DIR,
+        `${RENAME_JOURNAL_PREFIX}${Date.now().toString(36)}${renameJournalSeq.toString(36)}`
+    );
+    let previous = null;
+    try {
+        previous = await readFile(fromFile, "utf8");
+    } catch {
+        /* the old name is already gone: the rename degrades into a create */
+    }
+    await writeFile(journalPath, JSON.stringify({ from, to, content: json, previous }), "utf8");
+    let landed = false;
+    try {
+        if (previous === null) {
+            await writeAtomic(toFile, json);
+        } else {
+            // Stage the new content on the old path, then one atomic move swaps
+            // the name. rename() (uv_rename) replaces an existing target with
+            // POSIX semantics on Windows too.
+            await writeAtomic(fromFile, json);
+            await rename(fromFile, toFile);
+        }
+        landed = true;
+    } finally {
+        // No explicit rethrow: finally lets the original fs error propagate (a
+        // 500-class failure per #108; the #124 contract reserves ClientError for
+        // caller-fixable 400s), while cleanup below always runs.
+        if (landed) {
+            await unlink(journalPath).catch(() => {});
+        } else {
+            let staged = false;
+            try {
+                staged = (await readFile(fromFile, "utf8")) === json;
+            } catch {
+                /* the old file is gone: nothing to restore under the old name */
+            }
+            if (staged && typeof previous === "string") {
+                await writeAtomic(fromFile, previous).catch(() => {});
+            }
+            await unlink(journalPath).catch(() => {});
+        }
+    }
+}
+
 export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
@@ -423,43 +606,58 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const from = typeof originalName === "string" ? originalName.trim() : "";
     const isRename = Boolean(from) && from !== router.name;
     if (isRename && !isSafeRouterName(from)) throw new ClientError("Nombre de router inválido.");
-    if (typeof baseRevision === "string" && baseRevision) {
-        const current = await routersRevision();
-        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
-    }
-    const snapshotDir = await snapshotRouters(isRename ? "rename" : "save");
     const json = `${JSON.stringify(router, null, 2)}\n`;
-    await mkdir(ROUTERS_DIR, { recursive: true });
-    const target = join(ROUTERS_DIR, `${router.name}.json`);
-    await writeAtomic(target, json);
-    if (isRename) {
-        // Drop the pre-rename file (absent is fine) and record the marker on the
-        // snapshot the next undo restores, plus its root mirror, so undoRouters
-        // can restore the old name and delete the new one in one step. When the
-        // snapshot was skipped the marker still belongs to the top level.
-        await unlink(join(ROUTERS_DIR, `${from}.json`)).catch(() => {});
-        const payload = JSON.stringify({ from, to: router.name });
-        await mkdir(ROUTERS_BAK_DIR, { recursive: true });
-        if (snapshotDir) await writeFile(join(snapshotDir, RENAME_MARKER), payload, "utf8");
-        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), payload, "utf8");
-    }
-    return { router, revision: await routersRevision(), undos: await routersUndoDepth() };
+    // Issue #167: from here the whole mutation — reconcile, revision check,
+    // snapshot, write — is one step serialised against every other routers
+    // mutation, so the baseRevision check happens at the commit point and two
+    // concurrent writers carrying the same revision cannot both land.
+    return withRoutersLock(async () => {
+        await reconcileRoutersUnlocked();
+        // Issue #167: the check runs inside the serialisation lock, so it is a
+        // commit-point check: no other routers mutation can land between reading
+        // the current revision and writing this one.
+        if (typeof baseRevision === "string" && baseRevision) {
+            const current = await routersRevision();
+            if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+        }
+        const snapshotDir = await snapshotRouters(isRename ? "rename" : "save");
+        await mkdir(ROUTERS_DIR, { recursive: true });
+        if (isRename) {
+            await commitJournaledRename({ from, to: router.name, json });
+            // Record the marker on the snapshot the next undo restores, plus its
+            // root mirror, so undoRouters can restore the old name and delete the
+            // new one in one step (issue #146). Only now that the swap landed: a
+            // failed rename rolled back and must not leave an undo marker behind.
+            // When the snapshot was skipped the marker still belongs to the top level.
+            const payload = JSON.stringify({ from, to: router.name });
+            await mkdir(ROUTERS_BAK_DIR, { recursive: true });
+            if (snapshotDir) await writeFile(join(snapshotDir, RENAME_MARKER), payload, "utf8");
+            await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), payload, "utf8");
+        } else {
+            await writeAtomic(join(ROUTERS_DIR, `${router.name}.json`), json);
+        }
+        return { router, revision: await routersRevision(), undos: await routersUndoDepth() };
+    });
 }
 
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
     if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.");
-    if (typeof baseRevision === "string" && baseRevision) {
-        const current = await routersRevision();
-        if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
-    }
-    await snapshotRouters("delete");
-    try {
-        await unlink(join(ROUTERS_DIR, `${slug}.json`));
-    } catch {
-        throw new ClientError(`No existe el router «${slug}».`);
-    }
-    return { revision: await routersRevision(), undos: await routersUndoDepth() };
+    // Issue #167: same commit-point serialisation as saveRouter.
+    return withRoutersLock(async () => {
+        await reconcileRoutersUnlocked();
+        if (typeof baseRevision === "string" && baseRevision) {
+            const current = await routersRevision();
+            if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
+        }
+        await snapshotRouters("delete");
+        try {
+            await unlink(join(ROUTERS_DIR, `${slug}.json`));
+        } catch {
+            throw new ClientError(`No existe el router «${slug}».`);
+        }
+        return { revision: await routersRevision(), undos: await routersUndoDepth() };
+    });
 }
 
 /**
@@ -472,21 +670,26 @@ export async function deleteRouter(name, { baseRevision } = {}) {
  * empty the message says there is nothing left to undo (issue #141).
  */
 export async function undoRouters() {
-    let levels = await readLevels();
-    if (!levels.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
-    let changed = false;
-    while (levels.length && !changed) {
-        const level = levels[levels.length - 1];
-        changed = await restoreLevel(level);
-        await dropLevel(level);
-        levels = levels.slice(0, -1);
-    }
-    await writeRootMarkerMirror(levels);
-    if (!changed) {
-        // Only dead snapshots were left: the directory already matched every level.
-        throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.");
-    }
-    return { routers: await loadRouters(), revision: await routersRevision(), undos: levels.length };
+    // Issue #167: undo is a mutation too, so it serialises with save/delete and
+    // first settles any rename left interrupted by a crash.
+    return withRoutersLock(async () => {
+        await reconcileRoutersUnlocked();
+        let levels = await readLevels();
+        if (!levels.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
+        let changed = false;
+        while (levels.length && !changed) {
+            const level = levels[levels.length - 1];
+            changed = await restoreLevel(level);
+            await dropLevel(level);
+            levels = levels.slice(0, -1);
+        }
+        await writeRootMarkerMirror(levels);
+        if (!changed) {
+            // Only dead snapshots were left: the directory already matched every level.
+            throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.");
+        }
+        return { routers: await loadRouters(), revision: await routersRevision(), undos: levels.length };
+    });
 }
 
 // ============================== routing.json persistence ======================

@@ -60,6 +60,7 @@ export {
     saveRouter,
     deleteRouter,
     undoRouters,
+    reconcileRouters,
 } from "./routing-persistence.mjs";
 
 export { catalogDiagnostics } from "./routing-diagnostics.mjs";
