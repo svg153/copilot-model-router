@@ -397,6 +397,26 @@ The manifest SHA can be used as a cache key (issue #241): every time the SHA cha
 cache is invalidated automatically, preventing stale data from being served when the
 snapshot is regenerated.
 
+Since issue #277, alongside `manifest.json` the repo commits `model-router/data/manifest.pin.json`,
+a tiny file (`{ schema, algorithm, target, sha256 }`) holding the SHA-256 of the manifest itself. It
+breaks the snapshot+manifest *tofu* pair: because `enrichment.mjs` validates the remote copy against a
+digest that arrives over the mutable channel (`main`), whoever controls that channel could rewrite both
+halves of the check. The pin is a reference that does not travel over that channel: the loader requires
+the downloaded manifest to hash to the pin value *before* accepting its snapshot digest. `scripts/build-data.mjs`
+regenerates the manifest and the pin together in the same reviewed PR opened by `refresh-data.yml` (weekly
+cycle, `cron: 17 5 * * 1`), so the pin is deterministic from the manifest bytes and carries no timestamp of
+its own: a run with no upstream change writes zero lines of diff, exactly like the manifest.
+`node scripts/build-data.mjs --verify` additionally checks that the pin and the manifest agree; if they
+disagree, the verify fails and the runtime would reject every legitimate fetch.
+
+So that drift does not stay invisible between releases, `.github/workflows/integrity-schedule.yml` runs
+the `scripts/check-release-integrity.mjs` **daily** (`cron: 37 6 * * *`) without `--scope-to` against `main`,
+with the full history and all tags. It emits one `::error::` annotation per anomaly found (orphan tags, tags
+moved onto the wrong tree, a bump commit missing its tag or its CHANGELOG section) so the findings surface in
+the Actions UI, not only in the raw log. It is read-only: it never writes, commits, pushes, or opens a PR. Its
+purpose is to restore visibility of `release.yml`'s *post-push* gate, which since #270 is scoped to the version
+each run bumped and therefore no longer turns red on external drift on its own.
+
 ### Vendor filter and model selection
 
 The **Comparative** tab has a filter bar that affects the six recommendation cards, the
@@ -830,6 +850,30 @@ the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0
 a temporary `COPILOT_HOME` and drives the flows end to end over HTTP; `npm run smoke` only
 checks syntax, so the e2e run is the functional gate. Static analysis runs with
 `npm run lint`, gated by a `lint` job in `.github/workflows/test.yml` (issue #199).
+
+### Per-request timeout and slow-client defense (issue #278)
+
+The loopback server applies a per-request timeout so a stalled client cannot hold a connection
+open indefinitely. The semantics are **idle-only**: the timer re-arms on every chunk that arrives on
+the socket (`req.setTimeout`), so it measures "time without movement", not the total request duration.
+On expiry it answers **408** with a sanitized JSON body (`{ "error": "..." }`, no path, no timer
+internals) and `Cache-Control: no-store`, then destroys the socket. Default threshold: 30 s of inactivity.
+
+- **SSE connections (`/events`) are deliberately exempt**: the server keeps
+  `server.requestTimeout = 0` (Node's native timeout disabled) and the handler does not arm the idle
+  timer for `text/event-stream` responses, since a live stream is idle by design between heartbeats and a
+  timeout would sever it. The stream is protected instead by its own rules: the 4-slot cap, the ~20 s
+  `: ping` heartbeat and release on `close`/`error`.
+- `headersTimeoutMs` (60 s) and `keepAliveTimeoutMs` (5 s) additionally cover the connection phases that
+  run before a request handler exists (slow headers, idle keep-alive).
+- **What the client should do**: treat the 408 as recoverable and retry. A stalled request is not a data
+  failure; the body is a generic JSON, not a route-dependent internal detail.
+
+ES: timeout por solicitud y defensa anti *slow-client* (issue #278). El servidor loopback aplica un timeout
+por petición con semántica de solo inactividad (*idle-only*): el temporizador se rearma con cada bloque de
+bytes que entra por el socket, de modo que mide tiempo sin movimiento, no la duración total. Al vencer responde
+408 con un cuerpo JSON saneado y `Cache-Control: no-store` y destruye el socket. Las conexiones SSE quedan exentas
+a propósito (`server.requestTimeout = 0`); el cliente debe tratar el 408 como recuperable y reintentar.
 
 ## Notes
 

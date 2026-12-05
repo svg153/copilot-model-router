@@ -408,6 +408,28 @@ Se puede usar el SHA del manifiesto como clave de caché (issue #241): cada vez 
 cambia, la caché se invalida automáticamente, evitando servir datos obsoletos cuando la
 instantánea se regenera.
 
+Desde la issue #277, junto al `manifest.json` se commitea `model-router/data/manifest.pin.json`,
+un fichero minúsculo (`{ schema, algorithm, target, sha256 }`) que guarda el SHA-256 del propio
+manifiesto. Rompe el par *tofu* instantánea+manifiesto: como `enrichment.mjs` valida la copia
+remota contra un digest que llega por el canal mutable (`main`), quien controle ese canal podría
+reescribir las dos mitades de la comprobación. El pin es una referencia que no viaja por ese canal:
+el loader exige que el manifiesto descargado hashée al valor del pin *antes* de aceptar su digest de
+la instantánea. `scripts/build-data.mjs` regenera manifiesto y pin juntos en la misma PR revisada que
+abre `refresh-data.yml` (ciclo semanal, `cron: 17 5 * * 1`), así que el pin es determinista a partir de
+los bytes del manifiesto y no lleva marca de tiempo propia: una ejecución sin cambios upstream escribe
+cero líneas de diff, igual que el manifiesto. `node scripts/build-data.mjs --verify` comprueba además
+que pin↔manifiesto están de acuerdo; si discrepan, el *verify* falla y el runtime rechazaría cada fetch
+legítimo.
+
+Para que el drift no quede invisible entre releases, `.github/workflows/integrity-schedule.yml` ejecuta
+**a diario** (`cron: 37 6 * * *`) el `scripts/check-release-integrity.mjs` sin `--scope-to` sobre `main`,
+con el historial completo y todas las etiquetas. Emite una anotación `::error::` por cada anomalía detectada
+(etiquetas huérfanas, etiquetas movidas al árbol equivocado, un commit de bump sin su etiqueta o su sección
+de CHANGELOG) para que los hallazgos se vean en la UI de Actions, no solo en el log crudo. Es de solo lectura:
+nunca escribe, commitea, pushea ni abre PR. Su función es restaurar la visibilidad del gate *post-push* de
+`release.yml`, que desde #270 va acotado a la versión que subió cada run y por eso ya no se pone rojo ante
+drift externo por sí solo.
+
 ### Filtro por fabricante y selección de modelos
 
 La pestaña **Comparativa** tiene una barra de filtros que afecta a las seis tarjetas de
@@ -1037,6 +1059,43 @@ servidor y permite descartar los cambios locales, el toggle de idioma (`UI_LANG`
 revisión, escribe solo al confirmar, `baseRevision` protegida según #102), el
 refresco de catálogo/datos (respaldo frente a directo) y un guardado degradado
 seguido de un undo en inglés (#120 + #142).
+
+### Timeout por solicitud y defensa anti *slow-client* (issue #278)
+
+El servidor loopback aplica un timeout por petición para que un cliente lento o
+estancado no pueda retener indefinidamente una conexión. La semántica es de
+**solo inactividad** (*idle-only*): el temporizador se rearma con cada bloque de
+bytes que entra por el socket (`req.setTimeout`), así que mide «tiempo sin
+movimiento», no la duración total de la petición. Cuando vence, responde un
+**408** con un cuerpo JSON saneado (`{ "error": "..." }`, sin ruta ni valores
+internos del temporizador) y `Cache-Control: no-store`, y destruye el socket.
+Umbral por defecto: 30 s de inactividad.
+
+- **Las conexiones SSE (`/events`) quedan exentas a propósito**: el servidor deja
+  `server.requestTimeout = 0` (el timeout nativo de Node deshabilitado) y el handler
+  no arma el temporizador de inactividad en las respuestas `text/event-stream`, porque
+  un stream en vivo está inactivo por diseño entre *heartbeats* y un timeout lo cortaría.
+  La protección del stream vive en sus propias reglas: límite de 4 plazas, heartbeat
+  `: ping` cada ~20 s y liberación en `close`/`error`.
+- `headersTimeoutMs` (60 s) y `keepAliveTimeoutMs` (5 s) cubren además las fases de la
+  conexión que ocurren antes de que exista un handler de petición (cabeceras lentas,
+  keep-alive inactivo).
+- **Qué debe hacer el cliente**: tratar el 408 como recuperable y reintentar. Una petición
+  que quedó estancada no es un fallo de datos; el cuerpo es un JSON genérico, no un detalle
+  interno que dependa de la ruta.
+
+EN: Per-request timeout and slow-client defense (issue #278). The loopback server applies a
+per-request timeout so a stalled client cannot hold a connection open indefinitely. The semantics
+are **idle-only**: the timer re-arms on every chunk that arrives on the socket (`req.setTimeout`),
+so it measures "time without movement", not total request duration. On expiry it answers **408**
+with a sanitized JSON body (`{ "error": "..." }`, no path, no timer internals) and
+`Cache-Control: no-store`, then destroys the socket. Default threshold: 30 s of inactivity. SSE
+(`/events`) is deliberately exempt: the server keeps `server.requestTimeout = 0` and the handler
+does not arm the idle timer for `text/event-stream` responses, since a live stream is idle by
+design between heartbeats; the stream is protected instead by the 4-slot cap, the ~20 s `: ping`
+heartbeat and release on `close`/`error`. `headersTimeoutMs` (60 s) and `keepAliveTimeoutMs` (5 s)
+cover the pre-handler connection phases (slow headers, idle keep-alive). Clients should treat the
+408 as recoverable and retry: a stalled request is not a data failure.
 
 ## Notas
 
