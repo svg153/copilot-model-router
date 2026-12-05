@@ -150,8 +150,9 @@ function makeNode(tag) {
                 }
             }
         },
-        replaceChildren() { this.children = []; },
-        removeChild(child) { this.children = this.children.filter((c) => c !== child); },
+        // Issue #236: como en el DOM real, los hijos retirados quedan desconectados.
+        replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; },
+        removeChild(child) { this.children = this.children.filter((c) => c !== child); if (child && child.parentNode === this) child.parentNode = null; },
         setAttribute(name, value) { this.attrs[name] = String(value); },
         getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
         addEventListener() {},
@@ -989,7 +990,27 @@ function mountSseClient() {
                 createdNodes.push(node);
                 return node;
             },
-            getElementById: (id) => createdNodes.find((node) => node.id === id) || null,
+            // Issue #236: como en un documento real, solo se resuelven nodos vivos.
+            getElementById: (id) => {
+                const node = createdNodes.find((n) => n.id === id) || null;
+                if (!node) return null;
+                let cur = node;
+                while (cur.parentNode) cur = cur.parentNode;
+                return cur === hostNode ? node : null;
+            },
+            // Issue #236: el banner se busca tambien por marcador de atributo,
+            // para barrer nodos obsoletos o duplicados que getElementById no
+            // devuelva (el id pudo ser reasignado por otro componente).
+            querySelectorAll: (selector) => {
+                if (selector !== "[data-sse-stale-banner]") return [];
+                const connected = (node) => {
+                    let cur = node;
+                    while (cur.parentNode) cur = cur.parentNode;
+                    return cur === hostNode;
+                };
+                return createdNodes.filter((node) =>
+                    node.getAttribute("data-sse-stale-banner") !== null && connected(node));
+            },
         },
         L: (es) => es,
         friendlyError: (error) =>
@@ -1188,5 +1209,73 @@ test("sse: onopen oculta el banner si la conexión se recupera sola (#214)", () 
     assert.equal(client.hostNode.children.length, 1);
     live.onopen();
     assert.equal(client.hostNode.children.length, 0, "onopen oculta el banner");
+    assert.equal(client.sandbox.sseStaleBannerShown, false);
+});
+
+// ---- Issue #236: el banner SSE se sincroniza con el estado real del DOM ----
+// El booleano interno pudo desincronizarse del DOM (otro componente movio o
+// borro el nodo). Las operaciones de banner reconcilian siempre con los nodos
+// reales: nunca duplican, nunca dejan un aviso obsoleto visible y el texto se
+// refresca aunque el nodo ya estuviera insertado.
+
+test("sse: un nodo obsoleto con el flag en false se barre al ocultar (#236)", () => {
+    const client = mountSseClient();
+    assert.equal(client.sandbox.sseStaleBannerShown, false);
+    // Otro componente dejo un banner huerfano en el DOM sin que el cliente lo sepa.
+    const orphan = client.sandbox.document.createElement("div");
+    orphan.id = "sseStaleBanner";
+    client.hostNode.append(orphan);
+    assert.equal(client.hostNode.children.length, 1);
+
+    client.sandbox.sseHideStaleBanner();
+    assert.equal(client.hostNode.children.length, 0, "el nodo huerfano desaparece aunque el flag dijera oculto");
+    assert.equal(client.sandbox.sseStaleBannerShown, false);
+});
+
+test("sse: show no duplica nodos y refresca el texto del banner vivo (#236)", () => {
+    const client = mountSseClient();
+    for (let i = 0; i < 4; i += 1) client.fatalRejection();
+    client.armReconnect(); // quinto rechazo => banner visible
+    assert.equal(client.hostNode.children.length, 1);
+
+    // Alguien corrompio el texto del banner (quedo obsoleto).
+    const shown = client.hostNode.children[0];
+    shown.textContent = "texto obsoleto";
+    // El flag se desincronizo: dice oculto aunque el nodo siga en el DOM.
+    client.sandbox.sseStaleBannerShown = false;
+
+    client.sandbox.sseShowStaleBanner();
+    assert.equal(client.hostNode.children.length, 1, "no se inserta un segundo banner");
+    assert.equal(client.createdNodes.length, 1, "no se creo ningun nodo nuevo");
+    assert.match(shown.textContent, /Reabre el panel/, "el texto del banner vivo se refresca");
+    assert.equal(client.sandbox.sseStaleBannerShown, true, "el flag se reconcilia con el DOM");
+});
+
+test("sse: si el nodo fue retirado del DOM, show lo vuelve a insertar (#236)", () => {
+    const client = mountSseClient();
+    for (let i = 0; i < 4; i += 1) client.fatalRejection();
+    client.armReconnect(); // banner visible, flag en true
+    assert.equal(client.hostNode.children.length, 1);
+
+    // Otro componente vacio el contenedor del banner sin avisar al cliente.
+    client.hostNode.replaceChildren();
+    client.sandbox.sseShowStaleBanner();
+    assert.equal(client.hostNode.children.length, 1, "el aviso se restablece porque el DOM dice que no esta");
+    assert.equal(client.createdNodes.length, 2, "el nodo desconectado no cuenta: se fabrica un banner nuevo");
+});
+
+test("sse: hide barre tambien los banners duplicados (#236)", () => {
+    const client = mountSseClient();
+    client.sandbox.sseShowStaleBanner();
+    const first = client.hostNode.children[0];
+    assert.ok(first, "show inserta el banner");
+    // Duplicado historico con el marcador, pero sin el id (otro script se lo cambio).
+    const dup = client.sandbox.document.createElement("div");
+    dup.setAttribute("data-sse-stale-banner", "");
+    client.hostNode.append(dup);
+    assert.equal(client.hostNode.children.length, 2);
+
+    client.sandbox.sseHideStaleBanner();
+    assert.equal(client.hostNode.children.length, 0, "ni el banner ni el duplicado sobreviven a hide");
     assert.equal(client.sandbox.sseStaleBannerShown, false);
 });

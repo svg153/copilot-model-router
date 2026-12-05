@@ -4245,13 +4245,54 @@ function sseStaleTokenText() {
          friendlyError({ status: 403 });
 }
 
+// Issue #236: el DOM es la fuente de verdad del banner. El booleano
+// sseStaleBannerShown se mantiene como espejo para los consumidores externos,
+// pero show/hide reconcilian siempre con los nodos reales: si otro componente
+// quito el nodo sin avisar, show() vuelve a insertarlo; si quedo un nodo
+// obsoleto (o duplicado) pese al flag, hide() los barre todos. show() NUNCA
+// inserta un segundo banner vivo: en su lugar refresca el texto del nodo
+// conectado, con lo que el aviso nunca queda desincronizado del estado real.
+function sseStaleBannerConnected(node) {
+  if (!node) return false;
+  // En un documento real, getElementById solo devuelve nodos conectados. Para
+  // stubs de test sin ownerDocument se asume conectado si sigue en un padre.
+  if (typeof node.isConnected !== "undefined") return !!node.isConnected;
+  return !!node.parentNode;
+}
+
+function sseStaleBannerNodes() {
+  var nodes = [];
+  try {
+    var byId = document.getElementById("sseStaleBanner");
+    if (byId && sseStaleBannerConnected(byId)) nodes.push(byId);
+    var all = document.querySelectorAll("[data-sse-stale-banner]");
+    for (var i = 0; i < all.length; i += 1) {
+      if (sseStaleBannerConnected(all[i]) && nodes.indexOf(all[i]) === -1) nodes.push(all[i]);
+    }
+  } catch (ignored) { /* document sin support: nada que reconciliar */ }
+  return nodes;
+}
+
 function sseShowStaleBanner() {
-  if (sseStaleBannerShown) return;
   if (typeof document === "undefined") return;
+  var live = sseStaleBannerNodes();
+  if (live.length > 0) {
+    // El banner ya esta en el DOM: reconcilia el flag con la realidad y
+    // refresca el texto (podria estar obsoleto) en lugar de duplicar nodos.
+    var first = live[0];
+    var text = sseStaleTokenText();
+    if (first.textContent !== text) first.textContent = text;
+    for (var i = 1; i < live.length; i += 1) {
+      if (live[i].parentNode) live[i].parentNode.removeChild(live[i]);
+    }
+    sseStaleBannerShown = true;
+    return;
+  }
   sseStaleBannerShown = true;
   var banner = document.createElement("div");
   banner.id = "sseStaleBanner";
   banner.className = "banner";
+  banner.setAttribute("data-sse-stale-banner", "");
   banner.setAttribute("role", "alert");
   banner.textContent = sseStaleTokenText();
   var status = document.getElementById("status");
@@ -4260,11 +4301,17 @@ function sseShowStaleBanner() {
 }
 
 function sseHideStaleBanner() {
-  if (!sseStaleBannerShown) return;
+  if (typeof document === "undefined") {
+    sseStaleBannerShown = false;
+    return;
+  }
+  // Se ejeca aunque el flag estuviera en false: un nodo huerfano (otro
+  // componente movio el banner, o el flag se desincronizo) tambien debe morir.
+  var nodes = sseStaleBannerNodes();
+  for (var i = 0; i < nodes.length; i += 1) {
+    if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
+  }
   sseStaleBannerShown = false;
-  if (typeof document === "undefined") return;
-  var banner = document.getElementById("sseStaleBanner");
-  if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
 }
 
 (function connectEvents() {
