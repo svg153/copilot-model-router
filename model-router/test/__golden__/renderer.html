@@ -576,9 +576,9 @@ h2::before {
     <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
     <div id="routersList"></div>
     <p class="sub" id="routersStatus"></p>
-    <p class="sub"><span id="routersUndoInfo" class="chip">Deshacer disponible: 0</span></p>
+    <p class="sub"><span id="routersUndoInfo" class="chip"><span class="ie">Deshacer disponible: 0</span><span class="ien">Undos available: 0</span></span></p>
     <button id="routersUndo" title="Restaura el snapshot completo: los routers vuelven al estado guardado justo antes del último cambio, y se puede repetir con el cambio anterior. / Restores the full snapshot: routers go back to the state saved right before the last change, and it can be repeated for the change before that."><span class="ie">Deshacer: restaura el snapshot completo de routers</span><span class="ien">Undo: restores the full routers snapshot</span></button>
-    <p class="sub"><span class="ie">Cada guardado, renombrado o borrado apila un snapshot de la carpeta routers; «Deshacer» restaura el último y retira ese nivel, así que pulsándolo varias veces se desmonta el historial cambio a cambio, hacia atrás. La pila admite como máximo 10 snapshots: el más antiguo cae cuando se llena. Cuando ya no queda ninguno, deshacer responde que no hay una versión anterior que deshacer (error, no un éxito vacío). El snapshot guarda también el marker del renombrado, por lo que deshacer un rename recupera el nombre previo y borra el fichero nuevo en el mismo paso. Cada nivel reproduce la carpeta entera, de modo que los routers creados después de ese nivel sí desaparecen al llegar su turno.</span><span class="ien">Every save, rename or delete pushes a snapshot of the routers folder onto a stack; "Undo" restores the newest one and pops that level, so pressing it repeatedly dismantles the history change by change, backwards. The stack holds at most 10 snapshots: the oldest one falls off once it is full. When no snapshot is left, undo reports that there is no previous version to undo (an error, never an empty success). Each snapshot also stores the rename marker, so undoing a rename restores the previous name and deletes the new file in the same step. Each level captures the whole folder, so routers created after that level do disappear when its turn comes.</span></p>
+    <p class="sub"><span class="ie">Cada guardado, renombrado o borrado apila un snapshot de la carpeta routers, salvo la primera creación sobre una carpeta vacía y sin historial: no hay estado anterior que capturar, así que no apila nivel y no es deshacible; «Deshacer» restaura el último y retira ese nivel, así que pulsándolo varias veces se desmonta el historial cambio a cambio, hacia atrás. La pila admite como máximo 10 snapshots: el más antiguo cae cuando se llena. Cuando ya no queda ninguno, deshacer responde que no hay una versión anterior que deshacer (error, no un éxito vacío). El snapshot guarda también el marker del renombrado, por lo que deshacer un rename recupera el nombre previo y borra el fichero nuevo en el mismo paso. Cada nivel reproduce la carpeta entera, de modo que los routers creados después de ese nivel sí desaparecen al llegar su turno.</span><span class="ien">Every save, rename or delete pushes a snapshot of the routers folder onto a stack, except the very first creation over an empty folder with no history: there is no earlier state to capture, so it pushes no level and is not undoable; "Undo" restores the newest one and pops that level, so pressing it repeatedly dismantles the history change by change, backwards. The stack holds at most 10 snapshots: the oldest one falls off once it is full. When no snapshot is left, undo reports that there is no previous version to undo (an error, never an empty success). Each snapshot also stores the rename marker, so undoing a rename restores the previous name and deletes the new file in the same step. Each level captures the whole folder, so routers created after that level do disappear when its turn comes.</span></p>
   </div>
 
   <div class="section">
@@ -1133,6 +1133,15 @@ function isMine(key) {
 
 function invalidateMineKeys() {
   mineKeys = null;
+}
+
+/**
+ * Whether a model shows as selected in the filter bar. With no pick filter
+ * active (filters.picked === null) every visible model is on, which is exactly
+ * how togglePick seeds the set on the first click.
+ */
+function isPicked(key) {
+  return !filters.picked || filters.picked[key] === true;
 }
 
 /**
@@ -1915,6 +1924,17 @@ function renderUndoInfo() {
 /** The /routers payload carries the stack depth; a missing field keeps the last known value. */
 function rememberRoutersUndos(payload) {
   if (payload && Number.isFinite(payload.undos)) routersUndos = Math.max(0, Math.trunc(payload.undos));
+}
+
+/**
+ * Issue #181: the SSE broadcast carries the routers undo-stack depth under the
+ * "routersUndos" key. When a mutation lands in another tab, this repaints the
+ * local "Deshacer disponible: N" chip. A frame without the field (older server,
+ * or a routing-only push) keeps the last known depth, never clobbering it.
+ */
+function applyBroadcastRoutersUndos(data) {
+  if (data && Number.isFinite(data.routersUndos)) routersUndos = Math.max(0, Math.trunc(data.routersUndos));
+  renderUndoInfo();
 }
 
 function renderRouters() {
@@ -4227,6 +4247,9 @@ function sseReconnectDelayMs(attempt) {
         state = next;
         savedRouting = cloneConfig(next);
         if (data && typeof data.revision === "string") routingRevision = data.revision;
+        // Issue #181: sync the routers undo chip from the broadcast depth. Guarded so
+        // a page without the routers tab loaded still consumes the routing push.
+        if (typeof applyBroadcastRoutersUndos === "function") applyBroadcastRoutersUndos(data);
         renderAll();
       } catch (error) { /* ignore malformed push */ }
     });

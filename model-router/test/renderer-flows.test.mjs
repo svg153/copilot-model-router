@@ -260,6 +260,7 @@ function mountRoutersClient({ routers = [], routersRevision = "absent", routersU
         get modalCount() { return modals.length; },
         setDraft(draft) { sandbox.routerEditorDraft = draft; },
         renderRouters: () => sandbox.renderRouters(),
+        applyBroadcast: (data) => sandbox.applyBroadcastRoutersUndos(data),
         doSaveRouter: (originalName) => sandbox.doSaveRouter(originalName),
         doUndoRouters: () => sandbox.doUndoRouters(),
         doDeleteRouter: (name) => sandbox.doDeleteRouter(name),
@@ -509,13 +510,6 @@ function mountCoreClient(boot, { uiLang = "es" } = {}) {
         console,
         BOOT: boot,
         UI_LANG: uiLang,
-        // isPicked se usa en renderFilterBar (client-core) pero no está definido
-        // en ningún módulo del repo: sin este fallback el boot del harness reventaría.
-        isPicked: function (key) {
-            const filters = sandbox.filters;
-            if (!filters || !filters.picked) return true;
-            return filters.picked[key] === true;
-        },
         document: {
             getElementById: (id) => {
                 if (!nodes.has(id)) nodes.set(id, makeNode("div"));
@@ -811,4 +805,121 @@ test("inter-módulos: un guardado degradado (#120) deja el cliente usable para e
     assert.equal(diskAfterUndo.roles.plan.model, current, "el undo revierte el guardado degradado");
     assert.equal(client.sandbox.routingRevision, await revisionFromDisk());
     assert.equal(client.sandbox.state.roles.plan.model, current);
+});
+
+// --- Issue #181: el chip de undo se sincroniza entre pestañas vía broadcast SSE ---
+//
+// «Pestaña A» muta los routers con llamadas HTTP directas al servidor real (sin
+// montar un cliente, para que su propio chip no se entere). «Pestaña B» es un
+// cliente montado que NO recibe la respuesta de ese POST: solo el frame SSE que
+// el servidor emite tras la mutación. Se captura el frame escribiendo en un
+// sink falso añadido a entry.clients (broadcastRouting recorre ese Set) y se
+// aplica con applyBroadcast, que es lo que invoca el handler de EventSource.
+test("el broadcast SSE sincroniza el chip de undo en otra pestaña (#181)", async () => {
+    // Deja la pila de snapshots a cero para partir de un chip conocido.
+    let resetGuard = 0;
+    while ((await serverSnapshot()).undos > 0 && resetGuard < 20) {
+        await fetch(`${base()}routers/undo`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+            body: "{}",
+        });
+        resetGuard += 1;
+    }
+    assert.equal((await serverSnapshot()).undos, 0, "pila vacía antes del flujo");
+
+    const captured = [];
+    const sink = { write: (payload) => captured.push(String(payload)), destroy() {} };
+    entry.clients.add(sink);
+    try {
+        const routers = mountRoutersClient({ routersUndos: 0 });
+        routers.renderRouters();
+        assert.equal(routers.undoCount, "0");
+        assert.match(routers.undoText, /^No queda ningún snapshot que deshacer$/);
+
+        const parseFrames = () => {
+            const out = [];
+            for (const frame of captured) {
+                const m = /^event: routing\ndata: ([\s\S]*)\n\n$/.exec(frame);
+                if (m) out.push(JSON.parse(m[1]));
+            }
+            return out;
+        };
+        const latestDepth = () => {
+            const frames = parseFrames();
+            return frames.length ? frames[frames.length - 1].routersUndos : undefined;
+        };
+        const postRouter = async (path, body) => {
+            const res = await fetch(`${base()}${path}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+                body: JSON.stringify(body),
+            });
+            assert.ok(res.ok, `${path} respondió ${res.status}`);
+            return res.json();
+        };
+
+        // Guardado remoto (pestaña A): empuja el primer nivel de la pila.
+        captured.length = 0;
+        const saved = await postRouter("routers/save", {
+            name: "sync-chip",
+            version: 1,
+            switching: "manual",
+            routes: [{ name: "cheap-docs", models: ["custom/flash"] }],
+            baseRevision: (await serverSnapshot()).revision,
+        });
+        assert.equal(saved.undos, 1, "la respuesta del save lleva la profundidad nueva");
+        assert.equal(latestDepth(), 1, "el broadcast propaga routersUndos=1");
+        routers.applyBroadcast(parseFrames().at(-1));
+        assert.equal(routers.undoCount, "1", "la pestaña B refleja el undo disponible remoto");
+        assert.match(routers.undoText, /^Deshacer disponible: 1$/);
+
+        // Undo remoto: la pila vuelve a cero y el chip debe bajar.
+        captured.length = 0;
+        const undone = await postRouter("routers/undo", {});
+        assert.equal(undone.undos, 0, "el undo vacía la pila");
+        assert.equal(latestDepth(), 0, "el broadcast propaga routersUndos=0");
+        routers.applyBroadcast(parseFrames().at(-1));
+        assert.equal(routers.undoCount, "0");
+        assert.match(routers.undoText, /^No queda ningún snapshot que deshacer$/);
+
+        // Un frame sin routersUndos (routing-only) no debe pisar el valor conocido.
+        routers.applyBroadcast({ routing: {}, revision: "absent" });
+        assert.equal(routers.undoCount, "0", "un frame sin profundidad conserva la última conocida");
+    } finally {
+        entry.clients.delete(sink);
+    }
+    const cleaned = await serverSnapshot();
+    assert.equal(cleaned.undos, 0, "el flujo deja la pila vacía para los demás tests");
+    assert.ok(!cleaned.names.includes("sync-chip"), "el router creado se deshace al final");
+});
+
+test("core: los chips del filtro de modelos salen de isPicked, definido en el propio core (#176)", async () => {
+    const boot = await bootCore();
+    // El boot ya no puede apoyarse en un isPicked inyectado desde el harness:
+    // sin la definición del core, renderFilterBar lanza ReferenceError y el
+    // montaje revienta justo aquí.
+    const client = mountCoreClient(boot);
+    const nodeText = (node) => (node.tag === "#text"
+        ? String(node.textContent)
+        : (node.children || []).map(nodeText).join(""));
+    const chips = () => walkButtons(client.node("modelFilter"))
+        .map((b) => ({ label: nodeText(b), pressed: b.attrs["aria-pressed"] }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+    assert.deepEqual(chips(), [
+        { label: "Flash", pressed: "true" },
+        { label: "Plan", pressed: "true" },
+        { label: "Think", pressed: "true" },
+    ], "sin filtro de picks todos los modelos visibles están picked");
+
+    const flash = chips().find((c) => c.label === "Flash");
+    const flashButton = walkButtons(client.node("modelFilter")).find((b) => nodeText(b) === "Flash");
+    assert.ok(flash && flashButton);
+    flashButton.onclick();
+    assert.deepEqual(Object.keys(client.sandbox.filters.picked).sort(), ["customplan", "customthink"],
+        "togglePick siembra el set con lo visible y retira solo el modelo pulsado");
+    assert.deepEqual(chips(), [
+        { label: "Plan", pressed: "true" },
+        { label: "Think", pressed: "true" },
+    ], "el chip retirado deja de renderizarse y los demás siguen presionados");
 });

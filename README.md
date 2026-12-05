@@ -68,7 +68,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
 
 - **Guardar / eliminar / deshacer**: cada cambio en `routers/` deja un snapshot en
   `routers.bak/undo-<n>/`, así que el botón **Deshacer** repite paso a paso el último
-  cambio encadenado: se pueden deshacer varios (la pila guarda como máximo 10). Cada
+  cambio encadenado: se pueden deshacer varios (la pila guarda como máximo 10). La única
+  excepción es el primer router creado sobre una carpeta vacía y sin historial previo:
+  no hay estado anterior que capturar, así que no se apila nivel y esa creación no es
+  deshacible. Cada
   snapshot es una foto completa de `routers/`, de modo que los routers creados después
   del snapshot sí desaparecen al deshacer. La pestaña informa en todo momento de
   cuántos deshaceres quedan. Con la pila agotada, `POST /routers/undo` responde `400`
@@ -79,6 +82,29 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   cambió los routers mientras editabas, el guardado se rechaza con un 412 en vez de
   pisar el cambio ajeno). El `baseRevision` que se envía es siempre la revisión de
   `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
+- **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
+  router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
+  escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
+  hace aparecer el nombre nuevo en el instante exacto en que desaparece el viejo: los dos
+  nombres no coexisten nunca. Cada mutación agota antes los journals pendientes bajo el mutex
+  de serialización, **y el arranque del servidor también**: `startServer` espera a
+  `reconcileRouters()` antes de que el servidor pueda servir una lectura de `routers/`. Así, un
+  proceso muerto a mitad de rename ya no deja el directorio incoherente (contenido nuevo bajo el
+  nombre viejo + journal huérfano) hasta que el usuario vuelve a guardar: se converge solo al
+  relanzarse la extensión. Un fallo de esa reconciliación no impide arrancar —queda en el log
+  local y la siguiente mutación la reintenta—, y un journal ilegible o con nombres inseguros se
+  retira sin tocar ningún router.
+  EN: Transactional rename and startup reconciliation (issues #167/#178). Renaming a router is a
+  journalled swap. The intent (`from`, `to`, new and previous content) lands first in a hidden
+  `.rename-*` sidecar inside `routers/`, then a single atomic `rename` makes the new name appear
+  at the exact instant the old one disappears, so the two names never coexist. Every mutation
+  settles pending journals first under the serialisation mutex, **and so does the server
+  startup**: `startServer` awaits `reconcileRouters()` before the server can serve any routers
+  read. A process that died mid-rename therefore no longer leaves the directory inconsistent
+  (new content under the old name plus an orphan journal) until the user saves again — it
+  converges on its own when the extension restarts. A failing reconcile never blocks startup
+  (it goes to the local log and the next mutation retries it), and an unreadable journal or one
+  carrying unsafe names is dropped without touching any router.
 - **Aplicar router**: el botón *Aplicar router* traduce las rutas del router a
   pines por rol de `routing.json` (orquestar/planificar/ejecutar/verificar) usando
   los criterios `when` y el catálogo de modelos. Los ids de modelo que no existen en
@@ -570,7 +596,9 @@ fichero de índice: se deduce de listar el directorio, de modo que un nivel a me
 cuesta como mucho un deshacer y nunca oculta el resto. `GET /routers` y cada mutación
 devuelven `undos` (cuántos deshaceres quedan), el botón **Deshacer** consume un nivel
 por pulsación y el marcador de la pestaña lo refleja; al agotarse la pila el endpoint
-responde `400`.
+responde `400`. La primera creación con la carpeta `routers/` vacía y sin historial
+previo es la única que no apila nivel: no hay estado anterior que capturar, así que
+queda fuera del alcance del deshacer.
 
 EN: The `routers/` history is a stack bounded to 10 snapshots (issue #166). Each level
 lives in `routers.bak/undo-<id>/` with its own `.meta` record (`kind`, `timestamp` and
@@ -581,7 +609,9 @@ semantics, so upgrading never strands an existing backup. The stack has no index
 it is derived by listing the directory, so a half-written level costs at most one undo
 step and can never hide the rest. `GET /routers` and every mutation return `undos` (how
 many undos remain), the **Undo** button pops one level per press and the tab marker
-follows it; once the stack runs out the endpoint replies `400`.
+follows it; once the stack runs out the endpoint replies `400`. The only case that
+pushes no level is the very first router created over an empty `routers/` folder with no
+prior history: there is no earlier state to capture, so that creation is not undoable.
 
 EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
 (`routing.json`) and `POST /routers/undo` (`routers/`) reply `400` with a readable
