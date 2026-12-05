@@ -33,6 +33,34 @@ export const ROUTING_BAK_FILE = `${ROUTING_FILE}.bak`;
 export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
 export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
 
+/**
+ * Writes data to `target` atomically via a uniquely named tmp file + rename.
+ *
+ * Issue #127: the old fixed "target + .tmp" suffix was shared by two concurrent
+ * writers of the same file (the same router open in two windows). One writer's
+ * `rename` can move
+ * the tmp out from under the other's still-in-progress `writeFile`, or clobber the
+ * half-written bytes — an integrity race against the user's own session. A unique
+ * tmp name per write (pid + timestamp + counter) makes every write independent:
+ * neither writer can rename the other's tmp away, and the live file is only ever
+ * replaced by a complete rename.
+ */
+let tmpSeq = 0;
+async function writeAtomic(target, data) {
+    tmpSeq = (tmpSeq + 1) % 1_000_000;
+    const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.${tmpSeq.toString(36)}.tmp`;
+    let landed = false;
+    try {
+        await writeFile(tmp, data, "utf8");
+        await rename(tmp, target);
+        landed = true;
+    } finally {
+        // Only a transient lock (Windows EPERM/EBUSY) reaches here: drop our own
+        // unique tmp so a failed write never strands a stale file next to the target.
+        if (!landed) await unlink(tmp).catch(() => {});
+    }
+}
+
 /** Reads every *.json in a directory into { filename: content }, skipping unreadable files. */
 export async function readRouterFiles(dir) {
     const out = {};
@@ -129,9 +157,7 @@ export async function saveRouter(doc, { baseRevision } = {}) {
     const json = `${JSON.stringify(router, null, 2)}\n`;
     await mkdir(ROUTERS_DIR, { recursive: true });
     const target = join(ROUTERS_DIR, `${router.name}.json`);
-    const tmp = `${target}.tmp`;
-    await writeFile(tmp, json, "utf8");
-    await rename(tmp, target);
+    await writeAtomic(target, json);
     return { router, revision: await routersRevision() };
 }
 
@@ -174,9 +200,7 @@ export async function undoRouters() {
         if (curRaw === prevRaw) continue;
         changed = true;
         await mkdir(ROUTERS_DIR, { recursive: true });
-        const tmp = `${target}.tmp`;
-        await writeFile(tmp, prevRaw, "utf8");
-        await rename(tmp, target);
+        await writeAtomic(target, prevRaw);
         if (curRaw === null) await unlink(join(ROUTERS_BAK_DIR, file)).catch(() => {});
         else await writeFile(join(ROUTERS_BAK_DIR, file), curRaw, "utf8");
     }
@@ -249,9 +273,7 @@ export async function saveRouting(patch) {
     const json = `${JSON.stringify(next, null, 2)}\n`;
     await backupRouting(json);
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
-    const tmp = `${ROUTING_FILE}.tmp`;
-    await writeFile(tmp, json, "utf8");
-    await rename(tmp, ROUTING_FILE);
+    await writeAtomic(ROUTING_FILE, json);
     return next;
 }
 
@@ -261,7 +283,7 @@ export async function resetRouting() {
     const json = `${JSON.stringify(defaults, null, 2)}\n`;
     await backupRouting(json);
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
-    await writeFile(ROUTING_FILE, json, "utf8");
+    await writeAtomic(ROUTING_FILE, json);
     return mergeRouting(defaults, null);
 }
 
@@ -314,9 +336,7 @@ export async function undoRouting() {
     }
     if (curRaw === prevRaw) return loadRouting();
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
-    const tmp = `${ROUTING_FILE}.tmp`;
-    await writeFile(tmp, prevRaw, "utf8");
-    await rename(tmp, ROUTING_FILE);
+    await writeAtomic(ROUTING_FILE, prevRaw);
     if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});
     else await writeFile(ROUTING_BAK_FILE, curRaw, "utf8");
     return loadRouting();

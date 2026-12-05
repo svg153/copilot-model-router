@@ -104,7 +104,23 @@ function readBody(req) {
 
 function broadcastRouting(entry, routing, revision) {
     const payload = `event: routing\ndata: ${JSON.stringify({ routing, revision: revision ?? "" })}\n\n`;
-    for (const client of entry.clients) client.write(payload);
+    // Issue #127: a write to a socket that died mid-broadcast must not abort the
+    // whole loop (that dropped updates for the healthy windows and, after the #120
+    // guard, degraded the user's successful save). Drop the broken client and keep
+    // pushing to the rest; the response 'error' listener added on connect handles
+    // the asynchronous broken-pipe case.
+    for (const client of entry.clients) {
+        try {
+            client.write(payload);
+        } catch {
+            entry.clients.delete(client);
+            try {
+                client.destroy?.();
+            } catch {
+                /* socket already gone */
+            }
+        }
+    }
 }
 
 /**
@@ -234,7 +250,12 @@ export async function startServer(deps) {
             });
             res.write(": connected\n\n");
             entry.clients.add(res);
-            req.on("close", () => entry.clients.delete(res));
+            const dropClient = () => entry.clients.delete(res);
+            req.on("close", dropClient);
+            // Issue #127: without an 'error' listener, a write to a socket that
+            // closed asynchronously emits an unhandled 'error' event that can crash
+            // the whole extension process. Unregister the dead client instead.
+            res.on("error", dropClient);
             return;
         }
 
