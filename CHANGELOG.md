@@ -8,6 +8,16 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.101] - 2026-12-05
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.100...v1.0.101).
+
+## [1.0.100] - 2026-12-05
+
+- docs: reflect round-14 server modularization in architecture docs ([#312](https://github.com/svg153/copilot-model-router/pull/312))
+- test: add integration tests for server routes, sse and persistence modules ([#313](https://github.com/svg153/copilot-model-router/pull/313))
+- Auto-generate release notes from PR titles and issue labels ([#314](https://github.com/svg153/copilot-model-router/pull/314))
+
 ## [1.0.99] - 2026-12-05
 
 - chore: refresh model data snapshot ([#286](https://github.com/svg153/copilot-model-router/pull/286))
