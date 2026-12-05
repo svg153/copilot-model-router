@@ -210,18 +210,33 @@ function runGh(args) {
     return res.stdout;
 }
 
-function ghJson(args) {
-    return JSON.parse(runGh(args));
+/**
+ * Factoría de helpers sobre `gh`. `run(args)` ejecuta gh y devuelve su stdout.
+ * Se inyecta para poder testear la capa CLI sin un gh real (issue #321).
+ *
+ * - ghJson: SOLO para comandos que emiten JSON (usan --json y NO pasan -q).
+ *   Un flag -q hace que gh imprima texto plano, y JSON.parse de ese texto
+ *   lanza SyntaxError: por eso los comandos con -q deben usar ghText.
+ * - ghText: para comandos con -q (jq) que devuelven texto plano.
+ */
+export function createGhHelpers(run = runGh) {
+    return {
+        ghJson: (args) => JSON.parse(run(args)),
+        ghText: (args) => String(run(args)).trim(),
+    };
 }
 
-function currentRepo() {
-    const info = ghJson(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
-    return String(info).trim();
+// Instancia por defecto sobre el gh real; las funciones CLI la aceptan inyectada.
+const DEFAULT_GH = createGhHelpers();
+
+export function currentRepo(gh = DEFAULT_GH) {
+    // -q => texto plano: debe ir por ghText, no por ghJson.
+    return gh.ghText(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
 }
 
-function latestTag() {
-    const rel = ghJson(["release", "list", "--limit", "1", "--json", "tagName", "-q", ".[0].tagName"]);
-    return String(rel).trim() || null;
+export function latestTag(gh = DEFAULT_GH) {
+    // -q => texto plano: debe ir por ghText, no por ghJson.
+    return gh.ghText(["release", "list", "--limit", "1", "--json", "tagName", "-q", ".[0].tagName"]) || null;
 }
 
 function compareUrl(repo, from, to) {
@@ -288,18 +303,20 @@ export function resolveSinceDate(from, lookup, now = new Date()) {
  * Reúne los cambios usando gh autenticado: PRs mergeados desde la última etiqueta
  * y los labels de sus issues enlazadas. Devuelve { prs, issueLabels }.
  */
-export function collectChanges(repo, from) {
+export function collectChanges(repo, from, gh = DEFAULT_GH) {
     // El buscador de GitHub filtra por FECHA, no por nombre de etiqueta: si nos
     // dan un tag, resolvemos su fecha de publicación (gh release view) para el
     // filtro merged:>=. Si el tag no tiene release, caemos a una ventana de
     // FALLBACK_WINDOW_DAYS días (nunca null) para no dejar el filtro over-inclusivo.
-    // -q emite texto plano, así que usamos runGh (no ghJson, que haría JSON.parse).
+    // -q emite texto plano, así que el lookup va por gh.ghText (no ghJson, que
+    // haría JSON.parse). Se usa el helper inyectado `gh` para conservar la
+    // inyección de la capa CLI (issue #321).
     const sinceDate = resolveSinceDate(
         from,
-        (tag) => String(runGh(["release", "view", tag, "--repo", repo, "--json", "publishedAt", "-q", ".publishedAt"])).trim(),
+        (tag) => gh.ghText(["release", "view", tag, "--repo", repo, "--json", "publishedAt", "-q", ".publishedAt"]),
     );
     const search = `is:merged${sinceDate ? ` merged:>=${sinceDate}` : ""}`;
-    const prs = ghJson([
+    const prs = gh.ghJson([
         "pr", "list", "--repo", repo, "--state", "merged",
         "--search", search,
         "--limit", "200",
@@ -320,7 +337,7 @@ export function collectChanges(repo, from) {
     const issueLabels = {};
     for (const num of linkedAll) {
         try {
-            const iss = ghJson(["issue", "view", String(num), "--repo", repo, "--json", "labels,number,url"]);
+            const iss = gh.ghJson(["issue", "view", String(num), "--repo", repo, "--json", "labels,number,url"]);
             issueLabels[num] = (iss.labels ?? []).map((l) => l.name);
         } catch {
             issueLabels[num] = [];

@@ -8,6 +8,14 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.107] - 2026-12-05
+
+- fix(server): reset renderer-lazy cache on import rejection ([#328](https://github.com/svg153/copilot-model-router/pull/328))
+
+## [1.0.106] - 2026-12-05
+
+- test(routing-core): add integration tests for critical module ([#330](https://github.com/svg153/copilot-model-router/pull/330))
+
 ## [1.0.105] - 2026-12-05
 
 - chore: refresh model data snapshot ([#317](https://github.com/svg153/copilot-model-router/pull/317))
