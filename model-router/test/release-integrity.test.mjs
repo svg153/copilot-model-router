@@ -559,10 +559,20 @@ test("CLI exits 1 and reports a tag pointing at a wrong tree (issue #248)", { sk
     }
 });
 
-test("CLI passes on the real repository state, including the repaired v1.0.77 (issue #248)", { skip: REPO_ONLY_SKIP }, () => {
+test("CLI passes on the real repository state, including the repaired v1.0.77 (issue #248)", { skip: REPO_ONLY_SKIP }, (t) => {
     // Acceptance criterion: the gate keeps passing against the actual history —
     // every tag (76 as of this issue) is reachable from HEAD and its tree
-    // declares the tagged version.
+    // declares the tagged version. But like the fixture-based CLI tests below,
+    // the real-repo check must not depend on the CI checkout depth or which
+    // tags were fetched: the matrix job uses a shallow clone with no tags, in
+    // which the gate's view of the release history is incomplete by design.
+    // So it only runs on a full checkout (the dedicated release-integrity CI
+    // job uses fetch-depth 0 + fetch-tags; local clones fetch tags too).
+    const shallow = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: REPO_ROOT, encoding: "utf8" });
+    if (shallow.stdout.trim() === "true") {
+        t.diagnostic("skipped real-repo gate check: shallow CI checkout (fetch-depth 1, no tags)");
+        return;
+    }
     const run = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" });
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, /coherentes/);
