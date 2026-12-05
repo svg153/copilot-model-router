@@ -32,10 +32,24 @@ function fsInjectionEnabled() {
  *  argument matches `pathIncludes` (a substring, or a predicate on the path).
  *  The arm is consumed by the FIRST call that matches; it never leaks: the
  *  wrappers clear it once fired, and `fsFail` is module-private.
+ *
+ *  Issue #310: the optional `opts` selects the errno the simulated failure
+ *  carries, so the persistence-error suite can reproduce a disk-full write
+ *  (`{ code: "ENOSPC" }`), a permission-denied rename
+ *  (`{ code: "EACCES" | "EPERM" }`), etc. Both fields default to the original
+ *  #180 behaviour (code `EIO`, message "inyección de fallo #180 en <fsName>"),
+ *  so every existing 2-arg caller — and the crash-recovery suite's message /
+ *  code assertions — is byte-for-byte unchanged.
  *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
-export function injectFsFailure(fsName, pathIncludes) {
+export function injectFsFailure(fsName, pathIncludes, opts) {
     if (!fsInjectionEnabled()) return;
-    fsFail = { fsName, pathIncludes, fired: false };
+    fsFail = {
+        fsName,
+        pathIncludes,
+        fired: false,
+        code: opts?.code,
+        message: opts?.message,
+    };
 }
 
 /** Disarm a pending injection that never matched, so it cannot leak into a later call.
@@ -53,7 +67,11 @@ function maybeFail(fsName, args) {
             : target.includes(fsFail.pathIncludes);
         if (hit) {
             fsFail.fired = true;
-            return Promise.reject(Object.assign(new Error(`inyección de fallo #180 en ${fsName}`), { code: "EIO" }));
+            // #310: the armed errno (ENOSPC/EACCES/EPERM/…) when provided, else
+            // the original #180 EIO. Either way a caller can branch on `.code`.
+            const err = new Error(fsFail.message ?? `inyección de fallo #180 en ${fsName}`);
+            err.code = fsFail.code ?? "EIO";
+            return Promise.reject(err);
         }
     }
     return undefined;
@@ -101,7 +119,10 @@ export async function writeAtomic(target, data) {
                 await handle.close();
             }
         } else {
-            await writeFile(tmp, data, "utf8");
+            // #310: routed through the injectable wrapper (a no-op in production)
+            // so the persistence-error suite can simulate an ENOSPC disk-full at
+            // the write step, exactly as it already can at the rename step.
+            await fsWriteFile(tmp, data, "utf8");
         }
         await fsRename(tmp, target);
         landed = true;
