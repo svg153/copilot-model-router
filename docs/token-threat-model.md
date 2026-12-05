@@ -232,9 +232,9 @@ instead of silent.
    the default `GITHUB_TOKEN` does not trigger other workflows, so a gate placed in
    CI on the bot PR would never run; the workflow therefore verifies the exact bytes
    the PR will carry (`refresh-data.yml:14-18`, `:60-63`).
-   `node scripts/build-data.mjs --verify` (`scripts/build-data.mjs:764-765`) checks
-   every artifact's SHA-256 against `manifest.json` (`:655-672`) **and** that
-   `manifest.json` hashes to `manifest.pin.json` (`:741-759`). A tampered or
+   `node scripts/build-data.mjs --verify` (`scripts/build-data.mjs:788-789`) checks
+   every artifact's SHA-256 against `manifest.json` (`verifyManifest` `:737-758`) **and** that
+   `manifest.json` hashes to `manifest.pin.json` (`:760-780`). A tampered or
    half-regenerated pair fails the run before a PR exists.
 3. **Third-party raw sources are pinned to commit SHAs** so a rebuild downloads
    byte-identical payloads and reproduces the same hashes
@@ -253,7 +253,7 @@ instead of silent.
    `MANIFEST_PIN_FILE` `:33`, `readPinnedManifestSha` `:394-399`). That breaks the
    TOFU pair: an attacker who controls `main` can rewrite snapshot *and* manifest,
    but not the pin that never travels over the mutable channel
-   (`scripts/build-data.mjs:689-699`). Every rejection now carries a reason
+   (`scripts/build-data.mjs:708-727`). Every rejection now carries a reason
    (`FALLBACK_REASONS`, `enrichment.mjs:318-324` — e.g. `MANIFEST_PIN_MISMATCH`) that
    is logged and exposed on `/catalog` as `snapshot.fallbackReason`, so a poisoned or
    stripped snapshot degrades visibly instead of masquerading as a healthy catalog
@@ -265,7 +265,7 @@ instead of silent.
    client carries always corresponds to a real, reviewable release rather than to an
    arbitrary commit. Provenance also travels with the generated file itself:
    `meta.sources` plus per-source licence and "what was taken" metadata
-   (`scripts/build-data.mjs:58-60`, `:623`), so whoever audits a snapshot can see
+   (`scripts/build-data.mjs` `SOURCE_LICENSES` `:57-60`, `meta.sources` `:643`), so whoever audits a snapshot can see
    which upstream produced each field.
 
 ### 7.3 Honest limits / Límites honestos
