@@ -485,6 +485,16 @@ HTML with `node scripts/regen-golden.mjs`. Each `renderer/client-*.mjs` module
 gets its own `__golden__/client-*.js` pin, and the suite fails if a client
 module is added without one or if `regen-golden.mjs` stops regenerating it.
 
+Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
+ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
+flows over HTTP: router save, config save, router apply (model pins), undo, the
+412 optimistic-concurrency conflict, the 400 ClientError contract, the token
+guard (`403` without `X-Router-Token`), a sanitized `GET /catalog`, and the
+canvas HTML (`BOOT.routerToken` plus all eight `client-*.mjs` modules embedded).
+It prints `ok N/N` and exits non-zero on any failure, never touches your real
+files, and never logs the token. `node scripts/smoke.mjs` (`npm run smoke`) is
+only a syntax check — this e2e run is the functional gate.
+
 ## Configuración
 
 `model-router/artifacts/routing.json` es el estado guardado. Si el archivo falta o
@@ -627,6 +637,16 @@ extensión.") while the full detail (message + stack) goes **only** to the
 machine-local extension log via `logError`, never into the canvas JSON: absolute
 paths, errno codes and internal configuration never leak. Test command note: run
 the suite with `npm test` (`node --test model-router/test/`).
+
+ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
+en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` temporal y recorre de
+extremo a extremo por HTTP: guardar router, guardar configuración, aplicar router
+(fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el
+`ClientError` 400, el guardián de token (`403` sin `X-Router-Token`), un
+`GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los ocho
+módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto
+de cero si algo falla; nunca toca tus archivos reales ni registra el token.
+`npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
 
 ## Notas
 

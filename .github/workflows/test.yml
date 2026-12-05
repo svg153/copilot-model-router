@@ -50,3 +50,9 @@ jobs:
         # support in --test args) and Node 22 (positional dir args are not
         # expanded since v21). Matches the command documented in README.md.
         run: node --test model-router/test/*.test.mjs
+
+      - name: End-to-end server + renderer
+        # #128: boots the real loopback server on an ephemeral port with a temp
+        # COPILOT_HOME and drives save/apply/undo/pins/412/catalog/HTML over
+        # HTTP. Complements `node --test` (which never opens a socket).
+        run: npm run e2e
