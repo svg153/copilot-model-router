@@ -130,8 +130,11 @@ async function doApplyRouter(name) {
     if (unresolved.length) {
       message += L(". Sin resolver (no se tocaron): ", ". Unresolved (untouched): ") + unresolved.join(", ");
     }
+    // Issue #120: apply persisted but a post-persist step degraded (200, not 500).
+    var degradedWarn = typeof payload.warning === "string" ? payload.warning : "";
+    if (degradedWarn) message += L(". ", ". ") + degradedWarn;
     if (refreshWarning) message += refreshWarning;
-    setRoutersStatus(message, refreshWarning ? "warn" : "ok");
+    setRoutersStatus(message, (degradedWarn || refreshWarning) ? "warn" : "ok");
   } catch (error) {
     setRoutersStatus(L("No se pudo aplicar el router: ", "Could not apply the router: ") + friendlyError(error), "err");
   }

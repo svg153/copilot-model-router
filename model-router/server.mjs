@@ -116,7 +116,7 @@ function broadcastRouting(entry, routing, revision) {
  * that are deliberately hidden from the HTTP client.
  */
 export async function startServer(deps) {
-    const { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError } = deps;
+    const { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast } = deps;
     const entry = { server: null, url: "", clients: new Set(), token: "" };
     // Per-instance secret handed to the canvas only through the rendered HTML.
     // Mutations must echo it back, so other local processes or rebound DNS
@@ -143,6 +143,72 @@ export async function startServer(deps) {
         } catch {
             /* logging must never break the reply */
         }
+    }
+
+    /**
+     * Issue #120: routing mutations persist first (saveRouting / resetRouting /
+     * undoRouting) and only then push subagent settings and broadcast over SSE.
+     * Once the write landed on disk the state IS the new one, so a failure in a
+     * post-persist step must not answer 500: that left the canvas on a stale
+     * revision and its next save/retry hit a spurious 412. These steps now
+     * degrade to a 200 that carries the new revision plus a curated warning, and
+     * the failure is recorded here so it stays visible in the diagnostics panel
+     * and the extension log instead of being silently swallowed. Bounded to the
+     * latest DEGRADED_MAX events; each entry is sanitized (step + error name,
+     * never a raw message, path or stack).
+     */
+    const DEGRADED_MAX = 25;
+    const degraded = [];
+
+    function recordDegraded({ endpoint, step, error }) {
+        // The full detail (message, name, stack) reaches only the local extension
+        // channel; the client-facing record stays generic so it cannot leak even an
+        // error class name, matching the #108 sanitization contract.
+        reportUnexpected(error);
+        degraded.push({
+            at: new Date().toISOString(),
+            endpoint: String(endpoint ?? ""),
+            step,
+        });
+        if (degraded.length > DEGRADED_MAX) degraded.shift();
+    }
+
+    /** Curated, bilingual-safe user note keyed by the failing step (no internals). */
+    function degradedWarning(step) {
+        return step === "applySubagentSettings"
+            ? "Guardado, pero no se pudo aplicar a la sesión activa. Reintenta la aplicación o revisa el registro de la extensión."
+            : "Guardado, pero no se pudo notificar a las ventanas abiertas. Reabre el canvas para ver el estado actualizado.";
+    }
+
+    /**
+     * Runs the post-persist notification steps, isolating each so a throw becomes
+     * a recorded degradation instead of an HTTP 500. Returns the resolved
+     * `applied` flag and a user-facing warning ("" when nothing degraded).
+     */
+    async function notifyAfterPersist({ endpoint, routing, revision }) {
+        let applied = false;
+        let warning = "";
+        try {
+            applied = await applySubagentSettings(routing);
+        } catch (error) {
+            recordDegraded({ endpoint, step: "applySubagentSettings", error });
+            applied = false;
+            warning = degradedWarning("applySubagentSettings");
+        }
+        try {
+            (broadcast ?? broadcastRouting)(entry, routing, revision);
+        } catch (error) {
+            recordDegraded({ endpoint, step: "broadcastRouting", error });
+            if (!warning) warning = degradedWarning("broadcastRouting");
+        }
+        return { applied, warning };
+    }
+
+    /** Merges the runtime degraded events into a catalog diagnostics object. */
+    function withDegraded(diag) {
+        const out = diag ?? {};
+        out.degraded = degraded.slice();
+        return out;
     }
 
     async function handle(req, res) {
@@ -188,7 +254,7 @@ export async function startServer(deps) {
                 refresh: url.searchParams.get("refresh") === "1",
                 providerLabels: routing.providerLabels,
             });
-            sendJson(res, 200, { catalog, diagnostics: catalogDiagnostics(routing, catalog) });
+            sendJson(res, 200, { catalog, diagnostics: withDegraded(catalogDiagnostics(routing, catalog)) });
             return;
         }
 
@@ -230,10 +296,12 @@ export async function startServer(deps) {
                     const catalog = await fetchCatalog({ refresh: true });
                     const { patch, unresolved, matched } = applyRouterPatch(router, catalog?.providers ?? catalog);
                     const routing = await saveRouting(patch);
-                    const applied = await applySubagentSettings(routing);
                     const revision = await routingRevision();
-                    broadcastRouting(entry, routing, revision);
+                    // Issue #120: routing.json already changed, so a subagent-settings
+                    // or broadcast failure degrades to a 200 carrying the new revision.
+                    const { applied, warning } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
                     result = { routing, revision, applied, unresolved, matched };
+                    if (warning) result.warning = warning;
                 } else {
                     sendJson(res, 404, { error: "not found" });
                     return;
@@ -283,21 +351,23 @@ export async function startServer(deps) {
                     }
                 }
                 let routing;
-                let applied = false;
                 if (url.pathname === "/undo") {
                     routing = await undoRouting();
-                    applied = await applySubagentSettings(routing);
                 } else if (url.pathname === "/reset") {
                     routing = await resetRouting();
-                    applied = await applySubagentSettings(routing);
                 } else {
                     const { baseRevision: _base, ...patch } = body;
                     routing = await saveRouting(patch);
-                    applied = await applySubagentSettings(routing);
                 }
+                // Issue #120: the write already landed on disk. Compute the new
+                // revision, then run the notification steps; a subagent-settings
+                // or broadcast failure degrades to a 200 that still carries the
+                // fresh revision, so the canvas never retries against a stale one.
                 const revision = await routingRevision();
-                broadcastRouting(entry, routing, revision);
-                sendJson(res, 200, { routing, revision, applied });
+                const { applied, warning } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
+                const payload = { routing, revision, applied };
+                if (warning) payload.warning = warning;
+                sendJson(res, 200, payload);
             } catch (error) {
                 // Issue #108: only curated ClientError messages reach the client.
                 if (error instanceof ClientError) {
@@ -356,7 +426,7 @@ export async function startServer(deps) {
                 renderHtml({
                     routing,
                     catalog,
-                    catalogDiagnostics: catalogDiagnostics(routing, catalog),
+                    catalogDiagnostics: withDegraded(catalogDiagnostics(routing, catalog)),
                     benchmarks,
                     effortLevels: EFFORT_LEVELS,
                     subagentTypes: BUILTIN_SUBAGENT_TYPES,

@@ -443,6 +443,13 @@ Abre el panel **Model Router** desde el canvas, cambia lo que quieras y pulsa
 extensión y se aplica inmediatamente a la sesión. **Restaurar por defecto** vuelve a los
 valores de fábrica.
 
+Una vez escrito `routing.json`, el empuje de ajustes a la sesión viva y la difusión SSE a
+las ventanas abiertas son pasos *posteriores a la persistencia*. Si uno de ellos falla, el
+guardado ya es real: el servidor responde **200 con la revisión nueva** y un aviso
+degradado (en lugar de un 500 que dejaría al cliente con una revisión vieja y provocaría un
+412 espurio al reintentar). El fallo queda registrado en los **diagnósticos de enrutado** y
+en el registro de la extensión, nunca en el cuerpo de la respuesta.
+
 El panel se explica solo: la sección **Cómo funciona** resume qué es cada apartado y qué
 afecta, y debajo de **Roles del workflow** y **Subagentes fijados** hay una lista con el
 significado de *Effort* (presupuesto de razonamiento del modelo) y de cada valor de

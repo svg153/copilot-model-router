@@ -131,16 +131,33 @@ test("GET / (canvas html) with an unexpected internal failure replies 500, not a
     }
 });
 
-test("POST /routing with an unexpected applySubagentSettings failure replies 500 without internals", async () => {
+test("POST /routing with an unexpected applySubagentSettings failure degrades to a sanitized 200", async () => {
+    // Issue #120: routing.json already changed, so a post-persist failure must not
+    // answer 500 (that left the canvas on a stale revision). It replies 200 with
+    // the new revision + a curated warning; the raw error still reaches only the
+    // extension log, and the body must leak nothing (#108 sanitization preserved).
     logged.length = 0;
     settingsFail = true;
     try {
-        // Same value already on disk: the save succeeds, the injected SDK
-        // dependency fails with a leaky error afterwards.
         const out = await postJson("routing", { roles: { plan: { model: "custom/plan", effort: "high" } } });
-        assertSanitized500(out);
+        assert.equal(out.res.status, 200, "a post-persist failure no longer answers 500");
+        assert.ok(out.body.revision, "the response carries the fresh revision");
+        assert.equal(out.body.applied, false, "apply is reported as not applied");
+        assert.ok(typeof out.body.warning === "string" && out.body.warning.length > 0);
+        assert.ok(!out.text.includes(LEAK_MARKER), "raw internal message leaked to the client");
+        assert.doesNotMatch(out.text, /[A-Za-z]:[\\/]/, "a filesystem path leaked to the client");
+        assert.doesNotMatch(out.text, /node:internal|\.mjs:\d+|\\n\s*at\s/, "a stack trace leaked to the client");
+        assert.doesNotMatch(out.text, /ENOENT|RangeError|TypeError/, "an error class or errno leaked to the client");
+        // The full detail still reaches only the extension channel.
         assert.equal(logged.length, 1);
         assert.ok(logged[0] instanceof RangeError);
+        // The degraded event is recorded in the diagnostics the UI reads.
+        const diag = await (await fetch(`${base()}catalog`)).json();
+        assert.ok(Array.isArray(diag.diagnostics.degraded) && diag.diagnostics.degraded.length >= 1);
+        const last = diag.diagnostics.degraded.at(-1);
+        assert.equal(last.step, "applySubagentSettings");
+        assert.equal(last.endpoint, "/routing");
+        assert.ok(!JSON.stringify(diag).includes(LEAK_MARKER), "diagnostics must not leak internals");
     } finally {
         settingsFail = false;
     }

@@ -98,6 +98,20 @@ function renderCatalogDiagnostics() {
   host.append(el("p", { className: "note", textContent: sourceText + ". " + checkedText +
     ". " + (catalogDiagnostics.modelCount ?? allModels().length) + L(" modelos en ", " models across ") +
     (catalogDiagnostics.providers || []).length + L(" proveedores.", " providers.") }));
+  // Issue #120: degraded post-persist failures (settings/broadcast) surface here
+  // so the canvas shows the partial success, not just a silent "saved".
+  var degradedRows = Array.isArray(catalogDiagnostics.degraded) ? catalogDiagnostics.degraded : [];
+  if (degradedRows.length) {
+    var latest = degradedRows[degradedRows.length - 1];
+    var degradedLabel = latest.step === "broadcastRouting"
+      ? L("Difusión a las ventanas", "Broadcast to windows")
+      : L("Aplicación a la sesión", "Apply to session");
+    host.append(el("p", { className: "note", textContent:
+      L("Fallo degradado tras guardar: ", "Degraded post-save failure: ") + degradedLabel +
+      " (" + latest.endpoint + ", " + new Date(latest.at).toLocaleString() + "). " +
+      L("El cambio quedó guardado en disco, pero ese paso no se completó; reintenta la acción o revisa el registro de la extensión. Hay ", "The change was saved to disk, but that step did not complete; retry the action or check the extension log. There are ") +
+      degradedRows.length + L(" eventos registrados.", " recorded events.") }));
+  }
   if (!live) {
     host.append(el("p", { className: "note", textContent:
       catalogSnapshot.diagnostic || L("La petición de modelos en vivo falló o no devolvió modelos; consulta el registro de la extensión para más detalle. El catálogo de respaldo es solo informativo y no puede confirmar disponibilidad.", "The live model request failed or returned no models; check the extension log for more detail. The backup catalog is informational only and cannot confirm availability.") }));

@@ -308,7 +308,8 @@ async function doUndo(button) {
     routingRevision = result.revision || "absent";
     dirty = false;
     renderAll();
-    setStatus(L("Último cambio deshecho.", "Last change undone."), "ok");
+    if (result.warning) setStatus(result.warning, "warn");
+    else setStatus(L("Último cambio deshecho.", "Last change undone."), "ok");
   } catch (error) {
     setStatus(L("No se pudo deshacer: ", "Could not undo: ") + friendlyError(error), "err");
   }
@@ -325,7 +326,11 @@ async function doSave(force) {
     routingRevision = result.revision || "absent";
     dirty = false;
     renderAll();
-    setSavedStatus(result.applied ? L("Guardado y aplicado a la sesión.", "Saved and applied to the session.") : L("Guardado.", "Saved."));
+    // Issue #120: a post-persist failure (settings/broadcast) comes back as a 200
+    // carrying the new revision, so the client is no longer left stale; surface
+    // the partial-success warning instead of claiming a clean apply.
+    if (result.warning) setStatus(result.warning, "warn");
+    else setSavedStatus(result.applied ? L("Guardado y aplicado a la sesión.", "Saved and applied to the session.") : L("Guardado.", "Saved."));
   } catch (error) {
     if (error.status === 412 && error.payload && error.payload.routing) {
       // El servidor rechazó escribir: adopta la revisión en disco como base
@@ -364,7 +369,8 @@ async function doReset() {
         routingRevision = result.revision || "absent";
         dirty = false;
         renderAll();
-        setSavedStatus(L("Valores por defecto restaurados.", "Default values restored."));
+        if (result.warning) setStatus(result.warning, "warn");
+        else setSavedStatus(L("Valores por defecto restaurados.", "Default values restored."));
       }).catch(function (error) {
         if (error.status === 412 && error.payload && error.payload.routing) {
           savedRouting = cloneConfig(error.payload.routing);
