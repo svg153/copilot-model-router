@@ -1994,11 +1994,48 @@ function adoptRoutersConflict(payload) {
   renderRouters();
 }
 
+// Issue #119: "Aplicar router" reemplaza todo el routing en memoria por el del
+// servidor, así que descarta sin aviso los cambios locales sin guardar y deja la
+// pestaña marcada como sucia sobre el estado del servidor (el modal de revisión
+// listaba entonces los cambios ya aplicados como pendientes). Se avisa antes de
+// sobrescribir y, tras un apply correcto, se rebasa savedRouting y se limpia
+// dirty con el mismo patrón que usan guardar/deshacer/refrescar.
+function confirmApplyOverUnsaved(name) {
+  var chrome = modalChrome(L("Cambios sin guardar", "Unsaved changes"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Aplicar el router «" + name + "» descartará los cambios sin guardar que hay en pantalla. ¿Continuar?",
+      "Applying router «" + name + "» will discard the unsaved changes shown on screen. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Aplicar y descartar", "Apply and discard") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return applyRouter(name); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
 async function doApplyRouter(name) {
+  if (dirty) {
+    confirmApplyOverUnsaved(name);
+    return;
+  }
+  await applyRouter(name);
+}
+
+async function applyRouter(name) {
   setRoutersStatus(L("Aplicando router…", "Applying router…"));
   try {
     var payload = await post("/routers/apply", { name: name });
     state = JSON.parse(JSON.stringify(payload.routing));
+    // Issue #119: la pestaña ya refleja lo que el servidor acaba de escribir, así
+    // que no hay nada pendiente. Se rebasa el diff de revisión sobre el routing
+    // aplicado y se quita el flag de sucio, igual que hacen guardar/deshacer.
+    savedRouting = JSON.parse(JSON.stringify(state));
+    dirty = false;
     // Issue #102: /routers/apply devuelve la revisión de routing.json, no la de
     // routers/. Asignarla a routersRevision convertía el siguiente save/delete
     // en un 412 espurio; la revisión de routers solo la fija /routers.
