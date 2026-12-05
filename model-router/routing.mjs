@@ -11,6 +11,7 @@
 // The export list below is the contract; behavior is unchanged.
 
 export {
+    ClientError,
     COPILOT_HOME,
     PRICE_TIERS,
     EXPENSIVE_TIERS,

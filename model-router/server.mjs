@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import {
     EFFORT_LEVELS,
     BUILTIN_SUBAGENT_TYPES,
+    ClientError,
     MODEL_POLICIES,
     applyRouterPatch,
     catalogDiagnostics,
@@ -31,6 +32,12 @@ import {
 import { renderHtml } from "./renderer/index.mjs";
 
 const MAX_BODY_BYTES = 256 * 1024;
+
+// Issue #108: raw Node/SDK errors (absolute paths, env-dependent text, stack
+// frames) must never reach the canvas JSON. Anything outside the closed set of
+// ClientError messages gets this generic reply, and only the extension log
+// channel receives the detail.
+const GENERIC_INTERNAL_ERROR = "Error interno del servidor. Revisa el registro de la extensión.";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -73,7 +80,7 @@ function readBody(req) {
         req.on("data", (chunk) => {
             size += chunk.length;
             if (size > MAX_BODY_BYTES) {
-                reject(new Error("request body too large"));
+                reject(new ClientError("request body too large"));
                 req.destroy();
                 return;
             }
@@ -88,7 +95,7 @@ function readBody(req) {
             try {
                 resolve(JSON.parse(raw));
             } catch {
-                reject(new Error("request body is not valid JSON"));
+                reject(new ClientError("request body is not valid JSON"));
             }
         });
         req.on("error", reject);
@@ -103,11 +110,13 @@ function broadcastRouting(entry, routing, revision) {
 /**
  * Boot a loopback server on an ephemeral port.
  *
- * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings } — each already
- * bound to the live session by extension.mjs.
+ * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError } —
+ * the first three already bound to the live session by extension.mjs;
+ * logError (issue #108) receives the detail of unexpected request failures
+ * that are deliberately hidden from the HTTP client.
  */
 export async function startServer(deps) {
-    const { fetchCatalog, fetchBenchmarks, applySubagentSettings } = deps;
+    const { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError } = deps;
     const entry = { server: null, url: "", clients: new Set(), token: "" };
     // Per-instance secret handed to the canvas only through the rendered HTML.
     // Mutations must echo it back, so other local processes or rebound DNS
@@ -117,7 +126,26 @@ export async function startServer(deps) {
     entry.token = token;
     let boundPort = 0;
 
-    const server = createServer(async (req, res) => {
+    /**
+     * Issue #108: unexpected failures go out as a generic 500; the full detail
+     * (message + stack) reaches only the extension channel, which is
+     * machine-local. Without an injected logger (tests, early boot) it falls
+     * back to stderr so nothing is silently swallowed.
+     */
+    function reportUnexpected(error) {
+        try {
+            if (typeof logError === "function") {
+                const pending = logError(error);
+                if (pending && typeof pending.catch === "function") pending.catch(() => {});
+                return;
+            }
+            console.error("model-router: unexpected request error:", error?.stack ?? error);
+        } catch {
+            /* logging must never break the reply */
+        }
+    }
+
+    async function handle(req, res) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
         // DNS-rebinding guard: only answer for the loopback host we bound to.
@@ -221,7 +249,13 @@ export async function startServer(deps) {
                     });
                     return;
                 }
-                sendJson(res, 400, { error: String(error?.message ?? error) });
+                // Issue #108: only curated ClientError messages reach the client.
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
             }
             return;
         }
@@ -265,7 +299,13 @@ export async function startServer(deps) {
                 broadcastRouting(entry, routing, revision);
                 sendJson(res, 200, { routing, revision, applied });
             } catch (error) {
-                sendJson(res, 400, { error: String(error?.message ?? error) });
+                // Issue #108: only curated ClientError messages reach the client.
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
             }
             return;
         }
@@ -331,6 +371,20 @@ export async function startServer(deps) {
         }
 
         sendJson(res, 404, { error: "not found" });
+    }
+
+    // Issue #108: a rejection that escapes `handle` used to crash the server
+    // through an unhandled rejection (and could leak internals). It now always
+    // replies with the sanitized generic 500.
+    const server = createServer((req, res) => {
+        handle(req, res).catch((error) => {
+            reportUnexpected(error);
+            if (res.headersSent) {
+                res.end();
+                return;
+            }
+            sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+        });
     });
 
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

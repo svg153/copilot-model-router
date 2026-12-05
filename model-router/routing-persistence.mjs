@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import {
+    ClientError,
     COPILOT_HOME,
     DEFAULT_ROUTING,
     ROUTER_NAME_RE,
@@ -109,7 +110,7 @@ async function snapshotRouters() {
 }
 
 function routerConflictError(current, routers) {
-    const error = new Error("Otra ventana guardó cambios en los routers antes que tú.");
+    const error = new ClientError("Otra ventana guardó cambios en los routers antes que tú.");
     error.status = 412;
     error.routers = routers;
     error.revision = current;
@@ -136,7 +137,7 @@ export async function saveRouter(doc, { baseRevision } = {}) {
 
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
-    if (!ROUTER_NAME_RE.test(slug)) throw new Error("Nombre de router inválido.");
+    if (!ROUTER_NAME_RE.test(slug)) throw new ClientError("Nombre de router inválido.");
     if (typeof baseRevision === "string" && baseRevision) {
         const current = await routersRevision();
         if (current !== baseRevision) throw routerConflictError(current, await loadRouters());
@@ -145,7 +146,7 @@ export async function deleteRouter(name, { baseRevision } = {}) {
     try {
         await unlink(join(ROUTERS_DIR, `${slug}.json`));
     } catch {
-        throw new Error(`No existe el router «${slug}».`);
+        throw new ClientError(`No existe el router «${slug}».`);
     }
     return { revision: await routersRevision() };
 }
@@ -154,7 +155,7 @@ export async function deleteRouter(name, { baseRevision } = {}) {
 export async function undoRouters() {
     const backup = await readRouterFiles(ROUTERS_BAK_DIR);
     const files = Object.keys(backup);
-    if (!files.length) throw new Error("No hay una versión anterior de los routers que deshacer.");
+    if (!files.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
     for (const file of files) {
         const prevRaw = backup[file];
         const target = join(ROUTERS_DIR, file);
@@ -286,12 +287,12 @@ export async function undoRouting() {
     try {
         prevRaw = await readFile(ROUTING_BAK_FILE, "utf8");
     } catch {
-        throw new Error("No hay una versión anterior que deshacer.");
+        throw new ClientError("No hay una versión anterior que deshacer.");
     }
     try {
         parseRouting(prevRaw);
     } catch {
-        throw new Error("La copia de seguridad está dañada; no se puede deshacer.");
+        throw new ClientError("La copia de seguridad está dañada; no se puede deshacer.");
     }
     let curRaw = null;
     try {

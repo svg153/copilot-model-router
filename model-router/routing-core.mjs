@@ -11,6 +11,19 @@ import { applyEnrichment } from "./enrichment.mjs";
 export const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
 
 /**
+ * Issue #108: a user-facing, closed-set error. The HTTP API (server.mjs) only
+ * echoes these messages to the canvas; any other error is unexpected and gets
+ * a generic 500 instead, with its detail logged to the extension channel.
+ * Never put secrets, filesystem paths or third-party SDK text in one.
+ */
+export class ClientError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "ClientError";
+    }
+}
+
+/**
  * Price tiers the runtime reports for GitHub-hosted models. Tiers are relative
  * token cost, not absolute prices, which is what matters for routing.
  */
@@ -674,53 +687,53 @@ export function resolveOrNull(id, models) {
  */
 export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {}) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
-        throw new Error("El router debe ser un objeto JSON.");
+        throw new ClientError("El router debe ser un objeto JSON.");
     }
     if (doc.version !== undefined && doc.version !== 1) {
-        throw new Error("El router debe tener version: 1.");
+        throw new ClientError("El router debe tener version: 1.");
     }
     const name = typeof doc.name === "string" ? doc.name.trim() : "";
     if (!ROUTER_NAME_RE.test(name)) {
-        throw new Error(
+        throw new ClientError(
             "Nombre de router inválido: 1-64 caracteres en minúsculas (letras, dígitos y guiones), empezando por letra o dígito."
         );
     }
     const switching = doc.switching === undefined ? "manual" : doc.switching;
     if (switching !== "auto" && switching !== "manual") {
-        throw new Error(`El router «${name}»: switching debe ser "auto" o "manual".`);
+        throw new ClientError(`El router «${name}»: switching debe ser "auto" o "manual".`);
     }
     if (!Array.isArray(doc.routes) || !doc.routes.length) {
-        throw new Error(`El router «${name}» necesita al menos una ruta.`);
+        throw new ClientError(`El router «${name}» necesita al menos una ruta.`);
     }
     const list = Array.isArray(models) ? models : [];
     const seen = new Set();
     const routes = doc.routes.map((route, index) => {
         if (!route || typeof route !== "object" || Array.isArray(route)) {
-            throw new Error(`El router «${name}»: la ruta #${index + 1} debe ser un objeto.`);
+            throw new ClientError(`El router «${name}»: la ruta #${index + 1} debe ser un objeto.`);
         }
         const routeName = typeof route.name === "string" ? route.name.trim() : "";
         if (!ROUTER_NAME_RE.test(routeName)) {
-            throw new Error(
+            throw new ClientError(
                 `El router «${name}»: nombre de ruta inválido en la ruta #${index + 1}; usa el mismo formato que el nombre del router.`
             );
         }
         if (seen.has(routeName)) {
-            throw new Error(`El router «${name}»: nombre de ruta duplicado «${routeName}».`);
+            throw new ClientError(`El router «${name}»: nombre de ruta duplicado «${routeName}».`);
         }
         seen.add(routeName);
         if (!Array.isArray(route.models) || !route.models.length) {
-            throw new Error(`El router «${name}»: la ruta «${routeName}» necesita al menos un modelo.`);
+            throw new ClientError(`El router «${name}»: la ruta «${routeName}» necesita al menos un modelo.`);
         }
         const modelIds = [];
         for (const raw of route.models) {
             if (typeof raw !== "string" || !raw.trim()) {
-                throw new Error(`El router «${name}»: la ruta «${routeName}» tiene un modelo vacío o no textual.`);
+                throw new ClientError(`El router «${name}»: la ruta «${routeName}» tiene un modelo vacío o no textual.`);
             }
             const id = raw.trim();
             const resolved = resolveOrNull(id, list);
             if (resolved === null) {
                 if (strictModels && list.length) {
-                    throw new Error(
+                    throw new ClientError(
                         `El router «${name}»: el modelo «${id}» de la ruta «${routeName}» no se resuelve contra el catálogo actual.`
                     );
                 }
@@ -731,13 +744,13 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
         }
         const effort = route.effort === undefined || route.effort === null ? undefined : route.effort;
         if (effort !== undefined && !EFFORT_LEVELS.includes(effort)) {
-            throw new Error(
+            throw new ClientError(
                 `El router «${name}»: effort inválido «${effort}» en la ruta «${routeName}»; usa ${EFFORT_LEVELS.join(", ")}.`
             );
         }
         const enforcement = route.enforcement === undefined ? "preferred" : route.enforcement;
         if (!MODEL_POLICIES.includes(enforcement)) {
-            throw new Error(
+            throw new ClientError(
                 `El router «${name}»: enforcement debe ser "preferred" o "required" en la ruta «${routeName}».`
             );
         }
@@ -777,7 +790,7 @@ const ROLE_ROUTE_HINTS = {
  */
 export function applyRouterPatch(router, catalog = []) {
     if (!router || typeof router !== "object" || !Array.isArray(router.routes) || !router.routes.length) {
-        throw new Error("El router no tiene rutas válidas que aplicar.");
+        throw new ClientError("El router no tiene rutas válidas que aplicar.");
     }
     const models = modelsFromCatalog(catalog);
     const roles = {};

@@ -143,6 +143,13 @@ async function startServer(session) {
         fetchCatalog: (opts) => fetchCatalog(session, opts),
         fetchBenchmarks,
         applySubagentSettings: (routing) => applySubagentSettings(session, routing),
+        // Issue #108: the detail of unexpected HTTP errors (message + stack)
+        // goes only to this machine-local extension log, never to the canvas.
+        logError: (error) =>
+            session.log(
+                `model-router: unexpected request error: ${error?.stack ?? error?.message ?? error}`,
+                { level: "error" }
+            ),
     });
 }
 
