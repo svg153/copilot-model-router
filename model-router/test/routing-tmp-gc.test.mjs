@@ -15,6 +15,13 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-tmpgc-"));
+// Issue #235: el hook de limpieza se registra inmediatamente despues de crear el
+// directorio temporal (no al final del fichero), para que se borre siempre, incluso
+// si el import del modulo o un assert intermedio lanzan.
+after(async () => {
+    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    await rm(home, { recursive: true, force: true });
+});
 process.env.COPILOT_HOME = home;
 const artifacts = join(home, "extensions", "model-router", "artifacts");
 await mkdir(artifacts, { recursive: true });
@@ -39,11 +46,6 @@ async function touch(dir, file, content = "stale") {
 async function list(dir) {
     return (await readdir(dir)).sort();
 }
-
-after(async () => {
-    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
-    await rm(home, { recursive: true, force: true });
-});
 
 test("elimina tmp huérfanos de otros PIDs ya antiguos", async () => {
     const dir = await scratchDir("orphans");
@@ -91,17 +93,22 @@ test("ignora ficheros que no siguen el esquema writeAtomic", async () => {
 test("suelo minimo: umbral 0 no recluye tmp en vuelo, si tmp pasados", async () => {
     const dir = await scratchDir("zero");
     process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
-    await touch(dir, `fresh.json.999997.${nowTs()}.0.tmp`); // en vuelo (dentro del suelo)
-    await touch(dir, `past.json.999996.${agedTs(5000)}.0.tmp`); // pasado el suelo
-    await touch(dir, `ownfresh.json.${process.pid}.${nowTs()}.0.tmp`); // propio, siempre intacto
-    const { removed } = await routing.gcOrphanedTmpFiles(dir);
-    // Solo el tmp extranjero ya envejecido cuenta; el en vuelo y el propio se conservan.
-    assert.equal(removed, 1);
-    const remaining = await list(dir);
-    assert.ok(remaining.some((n) => n.startsWith("fresh.json.")), "tmp en vuelo no debe borrarse");
-    assert.ok(remaining.some((n) => n.startsWith("ownfresh.json.")), "tmp propio no debe borrarse");
-    assert.ok(!remaining.some((n) => n.startsWith("past.json.")), "tmp pasado el suelo si se recluye");
-    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    try {
+        await touch(dir, `fresh.json.999997.${nowTs()}.0.tmp`); // en vuelo (dentro del suelo)
+        await touch(dir, `past.json.999996.${agedTs(5000)}.0.tmp`); // pasado el suelo
+        await touch(dir, `ownfresh.json.${process.pid}.${nowTs()}.0.tmp`); // propio, siempre intacto
+        const { removed } = await routing.gcOrphanedTmpFiles(dir);
+        // Solo el tmp extranjero ya envejecido cuenta; el en vuelo y el propio se conservan.
+        assert.equal(removed, 1);
+        const remaining = await list(dir);
+        assert.ok(remaining.some((n) => n.startsWith("fresh.json.")), "tmp en vuelo no debe borrarse");
+        assert.ok(remaining.some((n) => n.startsWith("ownfresh.json.")), "tmp propio no debe borrarse");
+        assert.ok(!remaining.some((n) => n.startsWith("past.json.")), "tmp pasado el suelo si se recluye");
+    } finally {
+        // Issue #235: la variable se borra tambien si un assert lanza; si no, el '0'
+        // hereda umbral cero a los tests siguientes y un fallo se vuelve cascada.
+        delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    }
 });
 
 // Issue #212: un ts futuro produce edad negativa (now - ts) y el tmp nunca
@@ -112,11 +119,14 @@ test("#212 tmp con ts futuro (mas alla del skew) se reclama", async () => {
     const dir = await scratchDir("future-orphan");
     // Umbral bajo pero respetando el floor: el huerfano futuro debe reclamarse.
     process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
-    await touch(dir, `future.json.999989.${futureTs(999_999)}.0.tmp`);
-    const { removed } = await routing.gcOrphanedTmpFiles(dir);
-    assert.equal(removed, 1, "el tmp con ts futuro debe reclamarse");
-    assert.deepEqual(await list(dir), []);
-    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    try {
+        await touch(dir, `future.json.999989.${futureTs(999_999)}.0.tmp`);
+        const { removed } = await routing.gcOrphanedTmpFiles(dir);
+        assert.equal(removed, 1, "el tmp con ts futuro debe reclamarse");
+        assert.deepEqual(await list(dir), []);
+    } finally {
+        delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    }
 });
 
 test("#212 tmp con ts futuro tambien se reclama con el umbral por defecto", async () => {
@@ -132,22 +142,28 @@ test("#212 tmp con ts futuro tambien se reclama con el umbral por defecto", asyn
 test("#212 ts futuro dentro del skew NO se toca", async () => {
     const dir = await scratchDir("future-skew");
     process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
-    // +500ms: reloj del escritor ligeramente adelantado; se conserva como en vuelo.
-    await touch(dir, `skew.json.999987.${futureTs(500)}.0.tmp`);
-    const { removed } = await routing.gcOrphanedTmpFiles(dir);
-    assert.equal(removed, 0, "un ts dentro del skew no debe reclamarse");
-    assert.equal((await list(dir)).length, 1);
-    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    try {
+        // +500ms: reloj del escritor ligeramente adelantado; se conserva como en vuelo.
+        await touch(dir, `skew.json.999987.${futureTs(500)}.0.tmp`);
+        const { removed } = await routing.gcOrphanedTmpFiles(dir);
+        assert.equal(removed, 0, "un ts dentro del skew no debe reclamarse");
+        assert.equal((await list(dir)).length, 1);
+    } finally {
+        delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    }
 });
 
 test("#212 no regresion: ts viejo normal se reclama", async () => {
     const dir = await scratchDir("future-normal");
     process.env.COPILOT_ROUTER_TMP_GC_MS = "0";
-    await touch(dir, `normal.json.999986.${agedTs(50_000)}.0.tmp`);
-    const { removed } = await routing.gcOrphanedTmpFiles(dir);
-    assert.equal(removed, 1);
-    assert.deepEqual(await list(dir), []);
-    delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    try {
+        await touch(dir, `normal.json.999986.${agedTs(50_000)}.0.tmp`);
+        const { removed } = await routing.gcOrphanedTmpFiles(dir);
+        assert.equal(removed, 1);
+        assert.deepEqual(await list(dir), []);
+    } finally {
+        delete process.env.COPILOT_ROUTER_TMP_GC_MS;
+    }
 });
 
 test("reconcileRouters (arranque) ejecuta el GC de tmp huérfanos en ROUTERS_DIR", async () => {
