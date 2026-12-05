@@ -69,7 +69,9 @@ test("no warning yields an empty string", () => {
 });
 
 test("the client's Spanish strings match the server's degradedWarning fallback", () => {
-    const server = readFileSync(join(HERE, "..", "server.mjs"), "utf8");
+    // #294: the server's degraded-warning fallback moved out of server.mjs into
+    // the persistence module it belongs to; the assertion is unchanged.
+    const server = readFileSync(join(HERE, "..", "server", "persistence.mjs"), "utf8");
     assert.ok(server.includes(ES_APPLY), "el fallback ES del servidor para applySubagentSettings debe coincidir con el del cliente");
     assert.ok(server.includes(ES_BROADCAST), "el fallback ES del servidor para broadcastRouting debe coincidir con el del cliente");
 });

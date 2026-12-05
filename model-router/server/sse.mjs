@@ -1,0 +1,155 @@
+// Server-Sent Events for the loopback server: the broadcast that pushes a
+// routing frame to every live client, the /events connect handler (token gate,
+// slot admission, heartbeat), and the SSE tuning defaults. Depends only on the
+// http primitives, never on routes/persistence, so there is no import cycle.
+
+import { sendJson, tokenMatches } from "./http.mjs";
+
+// Issue #163: SSE hardening. /events was an unauthenticated, never-ending
+// stream with no admission control and no keep-alive: any local process could
+// pin open sockets indefinitely, idle proxies could sever live streams, and an
+// EventSource dropped by the limit or a restart would reconnect instantly,
+// hammering the loopback server.
+// Defaults below; each is overridable through startServer deps (tests, future
+// tuning) without touching the no-CORS / no-store contract.
+// Issue #197: that admission control was useless while GET /events stayed
+// token-free — any loopback process could occupy all SSE slots and leave the
+// canvas with a permanent 503. The stream now demands the same per-instance
+// token as the POST mutations, carried as a ?token= query param because
+// EventSource cannot send custom headers. Unauthenticated requests are refused
+// BEFORE a slot is taken, so an attacker can no longer exhaust the pool.
+export const SSE_MAX_CONNECTIONS = 4;
+// Comment frames ("heartbeat") keep intermediaries alive; SSE clients ignore
+// lines starting with ':'.
+export const SSE_HEARTBEAT_MS = 20_000;
+// Reconnect hint emitted as an SSE `retry:` frame on a *successfully opened*
+// stream (the browser EventSource honours it): a normal drop (restart, proxy
+// blip) reconnects after a few seconds instead of instantly.
+// Issue #177: an over-limit /events reply is now a clean 503, NOT an event
+// stream. Per the EventSource spec any non-200 status is fatal — the source
+// goes CLOSED, the body is never parsed and there is no automatic reconnect —
+// so the old "429 + retry: 30000" frame was misleading: a rejected tab (bare
+// `new EventSource("/events")`, no onerror) stayed dead forever. Backoff now
+// lives entirely in the client (client-actions.mjs): exponential with a ~60s
+// cap, reset on a successful open. The server just signals "try again later".
+export const SSE_RETRY_MS = 3_000;
+
+export function broadcastRouting(entry, routing, revision, routersUndos) {
+    const data = { routing, revision: revision ?? "" };
+    // Issue #181: the routers undo-stack depth travels with every broadcast so a
+    // second tab can refresh its "Deshacer disponible: N" chip after a remote
+    // mutation. Validated like the BOOT field (renderer/index.mjs): a non-finite
+    // value is omitted, so older or unrelated frames never clobber the depth a
+    // client already knows.
+    if (Number.isFinite(routersUndos)) data.routersUndos = Math.max(0, Math.trunc(routersUndos));
+    const payload = `event: routing\ndata: ${JSON.stringify(data)}\n\n`;
+    // Issue #127: a write to a socket that died mid-broadcast must not abort the
+    // whole loop (that dropped updates for the healthy windows and, after the #120
+    // guard, degraded the user's successful save). Drop the broken client and keep
+    // pushing to the rest; the response 'error' listener added on connect handles
+    // the asynchronous broken-pipe case.
+    for (const client of entry.clients) {
+        try {
+            client.write(payload);
+        } catch {
+            entry.clients.delete(client);
+            try {
+                client.destroy?.();
+            } catch {
+                /* socket already gone */
+            }
+        }
+    }
+}
+
+/**
+ * Handles a GET /events request (the caller has already confirmed method,
+ * path and the Host guard, and left the per-request idle timer for this
+ * long-lived stream). Owns the #197 token gate, the #163 slot admission and
+ * heartbeat, and the reconnect hint. Answers 403/503 or opens the stream; the
+ * request is fully handled either way, so the caller returns immediately.
+ */
+export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatMs, sseRetryMs }) {
+    // Issue #278: SSE streams are long-lived by design; they were left
+    // out of the request idle timer above, but disarm any socket timeout
+    // defensively so this branch never inherits one.
+    req.setTimeout(0);
+    // Issue #197: SSE admission is gated on the same per-instance token
+    // the POST mutations use. EventSource cannot send custom headers, so
+    // the canvas passes it as ?token=… (client-actions.mjs); the compare
+    // reuses tokenMatches, i.e. the same constant-time hashing as the
+    // header check. This runs BEFORE the slot bookkeeping below, so an
+    // unauthenticated connection can never occupy one of the
+    // sseMaxConnections streams: without the gate any loopback process
+    // could park 4 idle sockets and leave the canvas on a permanent 503
+    // (worse still with the ~60s client backoff of #177). A non-200 is
+    // fatal to EventSource, which is fine here: a legitimate canvas
+    // always knows the token, and the client backoff covers restarts.
+    if (!tokenMatches(url.searchParams.get("token"), entry.token)) {
+        sendJson(res, 403, { error: "missing or invalid token" });
+        return;
+    }
+    // Issue #163 (1): admission control. entry.clients is the live-slot
+    // registry (broadcastRouting prunes dead entries on write failure),
+    // so its size is the authoritative concurrent-connection count.
+    if (entry.clients.size >= sseMaxConnections) {
+        // Issue #163 (1) + #177: admission control. A non-200 status is
+        // fatal to EventSource (the source goes CLOSED, the body is not
+        // parsed, no auto-reconnect), so this MUST NOT be an event
+        // stream and MUST NOT carry a `retry:` hint: the client owns
+        // the backoff (client-actions.mjs, exponential, ~60s cap). The
+        // reply is a plain 503 with no-store and no CORS headers, and
+        // leaves the already-connected clients untouched.
+        res.writeHead(503, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
+            Connection: "close",
+        });
+        res.end(`SSE connection limit reached (${sseMaxConnections}); retry later\n`);
+        return;
+    }
+    res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-store",
+        Connection: "keep-alive",
+        // Issue #163 (4): normal drops (server restart, proxy blip)
+        // reconnect after a few seconds, not instantly.
+        "X-Accel-Buffering": "no",
+    });
+    res.write(`retry: ${sseRetryMs}\n\n: connected\n\n`);
+    entry.clients.add(res);
+    // Issue #163 (3): one cleanup point for every exit path (client
+    // close, reset, write failure). It frees the slot AND clears the
+    // heartbeat, so a dead socket can never keep a timer running.
+    const dropClient = () => {
+        entry.clients.delete(res);
+        const timer = entry.heartbeats.get(res);
+        if (timer) {
+            clearInterval(timer);
+            entry.heartbeats.delete(res);
+        }
+    };
+    // Issue #163 (2): periodic comment frame keeps intermediaries warm
+    // and detects dead clients: a write that throws means the socket
+    // is gone, so the slot is released immediately instead of waiting
+    // for the next broadcast to notice.
+    const heartbeat = setInterval(() => {
+        if (!entry.clients.has(res) || res.writableEnded) {
+            dropClient();
+            return;
+        }
+        try {
+            res.write(": ping\n\n");
+        } catch {
+            dropClient();
+        }
+    }, sseHeartbeatMs);
+    // Do not keep the process alive for the keep-alive alone.
+    heartbeat.unref?.();
+    entry.heartbeats.set(res, heartbeat);
+    req.on("close", dropClient);
+    // Issue #127: without an 'error' listener, a write to a socket that
+    // closed asynchronously emits an unhandled 'error' event that can crash
+    // the whole extension process. Unregister the dead client instead.
+    res.on("error", dropClient);
+}

@@ -1,0 +1,346 @@
+// HTTP routing for the loopback server: the request handler that dispatches
+// every GET/POST endpoint to its response (health/index, routing save/reset/
+// undo, routers save/delete/undo/apply, catalog, data, defaults, vendor) and
+// delegates the SSE /events stream to sse.mjs. It receives all live state and
+// injected dependencies through a context object built by the entry point, so
+// the same handler can be exercised in tests without the Copilot SDK runtime.
+
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+    EFFORT_LEVELS,
+    BUILTIN_SUBAGENT_TYPES,
+    ClientError,
+    MODEL_POLICIES,
+    applyRouterPatch,
+    catalogDiagnostics,
+    defaultsRouting,
+    deleteRouter,
+    loadRouting,
+    loadRouters,
+    resetRouting,
+    routersRevision,
+    routersUndoDepth,
+    routingRevision,
+    saveRouter,
+    saveRouting,
+    undoRouting,
+    undoRouters,
+} from "../routing.mjs";
+import { renderHtml } from "../renderer/index.mjs";
+import {
+    GENERIC_INTERNAL_ERROR,
+    REQUEST_TIMEOUT_ERROR,
+    REQUEST_TIMED_OUT,
+    readBody,
+    sendJson,
+    tokenMatches,
+} from "./http.mjs";
+import { connect } from "./sse.mjs";
+
+/**
+ * Builds the per-request handler.
+ *
+ * ctx: {
+ *   entry            — live registry ({ server,url,clients,token,heartbeats,boundPort })
+ *   fetchCatalog, fetchBenchmarks — already bound to the live session
+ *   reportUnexpected — #108 machine-local logger for unexpected failures
+ *   notifyAfterPersist, withDegraded, broadcastRoutersDepth — from createPersistence
+ *   requestTimeoutMs — #278 idle per-request timer (SSE exempt)
+ *   sseMaxConnections, sseHeartbeatMs, sseRetryMs — #163/#197 SSE tuning
+ *   vendorDir        — absolute path to the bundled third-party assets
+ * }
+ */
+export function createRequestHandler(ctx) {
+    const {
+        entry,
+        fetchCatalog,
+        fetchBenchmarks,
+        reportUnexpected,
+        notifyAfterPersist,
+        withDegraded,
+        broadcastRoutersDepth,
+        requestTimeoutMs,
+        sseMaxConnections,
+        sseHeartbeatMs,
+        sseRetryMs,
+        vendorDir,
+    } = ctx;
+
+    return async function handle(req, res) {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+
+        // Issue #278: anti slow-client. Arm a per-request idle timer on the
+        // socket. req.setTimeout fires when no bytes move for requestTimeoutMs,
+        // which covers both a client that stalls while streaming the body and a
+        // handler blocked on disk I/O. Issue #291: the timer is idle-only — Node
+        // re-arms it on every inbound byte, so it measures the longest GAP between
+        // bytes, not the total request duration. A slow-drip client (a few bytes
+        // every interval smaller than requestTimeoutMs) therefore never trips the
+        // 408 even if the whole body takes much longer than requestTimeoutMs to
+        // arrive; that is intentional, fixed by test in request-timeout.test.mjs.
+        // We answer with a sanitized 408 (no-store,
+        // via sendJson) and destroy the socket so nothing keeps a handler or slot
+        // alive. SSE /events is long-lived by design: it is exempt (the timer is
+        // disarmed immediately in its branch below), leaving the #163 heartbeat
+        // and slot limits to govern it. Once the response finishes the timer is
+        // cleared so it can never sever a healthy keep-alive connection.
+        const isSse = req.method === "GET" && url.pathname === "/events";
+        if (!isSse && requestTimeoutMs > 0) {
+            req.setTimeout(requestTimeoutMs, () => {
+                req[REQUEST_TIMED_OUT] = true;
+                if (!res.headersSent) {
+                    sendJson(res, 408, { error: REQUEST_TIMEOUT_ERROR });
+                }
+                req.destroy();
+            });
+            res.on("finish", () => req.setTimeout(0));
+        }
+
+        // DNS-rebinding guard: only answer for the loopback host we bound to.
+        const host = req.headers.host ?? "";
+        if (entry.boundPort && host !== `127.0.0.1:${entry.boundPort}`) {
+            sendJson(res, 403, { error: "unexpected Host" });
+            return;
+        }
+
+        if (req.method === "POST" && !tokenMatches(req.headers["x-router-token"], entry.token)) {
+            sendJson(res, 403, { error: "missing or invalid X-Router-Token" });
+            return;
+        }
+
+        if (isSse) {
+            connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatMs, sseRetryMs });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routing") {
+            sendJson(res, 200, { routing: await loadRouting(), revision: await routingRevision() });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/defaults") {
+            sendJson(res, 200, { routing: await defaultsRouting() });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/catalog") {
+            const routing = await loadRouting();
+            const catalog = await fetchCatalog({
+                refresh: url.searchParams.get("refresh") === "1",
+                providerLabels: routing.providerLabels,
+            });
+            sendJson(res, 200, { catalog, diagnostics: withDegraded(catalogDiagnostics(routing, catalog)) });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/data") {
+            sendJson(
+                res,
+                200,
+                await fetchBenchmarks({ refresh: url.searchParams.get("refresh") === "1" })
+            );
+            return;
+        }
+
+        // Routers endpoints (issue #68). POSTs are already token-guarded by
+        // the check above; save/delete/undo carry the same optimistic
+        // concurrency as routing.json, via routersRevision.
+        if (req.method === "POST" && url.pathname.startsWith("/routers/")) {
+            try {
+                const body = await readBody(req);
+                let result;
+                if (url.pathname === "/routers/save") {
+                    result = await saveRouter(body, { baseRevision: body.baseRevision, originalName: body.originalName });
+                } else if (url.pathname === "/routers/delete") {
+                    result = await deleteRouter(body?.name, { baseRevision: body.baseRevision });
+                } else if (url.pathname === "/routers/undo") {
+                    result = await undoRouters();
+                } else if (url.pathname === "/routers/apply") {
+                    const all = await loadRouters();
+                    const wanted = typeof body?.name === "string" ? body.name.trim() : "";
+                    const router = wanted ? all.find((r) => r.name === wanted) : all[0];
+                    if (!router) {
+                        sendJson(res, 400, { error: wanted ? `No existe el router «${wanted}».` : "No hay routers que aplicar." });
+                        return;
+                    }
+                    const catalog = await fetchCatalog({ refresh: true });
+                    const { patch, unresolved, matched } = applyRouterPatch(router, catalog?.providers ?? catalog);
+                    const routing = await saveRouting(patch);
+                    const revision = await routingRevision();
+                    // Issue #120: routing.json already changed, so a subagent-settings
+                    // or broadcast failure degrades to a 200 carrying the new revision.
+                    const { applied, warning, warningCode } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
+                    result = { routing, revision, applied, unresolved, matched };
+                    if (warning) {
+                        result.warning = warning;
+                        if (warningCode) result.warningCode = warningCode;
+                    }
+                } else {
+                    sendJson(res, 404, { error: "not found" });
+                    return;
+                }
+                // Issue #181: save/rename/delete/undo already carry the new depth in
+                // `result.undos`; push it over SSE so other tabs sync their undo chip.
+                // /routers/apply changed routing.json and already broadcast it through
+                // notifyAfterPersist, so it is skipped here to avoid a duplicate frame.
+                if (url.pathname !== "/routers/apply") {
+                    await broadcastRoutersDepth(result?.undos);
+                }
+                sendJson(res, 200, result);
+            } catch (error) {
+                if (error && typeof error === "object" && error.status === 412) {
+                    sendJson(res, 412, {
+                        error: String(error?.message ?? error),
+                        conflict: true,
+                        routers: error.routers ?? [],
+                        revision: error.revision ?? "",
+                    });
+                    return;
+                }
+                // Issue #108: only curated ClientError messages reach the client.
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+            }
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers") {
+            // `undos` is the depth of the snapshot stack: how many times /routers/undo
+            // can still walk the history back (issue #166).
+            sendJson(res, 200, {
+                routers: await loadRouters(),
+                revision: await routersRevision(),
+                undos: await routersUndoDepth(),
+            });
+            return;
+        }
+
+        if (
+            req.method === "POST" &&
+            (url.pathname === "/routing" || url.pathname === "/reset" || url.pathname === "/undo")
+        ) {
+            try {
+                const body = url.pathname === "/undo" ? {} : await readBody(req);
+                // Optimistic concurrency: a canvas that knew the file when it
+                // opened sends that fingerprint back. If the disk moved on
+                // (another window saved), refuse instead of overwriting blind.
+                // Issue #182: this check is only fully reliable against writers in
+                // THIS process; each canvas instance runs its own loopback server
+                // over the same artifacts directory, so concurrent cross-process
+                // writes inside the read-then-write window are best-effort, not
+                // guaranteed (documented limitation, see routing-persistence.mjs).
+                const baseRevision = typeof body?.baseRevision === "string" ? body.baseRevision : "";
+                if (baseRevision) {
+                    const current = await routingRevision();
+                    if (current !== baseRevision) {
+                        sendJson(res, 412, {
+                            error: "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).",
+                            conflict: true,
+                            routing: await loadRouting(),
+                            revision: current,
+                        });
+                        return;
+                    }
+                }
+                let routing;
+                if (url.pathname === "/undo") {
+                    routing = await undoRouting();
+                } else if (url.pathname === "/reset") {
+                    routing = await resetRouting();
+                } else {
+                    const { baseRevision: _base, ...patch } = body;
+                    routing = await saveRouting(patch);
+                }
+                // Issue #120: the write already landed on disk. Compute the new
+                // revision, then run the notification steps; a subagent-settings
+                // or broadcast failure degrades to a 200 that still carries the
+                // fresh revision, so the canvas never retries against a stale one.
+                const revision = await routingRevision();
+                const { applied, warning, warningCode } = await notifyAfterPersist({ endpoint: url.pathname, routing, revision });
+                const payload = { routing, revision, applied };
+                if (warning) {
+                    payload.warning = warning;
+                    if (warningCode) payload.warningCode = warningCode;
+                }
+                sendJson(res, 200, payload);
+            } catch (error) {
+                // Issue #108: only curated ClientError messages reach the client.
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+            }
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
+            const name = url.pathname.slice("/vendor/".length);
+            // Basename only, .js only: never let a request walk out of vendor/.
+            if (!/^[A-Za-z0-9._-]+\.js$/.test(name) || name.includes("..")) {
+                sendJson(res, 404, { error: "not found" });
+                return;
+            }
+            try {
+                const source = await readFile(join(vendorDir, name));
+                // Deliberate exception to the no-store rule (issue #107):
+                // immutable third-party bundle, contains no routing data.
+                res.writeHead(200, {
+                    "Content-Type": "text/javascript; charset=utf-8",
+                    "Cache-Control": "public, max-age=86400",
+                });
+                res.end(source);
+            } catch {
+                sendJson(res, 404, { error: `${name} is not bundled` });
+            }
+            return;
+        }
+
+        if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+            const routing = await loadRouting();
+            const catalog = await fetchCatalog({ providerLabels: routing.providerLabels });
+            const benchmarks = await fetchBenchmarks();
+            res.writeHead(200, {
+                "Content-Type": "text/html; charset=utf-8",
+                // The page embeds the per-instance router token: caching it
+                // would outlive the server that minted it (issue #107).
+                "Cache-Control": "no-store",
+                // frame-ancestors 'none': an external page that guesses the
+                // ephemeral loopback port must not iframe the canvas and drive
+                // it with the BOOT.routerToken it can read there. The inline
+                // allowances cover exactly what renderHtml emits (inline module
+                // scripts + <style>); everything else stays same-origin.
+                "Content-Security-Policy":
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+                    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+                    "font-src 'self' data:; connect-src 'self'; worker-src blob: 'self'; " +
+                    "object-src 'none'; frame-ancestors 'none'",
+            });
+            res.end(
+                renderHtml({
+                    routing,
+                    catalog,
+                    catalogDiagnostics: withDegraded(catalogDiagnostics(routing, catalog)),
+                    benchmarks,
+                    effortLevels: EFFORT_LEVELS,
+                    subagentTypes: BUILTIN_SUBAGENT_TYPES,
+                    modelPolicies: MODEL_POLICIES,
+                    routerToken: entry.token,
+                    routingRevision: await routingRevision(),
+                    routers: await loadRouters(),
+                    routersRevision: await routersRevision(),
+                    routersUndos: await routersUndoDepth(),
+                })
+            );
+            return;
+        }
+
+        sendJson(res, 404, { error: "not found" });
+    };
+}
