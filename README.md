@@ -566,7 +566,7 @@ Sus protecciones:
   never parsed and there is no automatic reconnect), so a rejected tab opened with
   a bare `new EventSource("/events")` (no token, no *backoff*) stayed **dead forever**. Now the server only
   signals "try again later" with the 503, and the backoff lives in the client
-  (`client-sse.mjs): exponential retries (1s, 2s, 4s… capped at ~60s) that
+  (`client-sse.mjs`): exponential retries (1s, 2s, 4s… capped at ~60s) that
   reset after a successful open. On a normal connection the stream still opens
   with `retry: 3000` (a calm reconnect after a restart or proxy blip). Each stream
   sends a `: ping` heartbeat comment every ~20 s (ignored by SSE clients; keeps
