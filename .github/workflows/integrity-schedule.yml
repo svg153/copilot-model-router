@@ -1,0 +1,70 @@
+name: Daily release integrity
+
+# Security finding R12-1: since PR #270 the post-push integrity gate in
+# release.yml is scoped to the version that run bumped (--scope-to), so
+# foreign drift (orphan tags, tags moved onto the wrong tree, a bump commit
+# missing its tag/CHANGELOG section) no longer turns any CI red on its own —
+# tag pushes do not trigger test.yml (triggers: push:[main], pull_request) and
+# chore(release)/docs commits carry [skip ci]. This scheduled job restores
+# visibility of that gate by running the FULL unscoped check on `main` every
+# day, independent of any push or PR.
+#
+# Read-only by design: it checks out `main` with the full history and all tags
+# and runs scripts/check-release-integrity.mjs WITHOUT --scope-to, exactly the
+# unscoped mode that release.yml's release-integrity-postpush job falls back to
+# when a release produced no version. On drift it fails the run and emits
+# ::error:: annotations so the anomalies surface in the Actions UI, not only in
+# the raw log. It never writes, commits, pushes, or opens a PR.
+
+on:
+  schedule:
+    # Daily at 06:37 UTC. Off-round minute avoids the top-of-hour runner queue
+    # spike (same convention as refresh-data.yml).
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Scheduled integrity runs must not cancel each other mid-check; let a
+  # running inspection finish so its result is recorded.
+  group: integrity-schedule
+  cancel-in-progress: false
+
+jobs:
+  full-integrity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Always inspect production `main`, never the ref a manual run was
+          # dispatched from. Full depth + tags are required: the gate walks
+          # every historical bump commit and verifies each tag is reachable
+          # from HEAD (issue #248).
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v7
+        with:
+          # Aligned with the primary test/release version (22); the script
+          # inspects repo text and git refs only, not the runtime.
+          node-version: "22"
+
+      - name: Check full release integrity on main (issue #271)
+        shell: bash
+        run: |
+          # No --scope-to: any drift in any release version is a finding, so a
+          # scheduled run going red is the signal that external drift slipped in
+          # since the last scoped release gate.
+          out="$(node scripts/check-release-integrity.mjs 2>&1)"
+          code=$?
+          printf '%s\n' "$out"
+          if [ "$code" -ne 0 ]; then
+            # One ::error:: annotation per reported anomaly (script prints each
+            # finding as an indented "  - v..." line) so they render in the UI.
+            printf '%s\n' "$out" | grep '^  - ' | sed 's/^  - /::error::release integrity drift: /'
+            echo "::error::full release integrity check failed on main (issue #271) — inspect orphan/misplaced tags and missing tag or CHANGELOG sections."
+            exit 1
+          fi
