@@ -13,6 +13,7 @@ const {
     ROUTING_FILE,
     catalogDiagnostics,
     loadRouting,
+    normalizeRoutingModels,
     resolveModelId,
     saveRouting,
     setDefaultCatalogLoader,
@@ -20,6 +21,7 @@ const {
 
 const PROVIDER = "c086edfb-7e83-4b80-a34e-3fd2b0c988bf";
 const CANONICAL = `${PROVIDER}/qwen3.8-flash`;
+const GLM = `${PROVIDER}/glm5.3-flash`;
 
 /** A single-provider catalog: bare basenames are unique inside it. */
 const providerCatalog = () => [
@@ -30,6 +32,22 @@ const providerCatalog = () => [
             { id: CANONICAL },
             { id: `${PROVIDER}/glm5.3-flash` },
             { id: "copilot-model" },
+        ],
+    },
+];
+
+/**
+ * Issue #80 catalog: one model declares a restricted `effortOptions` list and
+ * another declares none, so effort healing can be told apart from the global
+ * allowlist fallback.
+ */
+const effortCatalog = () => [
+    {
+        id: PROVIDER,
+        label: "BYOK provider",
+        models: [
+            { id: CANONICAL, effortOptions: ["low", "medium"] },
+            { id: GLM },
         ],
     },
 ];
@@ -126,6 +144,59 @@ test("saveRouting does nothing to ids when no catalog is available", async () =>
     await withCatalog([{ id: "empty", models: [] }], async () => {
         const routing = await saveRouting({ roles: { execute: { model: "qwen3.8-flash" } } });
         assert.equal(routing.roles.execute.model, "qwen3.8-flash");
+    });
+});
+
+// Issue #80 — the reasoning-effort pin is healed server-side the same way the
+// model pin is: a value the pinned model cannot honor never persists.
+test("normalizeRoutingModels keeps an effort the pinned model can honor", () => {
+    const models = effortCatalog().flatMap((group) => group.models);
+    const next = normalizeRoutingModels({
+        roles: { plan: { model: CANONICAL, effort: "medium" } },
+        subagents: { agents: { explore: { model: GLM, effortLevel: "high" } } },
+    }, models);
+    // CANONICAL declares low/medium, so medium survives. GLM declares no
+    // effortOptions, so the global allowlist applies and high survives.
+    assert.equal(next.roles.plan.effort, "medium");
+    assert.equal(next.subagents.agents.explore.effortLevel, "high");
+});
+
+test("normalizeRoutingModels drops an effort the pinned model cannot honor", () => {
+    const models = effortCatalog().flatMap((group) => group.models);
+    const next = normalizeRoutingModels({
+        roles: { plan: { model: CANONICAL, effort: "high" } },
+        subagents: { agents: { explore: { model: CANONICAL, effortLevel: "max" } } },
+    }, models);
+    // high/max are outside CANONICAL's low/medium, so both pins are removed.
+    assert.equal("effort" in next.roles.plan, false);
+    assert.equal("effortLevel" in next.subagents.agents.explore, false);
+    // The rest of each entry is untouched.
+    assert.equal(next.roles.plan.model, CANONICAL);
+    assert.equal(next.subagents.agents.explore.model, CANONICAL);
+});
+
+test("normalizeRoutingModels drops a malformed effort but is a no-op without a catalog", () => {
+    const models = effortCatalog().flatMap((group) => group.models);
+    const routing = { roles: { plan: { model: CANONICAL, effort: "ultra" } } };
+    assert.equal("effort" in normalizeRoutingModels(routing, models).roles.plan, false);
+    // An empty catalog makes normalization a strict no-op, matching the model-id
+    // behavior: an unvalidated effort is left exactly as persisted.
+    assert.equal(normalizeRoutingModels(routing, []).roles.plan.effort, "ultra");
+});
+
+test("saveRouting persists a compatible effort pin and drops an incompatible one", async () => {
+    await withCatalog(effortCatalog(), async () => {
+        await saveRouting({
+            roles: {
+                plan: { model: CANONICAL, effort: "medium" },   // declared → kept
+                execute: { model: CANONICAL, effort: "high" },  // not declared → dropped
+                verify: { model: GLM, effort: "high" },         // no effortOptions → allowlist → kept
+            },
+        });
+        const onDisk = JSON.parse(await readFile(ROUTING_FILE, "utf8"));
+        assert.equal(onDisk.roles.plan.effort, "medium");
+        assert.equal("effort" in onDisk.roles.execute, false);
+        assert.equal(onDisk.roles.verify.effort, "high");
     });
 });
 

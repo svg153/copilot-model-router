@@ -213,10 +213,25 @@ export function resolveModelId(id, models) {
 }
 
 /**
+ * Effort levels a pinned model can actually use. Mirrors the canvas rule:
+ * the model's own `effortOptions` when it declares a non-empty list, otherwise
+ * the global allowlist. Used to heal a pinned effort exactly the way a pinned
+ * model id is healed, so an effort the model cannot honor never persists.
+ */
+function effortOptionsForModel(modelId, models) {
+    const model = (Array.isArray(models) ? models : []).find((entry) => entry?.id === modelId);
+    if (model && Array.isArray(model.effortOptions) && model.effortOptions.length) {
+        return model.effortOptions;
+    }
+    return EFFORT_LEVELS;
+}
+
+/**
  * Shallow copy of `routing` with every pinned model id — each role's and each
- * subagent entry's `model` and every `fallback[]` id — resolved against `models`.
- * An empty catalog makes this a strict no-op, so behavior without a live model
- * list is unchanged. Fallback arrays keep their order and their duplicates.
+ * subagent entry's `model` and every `fallback[]` id — resolved against `models`,
+ * and every pinned effort healed against the model it belongs to. An empty
+ * catalog makes this a strict no-op, so behavior without a live model list is
+ * unchanged. Fallback arrays keep their order and their duplicates.
  */
 export function normalizeRoutingModels(routing, models) {
     const list = Array.isArray(models) ? models : [];
@@ -227,6 +242,15 @@ export function normalizeRoutingModels(routing, models) {
         const out = { ...entry };
         if ("model" in out) out.model = resolveModelId(out.model, list);
         if (Array.isArray(out.fallback)) out.fallback = out.fallback.map((id) => resolveModelId(id, list));
+        // Heal the reasoning-effort pin the same way the model pin is healed: a
+        // value the resolved model cannot honor is dropped so it never round-trips.
+        // Workflow roles carry `effort`; subagent entries carry `effortLevel`.
+        for (const field of ["effort", "effortLevel"]) {
+            if (field in out &&
+                (typeof out[field] !== "string" || !effortOptionsForModel(out.model, list).includes(out[field]))) {
+                delete out[field];
+            }
+        }
         return out;
     };
 
