@@ -4227,6 +4227,46 @@ function sseUrl() {
   return "/events?token=" + encodeURIComponent(ROUTER_TOKEN || "");
 }
 
+// Issue #214: tras reiniciar el servidor, BOOT.routerToken queda rancio y
+// /events responde 403: cada reconexion del backoff de #177 vuelve a un CLOSED
+// fatal y el cliente reintenta con el mismo token viejo para siempre, con la UI
+// obsoleta y sin avisar. Tras SSE_GIVE_UP_AFTER_FAILURES rechazos consecutivos
+// sin ninguna apertura correcta, el cliente se rinde y muestra un banner unico
+// con la misma guia del path fetch (friendlyError 401/403): reabrir el panel.
+// El token nunca aparece en el aviso. Una apertura correcta (o el regreso desde
+// bfcache) oculta el banner y rearma el contador, asi que no hay bucle de aviso
+// ni de reconexion infinito.
+var SSE_GIVE_UP_AFTER_FAILURES = 5;
+var sseStaleBannerShown = false;
+
+function sseStaleTokenText() {
+  return L("La conexion en vivo del panel se perdio tras varios reintentos. ",
+           "The panel's live connection was lost after several retries. ") +
+         friendlyError({ status: 403 });
+}
+
+function sseShowStaleBanner() {
+  if (sseStaleBannerShown) return;
+  if (typeof document === "undefined") return;
+  sseStaleBannerShown = true;
+  var banner = document.createElement("div");
+  banner.id = "sseStaleBanner";
+  banner.className = "banner";
+  banner.setAttribute("role", "alert");
+  banner.textContent = sseStaleTokenText();
+  var status = document.getElementById("status");
+  var host = status && status.parentNode ? status.parentNode : document.body;
+  if (host) host.append(banner);
+}
+
+function sseHideStaleBanner() {
+  if (!sseStaleBannerShown) return;
+  sseStaleBannerShown = false;
+  if (typeof document === "undefined") return;
+  var banner = document.getElementById("sseStaleBanner");
+  if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
+}
+
 (function connectEvents() {
   var sseAttempt = 0;
   var sseTimer = null;
@@ -4234,7 +4274,15 @@ function sseUrl() {
   var sseStopped = false;
   function scheduleReconnect() {
     if (sseTimer) clearTimeout(sseTimer);
+    sseTimer = null;
     sseAttempt = sseAttempt + 1;
+    // Issue #214: rechazos consecutivos sin abrir = token rancio (servidor
+    // reiniciado). Dejar de marcar el numero y avisar una sola vez.
+    if (sseAttempt >= SSE_GIVE_UP_AFTER_FAILURES) {
+      sseStopped = true;
+      sseShowStaleBanner();
+      return;
+    }
     sseTimer = setTimeout(open, sseReconnectDelayMs(sseAttempt));
   }
   // Issue #194: el backoff de #177 deja un setTimeout pendiente que sobrevivía
@@ -4259,8 +4307,9 @@ function sseUrl() {
       return; /* SSE unsupported: the page still works, just not live */
     }
     sseSource = events;
-    // Apertura correcta: el stream esta vivo, se resetea el backoff.
-    events.onopen = function () { sseAttempt = 0; };
+    // Apertura correcta: el stream esta vivo, se resetea el backoff y, si el
+    // aviso de token rancio estaba visible, ya no procede (issue #214).
+    events.onopen = function () { sseAttempt = 0; sseHideStaleBanner(); };
     events.addEventListener("routing", function (event) {
       sseAttempt = 0;
       if (dirty) return;
@@ -4307,6 +4356,7 @@ function sseUrl() {
     if (!event || !event.persisted) return;
     sseStopped = false;
     sseAttempt = 0;
+    sseHideStaleBanner();
     open();
   });
 })();
