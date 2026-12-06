@@ -59,7 +59,7 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             node scripts/build-data.mjs --verify
-            node --test model-router/test/*.test.mjs
+            node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
             # NEXT is assigned first and exported separately on purpose:
             # `export NEXT=$(...)` would report export's status (0) and mask a
             # version-validation failure from set -e; a bare assignment

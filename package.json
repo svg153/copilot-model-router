@@ -19,7 +19,7 @@
     "goldens:check": "node scripts/update-goldens.mjs --check",
     "test": "node --test model-router/test/",
     "e2e": "node scripts/e2e.mjs",
-    "e2e:renderer": "node --test model-router/test/renderer-flows/"
+    "e2e:renderer": "node --test model-router/test/renderer-flows/routers.test.mjs model-router/test/renderer-flows/core.test.mjs model-router/test/renderer-flows/sse-broadcast.test.mjs model-router/test/renderer-flows/sse-lifecycle.test.mjs model-router/test/renderer-flows/sse-stale-token.test.mjs model-router/test/renderer-flows/sse-banner-dom.test.mjs"
   },
   "devDependencies": {
     "eslint": "^10.16.0"
