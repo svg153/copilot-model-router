@@ -171,6 +171,27 @@ jobs:
         shell: bash
         run: node scripts/check-coverage.mjs
 
+      - name: Surface coverage-leg degradation as a warning (#425)
+        # #425: the job is deliberately non-blocking (job-level
+        # continue-on-error: true), so a failure here used to be only visible
+        # by digging through logs. When any earlier step fails, emit a visible
+        # ::warning:: annotation and a Step Summary entry with a link to the
+        # run. This step never fails itself: CI stays green either way.
+        if: failure()
+        shell: bash
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          echo "::warning::The informational Node 26 coverage leg (coverage-node-info) failed. CI stays green by design (job-level continue-on-error), but the newest-runtime coverage drift signal is degraded until this run is investigated: ${RUN_URL}"
+          {
+            echo "### ⚠️ Node 26 coverage leg degraded (#425)"
+            echo ""
+            echo "The informational \`coverage-node-info\` job (Node 26 coverage) failed."
+            echo "CI remains green by design (\`continue-on-error: true\`), but the"
+            echo "newest-runtime coverage drift signal is degraded until investigated."
+            echo ""
+            echo "Run: ${RUN_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release-integrity:
     # Issue #195: fail when a `chore(release): vX.Y.Z` commit has no matching
     # `vX.Y.Z` tag or no `## [X.Y.Z]` CHANGELOG section (a "phantom release"
