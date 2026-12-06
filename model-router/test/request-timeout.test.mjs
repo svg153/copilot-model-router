@@ -280,9 +280,12 @@ function slowDripClient(entry, { body, gapMs, pieceCount }) {
 }
 
 test("a slow-drip body under the idle threshold completes with 200 and never gets a 408", async () => {
-    // Idle budget of 300ms; we drip with 120ms gaps so no single gap goes quiet
-    // long enough to trip the timer, yet the whole body lands well past 300ms.
-    const requestTimeoutMs = 300;
+    // Idle budget of 600ms; we drip with 120ms gaps so no single gap goes quiet
+    // long enough to trip the timer, yet the whole body lands well past the budget.
+    // The budget is deliberately generous (600ms vs 120ms gaps): under coverage
+    // instrumentation the event loop slows down and tight margins flaked a 408
+    // on loaded CI runners (seen 2026-12 with the #403 coverage gate).
+    const requestTimeoutMs = 600;
     const gapMs = 120;
     const pieceCount = 6;
     const entry = await boot({ requestTimeoutMs });

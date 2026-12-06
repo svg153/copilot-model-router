@@ -14,9 +14,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
-/** Documented coverage floors (percent). Measured 90.69 / 86.93 / 85.28 on
- *  Node 26 (2026-12, #403); the floors keep a ~2-3 point margin so a different
- *  Node minor in CI (pinned to Node 22) cannot flap the gate. */
+/** Documented coverage floors (percent). Measured 95.32 / 90.43 / 92.42 on
+ *  Node 22 and 90.67 / 86.93 / 85.28 on Node 26 (2026-12, #403); the floors
+ *  keep a ~2-5 point margin against the lower of the two so a different
+ *  Node minor in CI cannot flap the gate. */
 const THRESHOLDS = { lines: 88, branches: 84, functions: 82 };
 
 function parseArgs(argv) {
@@ -40,7 +41,10 @@ const floors = parseArgs(process.argv.slice(2));
 
 const child = spawn(
   process.execPath,
-  ["--test", "--experimental-test-coverage", "model-router/test/"],
+  // Node >= 21 expands this glob itself; passing the bare directory instead
+  // makes Node 22 treat it as an entry module (MODULE_NOT_FOUND) when
+  // combined with --experimental-test-coverage.
+  ["--test", "--experimental-test-coverage", "model-router/test/**/*.test.mjs"],
   { cwd: resolve(dirname(fileURLToPath(import.meta.url)), ".."), stdio: ["ignore", "pipe", "pipe"] },
 );
 
@@ -55,7 +59,7 @@ child.on("close", (code) => {
     process.exit(code || 1);
   }
   // The summary line looks like:
-  //   all files                     |  90.69 |    86.93 |   85.28 |
+  //   all files                     |  95.32 |    90.43 |   92.42 |
   // Prefixed with "#" (TAP, Node 20/22) or "ℹ" (spec-style, newer Node).
   const match = output.match(/all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/);
   if (!match) {
