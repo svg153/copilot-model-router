@@ -131,17 +131,17 @@ jobs:
         shell: bash
         run: npm run e2e
 
-      - name: Test coverage summary (informational, #374)
-        # Runs the unit suite with --experimental-test-coverage and prints the
-        # per-file summary. Purely informational: `continue-on-error` keeps a
-        # coverage regression (or a Node flag change) from ever turning the PR
-        # red — the real gate is the suite itself above. Pinned to one matrix
-        # leg (ubuntu + Node 22, like the other text-artifact gates) so the
+      - name: Coverage regression gate (documented floors, #403)
+        # #374 introduced the informational coverage summary; #403 turns it into
+        # a gate: scripts/check-coverage.mjs runs the same unit suite with
+        # --experimental-test-coverage and fails when the "all files" summary
+        # drops below the documented floors (lines 88 / branches 84 /
+        # functions 82 — see docs/testing-ci.md section 4). Still pinned to one
+        # matrix leg (ubuntu + Node 22, like the other single-leg gates) so the
         # coverage rerun does not quadruple the job cost.
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         shell: bash
-        continue-on-error: true
-        run: npm run test:coverage
+        run: npm run test:coverage:check
 
       - name: Renderer e2e (CLIENT_ROUTERS vs real server, #147)
         # Mounts the canvas client module in a vm sandbox and drives the nine
