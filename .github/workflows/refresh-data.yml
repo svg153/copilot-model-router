@@ -115,3 +115,4 @@ jobs:
           node scripts/check-links.mjs
           npm run goldens:check
           node scripts/check-release-integrity.mjs
+          node scripts/test-packaging.mjs
