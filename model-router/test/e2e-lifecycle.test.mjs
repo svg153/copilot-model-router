@@ -9,10 +9,14 @@
 //      style) en /routing y /routers/save, y que una revisión fresca sí pasa.
 //   3. GET /catalog filtrable por proveedor sin fugas entre proveedores.
 //
+// Issue #387 añade dos flujos más sobre el mismo servidor real: apply parcial
+// con modelos no resueltos y el ciclo de vida de routers en disco
+// (guardar → borrar → undo → reinicio).
+//
 // Everything runs in a throwaway COPILOT_HOME that is removed on exit; the user's
 // real files are never touched and no secret is logged.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
@@ -260,6 +264,89 @@ test("catálogo filtrado por proveedor sin fugas entre proveedores (#264)", asyn
     // Invariante: el payload del catálogo nunca filtra el token de la instancia.
     const text = JSON.stringify(out.json);
     assert.ok(!text.includes(entry.token), "el catálogo no hace eco del token");
+});
+
+test("apply con modelos no resueltos devuelve 200 + unresolved y no pisa el pin del rol (#387)", async () => {
+    // Pin distinguible previo, para comprobar que la ruta no resuelta no lo toca.
+    const pinned = await post("routing", { roles: { plan: { model: "custom/strong", effort: "low" } } });
+    assert.equal(pinned.res.status, 200, `routing pin previo: ${JSON.stringify(pinned.json)}`);
+
+    // Router con una ruta de plan cuyo modelo (id pelado, sin prefijo) el
+    // catálogo vivo no confirma y una ruta de execute que sí resuelve: el apply
+    // debe ser parcial. Se siembra en disco a propósito — el guardado estricto
+    // rechazaría ids desconocidos; la carga los conserva como los guardó el
+    // catálogo de entonces (normalizeRouterDoc, strictModels=false en load).
+    await mkdir(routing.ROUTERS_DIR, { recursive: true });
+    const partialDoc = {
+        version: 1,
+        name: "lifecycle-partial",
+        switching: "manual",
+        routes: [
+            { name: "deep-design", models: ["ghost-model"], effort: "high" },
+            { name: "quick-edit", models: ["custom/flash"] },
+        ],
+    };
+    await writeFile(join(routing.ROUTERS_DIR, "lifecycle-partial.json"), JSON.stringify(partialDoc, null, 2));
+
+    const applied = await post("routers/apply", { name: "lifecycle-partial" });
+    assert.equal(applied.res.status, 200, `apply parcial: ${JSON.stringify(applied.json)}`);
+    assert.ok(applied.json.unresolved.includes("ghost-model"), "el modelo no confirmado se reporta en unresolved");
+    assert.ok(applied.json.matched?.execute, "la ruta resuelta sí matched su rol");
+    assert.equal(applied.json.matched?.plan, undefined, "la ruta con modelo no resuelto no matched el rol plan");
+    assert.equal(applied.json.routing.roles.execute.model, "custom/flash", "el rol resuelto queda pineado");
+    assert.equal(applied.json.routing.roles.plan.model, "custom/strong", "el rol no resuelto conserva su pin previo");
+    assert.equal(applied.json.routing.activeRouter?.name, "lifecycle-partial", "activeRouter se fija aunque el apply sea parcial");
+
+    // El comportamiento parcial también es propiedad del disco, no solo de la respuesta.
+    const reloaded = await routing.loadRouting();
+    assert.equal(reloaded.roles.plan.model, "custom/strong", "el pin previo sobrevive en disco tras el apply parcial");
+    assert.equal(reloaded.roles.execute.model, "custom/flash", "el pin resuelto persiste en disco");
+});
+
+test("ciclo de vida de routers en disco: guardar → borrar → undo restaura el fichero y sobrevive a un reinicio (#387)", async () => {
+    const saved = await post("routers/save", {
+        version: 1,
+        name: "lifecycle-disk",
+        switching: "manual",
+        routes: [{ name: "bulk-docs", models: ["custom/flash"] }],
+    });
+    assert.equal(saved.res.status, 200, `routers/save disco: ${JSON.stringify(saved.json)}`);
+
+    // 1) El guardado materializa el fichero en disco.
+    const file = join(routing.ROUTERS_DIR, "lifecycle-disk.json");
+    const savedOnDisk = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(savedOnDisk.name, "lifecycle-disk");
+    assert.deepEqual(savedOnDisk.routes[0].models, ["custom/flash"], "el fichero en disco lleva los models del router");
+
+    // 2) El borrado retira el fichero.
+    const removed = await post("routers/delete", { name: "lifecycle-disk" });
+    assert.equal(removed.res.status, 200, `routers/delete: ${JSON.stringify(removed.json)}`);
+    await assert.rejects(() => readFile(file, "utf8"), "el fichero desaparece del disco tras el borrado");
+
+    // 3) El undo restaura el fichero con su contenido previo (no solo la lista en memoria).
+    const undone = await post("routers/undo", {});
+    assert.equal(undone.res.status, 200, `routers/undo: ${JSON.stringify(undone.json)}`);
+    assert.ok(undone.json.routers.some((r) => r.name === "lifecycle-disk"), "la lista HTTP refleja el router restaurado");
+    const restoredOnDisk = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(restoredOnDisk.name, "lifecycle-disk");
+    assert.deepEqual(restoredOnDisk.routes[0].models, ["custom/flash"], "el undo restaura el contenido del fichero");
+
+    // 4) Un reinicio del servidor ve el router restaurado: la propiedad es del disco.
+    let second;
+    try {
+        second = await startServer({
+            fetchCatalog: async () => STUB_CATALOG,
+            fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+            applySubagentSettings: async () => true,
+            logError: (error) => serverErrors.push(`(restart routers) ${error?.stack ?? error}`),
+        });
+        const res = await fetch(`${second.url}routers`);
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.ok(body.routers.some((r) => r.name === "lifecycle-disk"), "el router restaurado sobrevive a un reinicio");
+    } finally {
+        if (second) await closeServer(second);
+    }
 });
 
 test("ningún flujo de #264 registró errores internos en el servidor", () => {
