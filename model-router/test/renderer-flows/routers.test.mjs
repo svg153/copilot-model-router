@@ -1,0 +1,259 @@
+// Issue #376: flujo de routers (CLIENT_ROUTERS, e2e contra el servidor loopback).
+// Extraído de renderer-flows.test.mjs (líneas 61–90 constantes + 272–466 tests).
+//
+// El cliente es una cadena plantilla inyectada en el HTML, así que se ejecuta
+// en un `vm` con `fetch`/`post` apuntando al servidor real — misma técnica que
+// routers-revision-refresh.test.mjs, con harness propio (helpers.mjs).
+//
+// Orden sensible al estado compartido: los tests de este fichero encadenan la
+// pila de undo del servidor, no reordenar.
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+import {
+    flags,
+    mountRoutersClient,
+    plain,
+    seedRouter,
+    serverSnapshot,
+    setupLoopbackServer,
+    teardownLoopbackServer,
+} from "./helpers.mjs";
+
+const FAST_LANE = {
+    version: 1,
+    name: "fast-lane",
+    displayName: "Fast lane",
+    switching: "auto",
+    routes: [
+        { name: "cheap-docs", models: ["custom/flash"], effort: "low", when: "documentación y ediciones triviales" },
+        { name: "planning", models: ["custom/think"], when: "planificar o diseñar" },
+    ],
+};
+
+// Router con una ruta que matchea el hint de `plan` y otra de `execute`:
+// el apply debe pinear ambos roles con los modelos del catálogo.
+const PIN_ROUTER = {
+    version: 1,
+    name: "pin-router",
+    switching: "manual",
+    routes: [
+        { name: "planning", models: ["custom/think"], effort: "high", when: "planificar o diseñar" },
+        { name: "cheap-docs", models: ["custom/flash"], effort: "low", when: "ediciones triviales" },
+    ],
+};
+
+const GHOST_ROUTER = {
+    version: 1,
+    name: "ghost-router",
+    switching: "manual",
+    routes: [{ name: "cheap-docs", models: ["custom/flash"], effort: "low" }],
+};
+
+let ctx, routing;
+
+before(async () => {
+    ctx = await setupLoopbackServer();
+    routing = ctx.routing;
+});
+
+after(async () => {
+    await teardownLoopbackServer();
+});
+
+test("undo sin versión previa responde 400 y el cliente muestra el motivo del servidor", async () => {
+    // Primero de la serie: todavía no hay ningún guardado que haya escrito
+    // snapshot, así que /routers/undo debe fallar con el ClientError de
+    // routing-persistence ("No hay una versión anterior…") → HTTP 400.
+    await seedRouter(FAST_LANE);
+    const client = mountRoutersClient({ routers: [FAST_LANE] });
+    await client.doUndoRouters();
+    assert.equal(client.posts.length, 1);
+    assert.equal(client.posts[0].path, "/routers/undo");
+    assert.match(client.status, /No se pudo deshacer/);
+    assert.match(client.status, /No hay una versión anterior/);
+    assert.equal(client.tone, "err");
+});
+
+test("guardar un router nuevo sincroniza la lista, la revisión y el estado", async () => {
+    const before = await serverSnapshot();
+    const client = mountRoutersClient({ routersRevision: before.revision });
+    client.setDraft({
+        name: "night-batch",
+        switching: "manual",
+        displayName: "Night batch",
+        routes: [{ name: "cheap-docs", models: "custom/flash, custom/think", effort: "low", enforcement: "required" }],
+    });
+    await client.doSaveRouter();
+    assert.equal(client.posts.length, 1);
+    assert.equal(client.posts[0].path, "/routers/save");
+    const body = client.posts[0].body;
+    assert.equal(body.name, "night-batch");
+    assert.equal(body.originalName, undefined, "un guardado sin renombrar no envía originalName");
+    assert.deepEqual(plain(body.routes[0].models), ["custom/flash", "custom/think"], "el string de models se parte por comas");
+    assert.equal(body.routes[0].enforcement, "required");
+    assert.equal(body.baseRevision, before.revision);
+    assert.match(client.status, /night-batch.*guardado/);
+    assert.equal(client.tone, "ok");
+    const after = await serverSnapshot();
+    assert.ok(after.names.includes("night-batch"), "el servidor tiene el router nuevo");
+    assert.notEqual(after.revision, before.revision);
+    assert.equal(client.routersRevision, after.revision, "la revisión viene de la respuesta del save");
+    assert.ok(client.routers.some((r) => r.name === "night-batch"), "la lista del cliente incluye el router nuevo");
+    assert.equal(client.sandbox.routerEditorDraft, null, "el draft se limpia tras guardar");
+});
+
+test("renombrar envía originalName y el servidor retira el fichero viejo (#146)", async () => {
+    const before = await serverSnapshot();
+    const client = mountRoutersClient({ routersRevision: before.revision });
+    client.setDraft({
+        name: "fast-lane-v2",
+        switching: "auto",
+        routes: [{ name: "planning", models: "custom/think", when: "planificar o diseñar" }],
+    });
+    await client.doSaveRouter("fast-lane");
+    assert.equal(client.posts[0].path, "/routers/save");
+    const body = client.posts[0].body;
+    assert.equal(body.name, "fast-lane-v2");
+    assert.equal(body.originalName, "fast-lane", "el rename informa del nombre previo");
+    assert.match(client.status, /fast-lane-v2.*guardado/);
+    assert.equal(client.tone, "ok");
+    const after = await serverSnapshot();
+    assert.ok(!after.names.includes("fast-lane"), "el nombre viejo desaparece de la lista");
+    assert.ok(after.names.includes("fast-lane-v2"));
+    assert.equal(existsSync(join(routing.ROUTERS_DIR, "fast-lane.json")), false, "el fichero viejo se borra en disco");
+});
+
+test("undo del renombrado restaura el nombre previo (#146, flujo completo)", async () => {
+    // El snapshot lo escribió el guardado anterior: justo antes del rename.
+    const client = mountRoutersClient({});
+    await client.doUndoRouters();
+    assert.equal(client.posts[0].path, "/routers/undo");
+    assert.match(client.status, /restaurado/);
+    assert.equal(client.tone, "ok");
+    const after = await serverSnapshot();
+    assert.ok(after.names.includes("fast-lane"), "el nombre previo vuelve");
+    assert.ok(!after.names.includes("fast-lane-v2"), "el fichero del rename se retira");
+    assert.equal(existsSync(join(routing.ROUTERS_DIR, "fast-lane-v2.json")), false);
+    assert.equal(client.sandbox.routerEditorDraft, null);
+});
+
+test("borrar un router informa y sincroniza lista y revisión", async () => {
+    const before = await serverSnapshot();
+    const client = mountRoutersClient({ routersRevision: before.revision });
+    await client.doDeleteRouter("night-batch");
+    assert.equal(client.posts[0].path, "/routers/delete");
+    assert.deepEqual(plain(client.posts[0].body), { name: "night-batch", baseRevision: before.revision });
+    assert.match(client.status, /night-batch.*borrado/);
+    assert.equal(client.tone, "ok");
+    const after = await serverSnapshot();
+    assert.ok(!after.names.includes("night-batch"));
+    assert.equal(client.routersRevision, after.revision);
+});
+
+test("un 412 al borrar adopta el conflicto del servidor y resincroniza la revisión", async () => {
+    await seedRouter(GHOST_ROUTER);
+    const stale = "stale-revision-000";
+    const client = mountRoutersClient({ routersRevision: stale });
+    await client.doDeleteRouter("ghost-router");
+    assert.equal(client.posts[0].body.baseRevision, stale, "el delete manda la revisión stale a propósito");
+    assert.equal(client.tone, "err");
+    assert.ok(client.status.length > 0, "el status refleja el error del servidor");
+    const server = await serverSnapshot();
+    assert.ok(
+        client.routers.some((r) => r.name === "ghost-router"),
+        "la lista se adopta del payload del 412"
+    );
+    assert.equal(client.routersRevision, server.revision, "la revisión pasa a la del servidor, no la stale");
+});
+
+test("aplicar un router pisa los pines de roles y no contamina routersRevision (#102)", async () => {
+    await seedRouter(PIN_ROUTER);
+    const before = await serverSnapshot();
+    const client = mountRoutersClient({
+        routersRevision: before.revision,
+        state: { version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } },
+    });
+    await client.doApplyRouter("pin-router");
+    assert.equal(client.posts[0].path, "/routers/apply");
+    assert.deepEqual(plain(client.posts[0].body), { name: "pin-router" });
+    // Rutas "planning"/"cheap-docs" matchean los hints de plan/execute.
+    assert.equal(client.state.roles.plan.model, "custom/think");
+    assert.equal(client.state.roles.plan.effort, "high");
+    assert.equal(client.state.roles.execute.model, "custom/flash");
+    assert.equal(client.dirty, false);
+    assert.deepEqual(plain(client.savedRouting), plain(client.state), "savedRouting rebasa el diff tras apply");
+    assert.match(client.status, /pin-router.*aplicado/);
+    assert.match(client.status, /plan→planning/);
+    assert.match(client.status, /execute→cheap-docs/);
+    assert.equal(client.tone, "ok");
+    assert.equal(client.routersRevision, before.revision, "apply devuelve la revisión de routing, no la de routers");
+});
+
+test("un apply degradado (200 con warning) se muestra como warn sin perder la persistencia (#120)", async () => {
+    flags.subagentSettingsFail = true;
+    try {
+        const before = await serverSnapshot();
+        const client = mountRoutersClient({ routersRevision: before.revision });
+        await client.doApplyRouter("pin-router");
+        assert.equal(client.posts[0].path, "/routers/apply");
+        assert.equal(client.state.roles.plan.model, "custom/think", "el routing persistió igual (200, no 500)");
+        assert.equal(client.tone, "warn");
+        assert.match(client.status, /aplicado/);
+        assert.match(client.status, /Guardado, pero no se pudo aplicar a la sesión activa/);
+    } finally {
+        flags.subagentSettingsFail = false;
+    }
+});
+
+test("apply con cambios sin guardar abre el modal y no escribe (#119)", async () => {
+    const client = mountRoutersClient({ dirty: true });
+    await client.doApplyRouter("pin-router");
+    assert.equal(client.posts.length, 0, "el modal bloquea el POST hasta confirmar");
+    assert.equal(client.modalCount, 1);
+});
+// Issue #166: el undo es multi-paso y la UI informa de cuántos quedan.
+// Último test del fichero: vacía la pila real y no debe afectar a los demás.
+test("el indicador de deshaceres disponibles sigue la pila de snapshots (#166)", async () => {
+    const client = mountRoutersClient({ routersUndos: (await serverSnapshot()).undos });
+    const describe = () => {
+        client.renderRouters();
+        const count = Number(client.undoCount);
+        assert.ok(Number.isInteger(count) && count >= 0, "el chip siempre expone un número");
+        assert.match(client.undoText, count > 0
+            ? new RegExp(`^Deshacer disponible: ${count}$`)
+            : /^No queda ningún snapshot que deshacer$/);
+        return count;
+    };
+
+    // Se agota la pila dejada por los tests previos: cada undo es un paso.
+    let guard = 0;
+    while (describe() > 0 && guard < 20) {
+        await client.doUndoRouters();
+        assert.match(client.status, /restaurado/);
+        guard += 1;
+    }
+    assert.equal(describe(), 0, "la pila queda vacía");
+    await client.doUndoRouters();
+    assert.match(client.status, /No hay una versión anterior/);
+    assert.equal(client.tone, "err", "pila agotada: el servidor responde 400");
+
+    // Con la pila vacía, un guardado empuja el primer nivel y el undo lo deshace.
+    client.setDraft({
+        name: "undo-indicator",
+        switching: "manual",
+        routes: [{ name: "cheap-docs", models: "custom/flash" }],
+    });
+    await client.doSaveRouter();
+    assert.equal(client.undos, 1, "la respuesta del save lleva la profundidad nueva");
+    assert.equal(describe(), 1);
+    const created = await serverSnapshot();
+    assert.ok(created.names.includes("undo-indicator"));
+
+    await client.doUndoRouters();
+    assert.match(client.status, /restaurado/);
+    assert.equal(describe(), 0, "un undo deshace solo el último paso");
+    const restored = await serverSnapshot();
+    assert.ok(!restored.names.includes("undo-indicator"), "el router creado desaparece al deshacer");
+});

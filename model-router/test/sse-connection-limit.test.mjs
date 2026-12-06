@@ -596,7 +596,7 @@ test("the client URL-encodes the token so a future secret cannot break the query
 });
 
 // Issue #194: the page lifecycle handlers must cancel the pending backoff timer.
-// The detailed behavioural tests live in test/renderer-flows.test.mjs; this one
+// The detailed behavioural tests live in test/renderer-flows/; this one
 // pins that the handlers are registered on window from the shipped code.
 test("connectEvents registers pagehide/unload lifecycle handlers (#194)", () => {
     const { state } = makeSseSandbox();

@@ -1,0 +1,517 @@
+// Issue #376: harness compartido extraído de renderer-flows.test.mjs.
+// node --test solo detecta *.test.mjs, así que este fichero no se ejecuta
+// como test: provee el servidor loopback por fichero (setupLoopbackServer)
+// y los helpers de mounting en `vm` que usaban los tests del monolito.
+// La semántica de los tests es idéntica; solo cambian los bindings de módulo
+// (entry/routing se resuelven vía ctx devuelto por setupLoopbackServer).
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { closeServer, removeTempDir } from "../suite-helpers.mjs";
+import { CLIENT_ROUTERS } from "../../renderer/client-routers.mjs";
+import { CLIENT_CORE } from "../../renderer/client-core.mjs";
+import { CLIENT_ACTIONS } from "../../renderer/client-actions.mjs";
+
+export const stubCatalog = {
+    providers: [
+        {
+            name: "custom",
+            models: [
+                { id: "custom/flash", label: "Flash", vendor: "custom", tier: "cheap" },
+                { id: "custom/think", label: "Think", vendor: "custom", tier: "mid" },
+                { id: "custom/plan", label: "Plan", vendor: "custom", tier: "mid" },
+            ],
+        },
+    ],
+    source: "fallback",
+    fetchedAt: "2026-11-12T00:00:00.000Z",
+};
+
+// Flag mutable: cuando es true el servidor degrada el post-persist del apply
+// (200 con warning en vez de 500) — mismo mecanismo que #120.
+export const flags = { subagentSettingsFail: false };
+
+let ctx = null;
+
+// Arranca el servidor loopback con un COPILOT_HOME aislado (puerto efímero,
+// server.listen(0)), igual que el before() del monolito.
+export async function setupLoopbackServer() {
+    const home = await mkdtemp(join(tmpdir(), "model-router-147-"));
+    process.env.COPILOT_HOME = home;
+    const artifacts = join(home, "extensions", "model-router", "artifacts");
+    await mkdir(artifacts, { recursive: true });
+    await writeFile(
+        join(artifacts, "routing.json"),
+        JSON.stringify({
+            version: 1,
+            roles: { plan: { model: "custom/plan", effort: "high" } },
+            subagents: { agents: {} },
+        })
+    );
+
+    const { startServer } = await import("../../server.mjs");
+    const routing = await import("../../routing.mjs");
+    const entry = await startServer({
+        fetchCatalog: async () => stubCatalog,
+        fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+        // notifyAfterPersist solo degrada cuando el paso LANZA: devolver false
+        // deja applied=false pero sin warning (#120/#142).
+        applySubagentSettings: async () => {
+            if (flags.subagentSettingsFail) throw new Error("settings apply failed (test)");
+            return true;
+        },
+    });
+
+    ctx = { entry, home, base: () => entry.url, routing };
+    return ctx;
+}
+
+export async function teardownLoopbackServer() {
+    await closeServer(ctx.entry);
+    await removeTempDir(ctx.home);
+    ctx = null;
+}
+
+// (línea 115 del original: const base = () => entry.url;)
+export const base = () => ctx.entry.url;
+
+/**
+ * Siembra un router escribiendo el fichero directamente (sin pasar por
+ * saveRouter) para NO crear snapshots de undo: el primer test necesita un
+ * estado de routers sin versión previa que deshacer.
+ */
+export async function seedRouter(doc) {
+    await mkdir(ctx.routing.ROUTERS_DIR, { recursive: true });
+    await writeFile(join(ctx.routing.ROUTERS_DIR, `${doc.name}.json`), JSON.stringify(doc, null, 2));
+}
+
+export const serverSnapshot = async () => {
+    const payload = await (await fetch(`${base()}routers`)).json();
+    return { names: payload.routers.map((r) => r.name), revision: payload.revision, undos: payload.undos };
+};
+
+// Los objetos que produce el código del cliente viven en el contexto `vm` y
+// traen sus propios prototipos: deepStrictEqual los rechaza aunque la forma
+// coincida. Round-trip por JSON para comparar formas, no proveniencias.
+export const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function makeNode(tag) {
+    return {
+        tag,
+        children: [],
+        style: {},
+        dataset: {},
+        attrs: {},
+        parentNode: null,
+        append() {
+            for (const item of Array.prototype.flat.call(arguments)) {
+                if (item) {
+                    item.parentNode = this;
+                    this.children.push(item);
+                }
+            }
+        },
+        // Issue #236: como en el DOM real, los hijos retirados quedan desconectados.
+        replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; },
+        removeChild(child) { this.children = this.children.filter((c) => c !== child); if (child && child.parentNode === this) child.parentNode = null; },
+        setAttribute(name, value) { this.attrs[name] = String(value); },
+        getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
+        addEventListener() {},
+        removeEventListener() {},
+        focus() {},
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        closest() { return null; },
+    };
+}
+
+function elShim(tag, props) {
+    const node = makeNode(tag);
+    if (props) Object.assign(node, props);
+    return node;
+}
+
+export function walkButtons(node, out = []) {
+    for (const child of node.children || []) {
+        if (child.tag === "button") out.push(child);
+        walkButtons(child, out);
+    }
+    return out;
+}
+
+const noop = function () {};
+
+/**
+ * Monta la sección de routers del canvas sobre el servidor real. Devuelve el
+ * estado global del cliente, los POST emitidos y los modales abiertos.
+ */
+export function mountRoutersClient({ routers = [], routersRevision = "absent", routersUndos = 0, state, dirty = false }) {
+    const posts = [];
+    const modals = [];
+    const statusNode = { textContent: "", dataset: {} };
+    // Issue #166: nodo del indicador de deshaceres disponibles.
+    const undoNode = { textContent: "", dataset: {} };
+
+    async function fetchImpl(path, init) {
+        return fetch(new URL(path, base()), init);
+    }
+
+    const sandbox = {
+        fetch: fetchImpl,
+        console,
+        document: {
+            getElementById: (id) => {
+                if (id === "routersStatus") return statusNode;
+                if (id === "routersUndoInfo") return undoNode;
+                return null;
+            },
+        },
+        clear: () => null,
+        el: elShim,
+        renderAll: () => {},
+        L: (es) => es,
+        // El friendlyError real usa el detalle del servidor cuando existe; el
+        // stub prioriza serverError para poder assertar el motivo concreto.
+        friendlyError: (error) => String(error?.serverError ?? error?.message ?? error),
+        UI_LANG: "es",
+        effortLevels: ["low", "high"],
+        modelPolicies: ["required", "preferred"],
+        state: state || { version: 1, roles: {}, subagents: { agents: {} } },
+        savedRouting: { version: 1, roles: {}, subagents: { agents: {} } },
+        dirty,
+        routers,
+        routersRevision,
+        // routersUndos vive en client-core en la página real; el harness lo siembra.
+        routersUndos,
+        routingRevision: "absent",
+        // modalChrome vive en client-modal.mjs; stub que captura el modal (#119).
+        modalChrome: () => {
+            const modal = makeNode("div");
+            modals.push(modal);
+            return { modal, detach() { modal.dataset.detached = "1"; } };
+        },
+    };
+    sandbox.post = async (path, body) => {
+        posts.push({ path, body });
+        const response = await fetchImpl(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Router-Token": ctx.entry.token },
+            body: JSON.stringify(body || {}),
+        });
+        if (!response.ok) {
+            const error = new Error("HTTP " + response.status);
+            error.status = response.status;
+            try {
+                const payload = await response.json();
+                if (payload && typeof payload.error === "string") {
+                    error.serverError = payload.error;
+                    error.payload = payload;
+                }
+            } catch (_) { /* sin cuerpo JSON */ }
+            throw error;
+        }
+        return response.json();
+    };
+
+    createContext(sandbox);
+    runInContext(CLIENT_ROUTERS, sandbox);
+
+    return {
+        sandbox,
+        posts,
+        get status() { return statusNode.textContent; },
+        get tone() { return statusNode.dataset.tone ?? ""; },
+        get undoText() { return undoNode.textContent; },
+        get undoCount() { return undoNode.dataset.undos; },
+        get undos() { return sandbox.routersUndos; },
+        get routers() { return sandbox.routers; },
+        get routersRevision() { return sandbox.routersRevision; },
+        get state() { return sandbox.state; },
+        get savedRouting() { return sandbox.savedRouting; },
+        get dirty() { return sandbox.dirty; },
+        get modalCount() { return modals.length; },
+        setDraft(draft) { sandbox.routerEditorDraft = draft; },
+        renderRouters: () => sandbox.renderRouters(),
+        applyBroadcast: (data) => sandbox.applyBroadcastRoutersUndos(data),
+        doSaveRouter: (originalName) => sandbox.doSaveRouter(originalName),
+        doUndoRouters: () => sandbox.doUndoRouters(),
+        doDeleteRouter: (name) => sandbox.doDeleteRouter(name),
+        doApplyRouter: (name) => sandbox.doApplyRouter(name),
+    };
+}
+
+/**
+ * Monta el core del canvas (CORE + ACTIONS concatenados, como en el HTML real)
+ * sobre el servidor loopback. Devuelve el sandbox, el registro de peticiones
+ * y getters de conveniencia para las aserciones.
+ */
+export function mountCoreClient(boot, { uiLang = "es" } = {}) {
+    const requests = [];
+    const nodes = new Map();
+    const body = makeNode("body");
+    const htmlAttrs = {};
+    const storage = {};
+
+    async function fetchImpl(path, init) {
+        let parsed = null;
+        if (init && init.body) {
+            try { parsed = JSON.parse(init.body); } catch (_) { parsed = String(init.body); }
+        }
+        requests.push({ path: String(path), method: (init && init.method) || "GET", body: parsed });
+        return fetch(new URL(path, base()), init);
+    }
+
+    const sandbox = {
+        fetch: fetchImpl,
+        console,
+        BOOT: boot,
+        UI_LANG: uiLang,
+        document: {
+            getElementById: (id) => {
+                if (!nodes.has(id)) nodes.set(id, makeNode("div"));
+                return nodes.get(id);
+            },
+            createElement: (tag) => makeNode(tag),
+            createElementNS: (_ns, tag) => makeNode(tag),
+            createTextNode: (text) => ({ tag: "#text", textContent: String(text), children: [] }),
+            documentElement: {
+                setAttribute: (name, value) => { htmlAttrs[name] = String(value); },
+                getAttribute: (name) => (name in htmlAttrs ? htmlAttrs[name] : null),
+            },
+            body,
+            addEventListener: noop,
+            removeEventListener: noop,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            activeElement: null,
+        },
+        localStorage: {
+            getItem: (key) => (key in storage ? storage[key] : null),
+            setItem: (key, value) => { storage[key] = String(value); },
+        },
+        navigator: { language: uiLang },
+        window: { addEventListener: noop },
+        // Globals del módulo de escena que CLIENT_ACTIONS lee sin montar client-scene.
+        three: null,
+        sceneSignature: null,
+        ensureScene: noop,
+        disposeScene: noop,
+        // Render* de los módulos no montados (el renderAll del boot los llama).
+        renderRoles: noop,
+        renderSubagents: noop,
+        renderRoutingDefs: noop,
+        renderRouters: noop,
+        wireRoutersTab: noop,
+        renderCatalog: noop,
+        renderCatalogDefs: noop,
+        renderProviderLabelsEditor: noop,
+        renderRecommendations: noop,
+        renderProfile: noop,
+        renderScatter: noop,
+        renderBenchTable: noop,
+        renderBenchMeta: noop,
+        renderSceneLegend: noop,
+        renderGuide: noop,
+        renderSources: noop,
+    };
+    createContext(sandbox);
+    runInContext(CLIENT_CORE + "\n" + CLIENT_ACTIONS, sandbox);
+    // A partir del boot, cada re-render cuenta (el DOM de juguete no se pinta).
+    let renders = 0;
+    sandbox.renderAll = () => { renders += 1; };
+
+    const status = () => nodes.get("status") || { textContent: "", dataset: {} };
+    const catalogStatusNode = () => nodes.get("catalogRefreshStatus") || { textContent: "", dataset: {} };
+    return {
+        sandbox,
+        requests,
+        posts: () => requests.filter((r) => r.method === "POST"),
+        node: (id) => nodes.get(id),
+        get status() { return status().textContent || ""; },
+        get tone() { return status().dataset.tone || ""; },
+        get catalogStatus() { return catalogStatusNode().textContent || ""; },
+        get catalogTone() { return catalogStatusNode().dataset.tone || ""; },
+        get modalCount() { return body.children.length; },
+        get lang() { return sandbox.UI_LANG; },
+        get htmlLang() { return htmlAttrs; },
+        get storage() { return storage; },
+        get renders() { return renders; },
+        modalButtonTexts() { return body.children.flatMap((back) => walkButtons(back).map((b) => b.textContent)); },
+        clickModalButton(text) {
+            for (const back of body.children) {
+                const button = walkButtons(back).find((b) => b.textContent === text);
+                if (button) { button.onclick(); return button; }
+            }
+            throw new Error(`botón «${text}» no encontrado en los modales abiertos`);
+        },
+        clickLangToggle() {
+            const btn = nodes.get("langToggle");
+            if (!btn || typeof btn.onclick !== "function") throw new Error("langToggle sin onclick");
+            btn.onclick();
+        },
+        doSave: (force) => sandbox.doSave(force),
+        doReset: () => sandbox.doReset(),
+        doUndo: () => sandbox.doUndo(),
+        refreshCatalog: () => sandbox.refreshCatalog(),
+        refreshData: () => sandbox.refreshData(),
+        markDirty: () => sandbox.markDirty(),
+    };
+}
+
+/** BOOT fresco leído del servidor: cada test parte del estado real en disco. */
+export async function bootCore() {
+    const payload = await (await fetch(`${base()}routing`)).json();
+    return {
+        routing: payload.routing,
+        catalog: stubCatalog,
+        catalogDiagnostics: {},
+        benchmarks: { rows: [], meta: {}, source: "none" },
+        effortLevels: ["low", "medium", "high"],
+        subagentTypes: ["explore", "task"],
+        modelPolicies: ["required", "preferred"],
+        routerToken: ctx.entry.token,
+        routingRevision: payload.revision,
+        routers: [],
+        routersRevision: "absent",
+    };
+}
+
+export const routingFromDisk = async () => (await (await fetch(`${base()}routing`)).json()).routing;
+export const revisionFromDisk = async () => (await (await fetch(`${base()}routing`)).json()).revision;
+
+// Los onclick de los modales lanzan handlers async sin promesa visible:
+// se sondea la condición con timeout corto.
+export async function until(condition, message) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (await condition()) return;
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+    }
+    throw new Error(message || "la condición nunca llegó a ser verdadera");
+}
+
+// --- Issue #194: el timer de reconexión SSE se cancela al cerrar la página ----
+// El backoff de #177 deja un setTimeout pendiente que sobrevivía al cierre del
+// panel. Se corta el bloque SSE real del string embebido en CLIENT_ACTIONS (no
+// es una copia) y se ejecuta en un `vm` con spies de timers, EventSource y
+// window.addEventListener: así se comprueba que pagehide/unload cancelan el
+// temporizador y cierran la fuente, que la operación es idempotente y que un
+// onerror tardío ya no rearma nada.
+const SSE_BLOCK_START = CLIENT_ACTIONS.indexOf("// Issue #177");
+assert.ok(SSE_BLOCK_START >= 0, "el bloque SSE de #177 debe estar en CLIENT_ACTIONS");
+export const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
+
+export function mountSseClient() {
+    const state = { sources: [], scheduled: [], cleared: [], closedCount: 0, listeners: {} };
+    // Issue #214: receptáculo del banner y nodos creados por el cliente.
+    const hostNode = makeNode("div");
+    const createdNodes = [];
+    function EventSourceStub(url) {
+        this.url = url;
+        this.readyState = 0; // CONNECTING
+        this.onopen = null;
+        this.onerror = null;
+        this._listeners = {};
+        this.closed = false;
+        state.sources.push(this);
+    }
+    EventSourceStub.CONNECTING = 0;
+    EventSourceStub.OPEN = 1;
+    EventSourceStub.CLOSED = 2;
+    EventSourceStub.prototype.addEventListener = function (type, fn) { this._listeners[type] = fn; };
+    EventSourceStub.prototype.close = function () {
+        if (!this.closed) { this.closed = true; state.closedCount += 1; }
+    };
+    const sandbox = {
+        EventSource: EventSourceStub,
+        setTimeout: (fn, ms) => {
+            const id = state.scheduled.length + 1;
+            state.scheduled.push({ id, fn, ms, cancelled: false });
+            return id;
+        },
+        clearTimeout: (id) => {
+            state.cleared.push(id);
+            const timer = state.scheduled.find((entry) => entry.id === id);
+            if (timer) timer.cancelled = true;
+        },
+        window: {
+            addEventListener: (type, fn) => { state.listeners[type] = fn; },
+        },
+        // Globals que lee el bloque SSE: inertes para estos tests.
+        ROUTER_TOKEN: "test-token", // requerido por sseUrl() desde #197
+        dirty: false,
+        state: null,
+        savedRouting: null,
+        routingRevision: "",
+        cloneConfig: (value) => value,
+        renderAll: () => {},
+        console,
+        // Issue #214: el aviso por token rancio usa document + la guia del path
+        // fetch (L/friendlyError). Stub minimo con nodos observables.
+        document: {
+            body: hostNode,
+            createElement: (tag) => {
+                const node = makeNode(tag);
+                createdNodes.push(node);
+                return node;
+            },
+            // Issue #236: como en un documento real, solo se resuelven nodos vivos.
+            getElementById: (id) => {
+                const node = createdNodes.find((n) => n.id === id) || null;
+                if (!node) return null;
+                let cur = node;
+                while (cur.parentNode) cur = cur.parentNode;
+                return cur === hostNode ? node : null;
+            },
+            // Issue #236: el banner se busca tambien por marcador de atributo,
+            // para barrer nodos obsoletos o duplicados que getElementById no
+            // devuelva (el id pudo ser reasignado por otro componente).
+            querySelectorAll: (selector) => {
+                if (selector !== "[data-sse-stale-banner]") return [];
+                const connected = (node) => {
+                    let cur = node;
+                    while (cur.parentNode) cur = cur.parentNode;
+                    return cur === hostNode;
+                };
+                return createdNodes.filter((node) =>
+                    node.getAttribute("data-sse-stale-banner") !== null && connected(node));
+            },
+        },
+        L: (es) => es,
+        friendlyError: (error) =>
+            "El servidor rechazó la petición (HTTP " + error.status + ", token caducado o no válido). " +
+            "Reabre el panel para obtener un token nuevo y repite la acción.",
+    };
+    createContext(sandbox);
+    runInContext(SSE_CLIENT_CODE, sandbox);
+
+    const pending = () => state.scheduled.filter((timer) => !timer.cancelled && !timer.fired);
+    const fire = (type, event) => {
+        assert.ok(typeof state.listeners[type] === "function", `el cliente no registró el handler de ${type}`);
+        state.listeners[type](event || {});
+    };
+    // Simula el rechazo fatal del servidor (#177): CLOSED + onerror, que arma el
+    // timer de backoff. Se deja pendiente: así se puede cerrar la página con el
+    // temporizador en el aire, que es justo el leak de #194.
+    const armReconnect = () => {
+        const source = state.sources[state.sources.length - 1];
+        source.readyState = EventSourceStub.CLOSED;
+        source.onerror();
+        return source;
+    };
+    // Ejecuta el timer pendiente (el disparo real del backoff abre la fuente).
+    const drainReconnect = () => {
+        const timer = pending()[0];
+        assert.ok(timer, "no hay ningún timer de reconexión que drenar");
+        timer.fired = true;
+        timer.fn();
+        return timer;
+    };
+    const fatalRejection = () => {
+        const source = armReconnect();
+        drainReconnect();
+        return source;
+    };
+    return { sandbox, state, EventSource: EventSourceStub, pending, fire, armReconnect, drainReconnect, fatalRejection, hostNode, createdNodes };
+}

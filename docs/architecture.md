@@ -289,7 +289,7 @@ From the repository root (`package.json` scripts):
 | `npm test` | `node --test model-router/test/` (unit + integration suite) |
 | `npm run smoke` | `node scripts/smoke.mjs` — `node --check` over every `.mjs` |
 | `npm run e2e` | `node scripts/e2e.mjs` — boots the real loopback server, full HTTP walk |
-| `npm run e2e:renderer` | `node --test model-router/test/renderer-flows.test.mjs` |
+| `npm run e2e:renderer` | `node --test model-router/test/renderer-flows/` |
 | `npm run lint` | `eslint . --max-warnings 0` |
 | `npm run check:readme` | `node scripts/check-readme.mjs` — README figures vs `meta.counts` |
 | `npm run check:readme:i18n` | `node scripts/check-readme-i18n.mjs` — ES/EN README parity |
