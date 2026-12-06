@@ -5,7 +5,7 @@
   "description": "Model Router canvas extension + routing policy for GitHub Copilot (zero-dependency ESM).",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "lint": "eslint . --max-warnings 0",

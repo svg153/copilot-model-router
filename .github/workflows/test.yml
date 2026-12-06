@@ -55,7 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ["20", "22"]
+        node: ["22", "24"]
     steps:
       - uses: actions/checkout@v7
 
@@ -116,9 +116,9 @@ jobs:
 
       - name: Run test suite
         # Explicit bash shell: on windows-latest the default pwsh would pass the
-        # glob literally to node, and Node 20 does not expand globs in --test
-        # args. Bash (Git Bash on Windows runners) expands it identically on
-        # every OS/Node combination.
+        # glob literally to node, and older Node majors do not expand globs in
+        # --test args. Bash (Git Bash on Windows runners) expands it identically
+        # on every OS/Node combination.
         shell: bash
         run: node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
 
