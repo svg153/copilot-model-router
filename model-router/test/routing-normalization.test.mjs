@@ -119,17 +119,28 @@ test("saveRouting leaves already-prefixed ids untouched", async () => {
     });
 });
 
-test("saveRouting keeps an ambiguous bare id verbatim instead of guessing", async () => {
+test("saveRouting rejects an ambiguous bare id instead of guessing (issue #388)", async () => {
     const twoProviders = [
         { id: "p1", models: [{ id: "p1/qwen3.8-flash" }] },
         { id: "p2", models: [{ id: "p2/qwen3.8-flash" }] },
     ];
     await withCatalog(twoProviders, async () => {
-        const routing = await saveRouting({
-            roles: { execute: { model: "qwen3.8-flash", fallback: ["qwen3.8-flash"] } },
-        });
-        assert.equal(routing.roles.execute.model, "qwen3.8-flash");
-        assert.deepEqual(routing.roles.execute.fallback, ["qwen3.8-flash"]);
+        // Issue #388: a bare id the catalog cannot resolve uniquely must never
+        // persist silently; the save is refused and routing.json stays untouched.
+        const before = JSON.stringify({ version: 1, roles: { execute: { model: "p1/qwen3.8-flash" } } });
+        await writeFile(ROUTING_FILE, before);
+        await assert.rejects(
+            () => saveRouting({
+                roles: { execute: { model: "qwen3.8-flash", fallback: ["qwen3.8-flash"] } },
+            }),
+            (error) => {
+                assert.match(error.message, /roles\.execute\.model/);
+                assert.match(error.message, /roles\.execute\.fallback\[0\]/);
+                return true;
+            },
+        );
+        const after = await readFile(ROUTING_FILE, "utf8");
+        assert.equal(after, before, "the rejected save must not touch routing.json");
     });
 });
 

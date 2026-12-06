@@ -39,6 +39,8 @@ const EXPECTED_FACADE = {
     normalizeCatalog: core,
     resolveModelId: core,
     normalizeRoutingModels: core,
+    findInvalidModelPins: core,
+    assertValidModelPins: core,
     expensiveModelIds: core,
     EFFORT_LEVELS: core,
     MODEL_POLICIES: core,
@@ -62,6 +64,7 @@ const EXPECTED_FACADE = {
     ROUTERS_BAK_DIR: persistence,
     loadRouting: persistence,
     saveRouting: persistence,
+    resetInvalidPinWarnings: persistence,
     resetRouting: persistence,
     defaultsRouting: persistence,
     routingRevision: persistence,
@@ -79,7 +82,7 @@ const EXPECTED_FACADE = {
     catalogDiagnostics: diagnostics,
 };
 
-test("facade exports exactly the 49 public names of the pre-split routing.mjs plus ClientError", () => {
+test("facade exports exactly the expected public names of the pre-split routing.mjs plus ClientError", () => {
     const actual = Object.keys(facade).filter((name) => name !== "default").sort();
     assert.deepEqual(actual, Object.keys(EXPECTED_FACADE).sort());
 });

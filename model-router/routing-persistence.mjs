@@ -29,10 +29,12 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import {
+    assertValidModelPins,
     ClientError,
     DEFAULT_ROUTING,
     detectedCatalog,
     defaultRoutingFor,
+    findInvalidModelPins,
     isSafeRouterName,
     mergeRouting,
     modelsFromCatalog,
@@ -197,12 +199,34 @@ async function loadBackupRouting() {
     }
 }
 
+// Issue #388: pins already on disk that the catalog cannot confirm are kept
+// and warned once per process instead of rejected — legacy state the user has
+// not touched yet must not block every unrelated save.
+const warnedInvalidPins = new Set();
+
+/** Test seam: forgets which unresolvable pins were already warned about. */
+export function resetInvalidPinWarnings() {
+    warnedInvalidPins.clear();
+}
+
 export async function loadRouting() {
     // Healing happens in memory only: the read path never writes the file, so a
     // pre-existing routing.json with bare ids works again without being touched.
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
-    const heal = (routing) => normalizeRoutingModels(routing, models);
+    const heal = (routing) => {
+        const healed = normalizeRoutingModels(routing, models);
+        // Issue #388: after healing, any pin the catalog still cannot confirm
+        // (unknown or ambiguous bare id) is surfaced once, not silently kept.
+        for (const { where, id } of findInvalidModelPins(healed, models)) {
+            const key = `${where}:${id}`;
+            if (!warnedInvalidPins.has(key)) {
+                warnedInvalidPins.add(key);
+                console.warn(`[model-router] Pin de modelo «${id}» en ${where} no lo confirma el catálogo actual; se conserva tal cual (corrígelo desde el panel de routing).`);
+            }
+        }
+        return healed;
+    };
     let raw;
     try {
         raw = await readFile(ROUTING_FILE, "utf8");
@@ -226,8 +250,13 @@ export async function loadRouting() {
 }
 
 export async function saveRouting(patch) {
+    const models = modelsFromCatalog(await detectedCatalog());
+    // Issue #388: only the incoming patch is validated, so invalid new pins are
+    // rejected with a clear error while pre-existing invalid pins on disk keep
+    // loading (warned) instead of blocking every unrelated save.
+    assertValidModelPins(patch, models);
     const merged = mergeRouting(await loadRouting(), patch);
-    const next = normalizeRoutingModels(merged, modelsFromCatalog(await detectedCatalog()));
+    const next = normalizeRoutingModels(merged, models);
     const json = `${JSON.stringify(next, null, 2)}\n`;
     await backupRouting(json);
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
