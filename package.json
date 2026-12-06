@@ -18,6 +18,7 @@
     "goldens:update": "node scripts/update-goldens.mjs",
     "goldens:check": "node scripts/update-goldens.mjs --check",
     "test": "node --test model-router/test/",
+    "test:coverage": "node --test --experimental-test-coverage model-router/test/",
     "e2e": "node scripts/e2e.mjs",
     "e2e:renderer": "node --test model-router/test/renderer-flows.test.mjs"
   },
