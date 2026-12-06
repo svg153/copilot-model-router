@@ -48,6 +48,14 @@ removing the temp home retry, then warn — a locked directory (Windows `EBUSY`)
 can no longer turn a passing run red. `node scripts/smoke.mjs` (`npm run smoke`)
 is only a syntax check — this e2e run is the functional gate.
 
+Since issue #430 the suite is split by domain under `scripts/e2e/` while
+`scripts/e2e.mjs` stays the entry orchestrator, so `npm run e2e` keeps the same
+interface and the same asserts: `helpers.mjs` (shared fixtures + HTTP harness),
+`basics.mjs` (flow 1), `routers.mjs` (flows 2-4), `conflicts.mjs` (flows 5 + 9),
+`sse.mjs` (flow 6), `canvas.mjs` (flow 7), `persistence.mjs` (flow 8),
+`catalog.mjs` (flow 10) and `subagent.mjs` (flow 11). Each module exports
+`run(ctx)` and the orchestrator dispatches the flows in their original order.
+
 `npm run e2e:renderer` adds the client half of the loop: `CLIENT_ROUTERS` is
 mounted in a `vm` sandbox (the same globals the canvas provides) and driven
 against the same real loopback server. Ten flows: undo without a prior
@@ -72,6 +80,15 @@ Tras un cambio intencional y revisado del renderer, los pines dorados se regener
 Los tests que dependen de timers reales (timeouts, inactividad, drips, debounce) deben seguir la política de presupuestos de timing de la sección 6.
 
 Además de la suite unitaria, `npm run e2e` arranca el **servidor real** en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` desechable y recorre los flujos completos por HTTP: guardado de router, guardado de configuración, aplicar router (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el contrato 400 de `ClientError`, el guardián de token (`403` sin `X-Router-Token` y — desde #197 — `403` en `GET /events?token=`, cuyas peticiones anónimas tampoco consumen plaza SSE), un `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los diez módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto de cero si algo falla, nunca toca tus archivos reales y nunca registra el token. La limpieza es de lo mejor posible: cerrar el servidor y borrar el home temporal reintentan y avisan, sin fallar; un directorio bloqueado (`EBUSY` en Windows) ya no puede poner roja una tanda que pasa. `node scripts/smoke.mjs` (`npm run smoke`) solo comprueba sintaxis — esta tanda e2e es el gate funcional.
+
+Desde la issue #430 la suite se divide por dominio bajo `scripts/e2e/` y
+`scripts/e2e.mjs` queda como orquestador de entrada, de modo que `npm run e2e`
+mantiene la misma interfaz y los mismos asserts: `helpers.mjs` (fixtures
+compartidos + harness HTTP), `basics.mjs` (flujo 1), `routers.mjs` (flujos 2-4),
+`conflicts.mjs` (flujos 5 + 9), `sse.mjs` (flujo 6), `canvas.mjs` (flujo 7),
+`persistence.mjs` (flujo 8), `catalog.mjs` (flujo 10) y `subagent.mjs` (flujo
+11). Cada módulo exporta `run(ctx)` y el orquestador despacha los flujos en su
+orden original.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se monta en un sandbox `vm` (los mismos globals que ofrece el canvas) y se maneja contra el mismo servidor loopback real. Diez flujos: deshacer sin instantánea previa (400 + razón del servidor), guardar un router nuevo (resincronización de lista y revisión, `originalName` omitido), renombrar mediante guardado (`originalName` enviado y fichero del router viejo jubilado, #146), deshacer de ese renombrado, el marcador de deshacer siguiendo la pila de instantáneas hasta agotarse (#166), borrar, un borrado 412 que adopta la carga de conflicto del servidor, aplicar (ajustes de rol actualizados, `routersRevision` intacta según #102), un aplicar degradado (200 + aviso mostrado como `warn`, #120) y aplicar con cambios sin guardar abriendo el modal de confirmación (#119). Seis más montan `CLIENT_CORE` + `CLIENT_ACTIONS` (#165): guardar configuración (estado, revisión, disco y barra de deshacer sincronizados), un 412 al guardar que adopta la carga del servidor y deja al modal de conflicto descartar cambios locales, el cambio de idioma de la UI (`UI_LANG`, `mr-lang`, texto dinámico traducido), restaurar valores de fábrica (modal de revisión, escritura solo al confirmar, `baseRevision` protegida según #102), refresco de catálogo/datos (fallback contra directo) y un guardado degradado seguido de un deshacer en inglés (#120 + #142).
 
