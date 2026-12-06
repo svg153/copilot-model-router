@@ -322,6 +322,14 @@ when there is no previous copy and when the copy already matches the current sta
 no-op), instead of silently returning a `200` that changed nothing. The canvas shows that
 notice in red and never reports a false success.
 
+Saving configuration (`POST /save`, issue #388) also validates every model pin — each
+role's and each subagent entry's `model` plus their `fallback[]` ids — against the live
+catalog before persisting: a pin the catalog cannot confirm is rejected with `400` and a
+readable `ClientError` (e.g. `roles.execute.model → «unknown-id»`), instead of being
+persisted silently and routing to a different model at runtime. An empty catalog confirms
+nothing (save is a no-op), a provider-prefixed id is always accepted and an ambiguous bare
+id is invalid.
+
 Renaming an existing router (`POST /routers/save` with `originalName`, issue #146) deletes
 the previous file instead of leaving it orphaned: both names are validated with the same
 regex as any save before any `join`/`unlink`, and undoing the rename restores the old name
@@ -456,6 +464,11 @@ the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0
 a temporary `COPILOT_HOME` and drives the flows end to end over HTTP; `npm run smoke` only
 checks syntax, so the e2e run is the functional gate. Static analysis runs with
 `npm run lint`, gated by a `lint` job in `.github/workflows/test.yml` (issue #199).
+
+The client half of the loop runs with `npm run e2e:renderer` through the
+`scripts/test-renderer-flows.mjs` wrapper: each flow is mounted against the real
+loopback server, and every `model-router/test/renderer-flows/*.test.mjs` file is picked up
+automatically, so adding a new flow never requires touching `package.json`.
 
 > The *idle-only* per-request timeout semantics, the sanitized 408 body and the deliberate SSE exemption are in [`docs/server-internals.md`](docs/server-internals.md).
 > How `server.mjs` was split into modules under `model-router/server/` (round 14) is in [`docs/server-internals.md`](docs/server-internals.md) and [`docs/architecture.md`](docs/architecture.md).

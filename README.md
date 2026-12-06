@@ -379,6 +379,14 @@ Los dos endpoints de deshacer comparten semántica (issue #141): `POST /undo`
 coincide con el estado actual (no-op), en lugar de devolver un `200` en silencio sin
 haber cambiado nada. El canvas muestra ese aviso en rojo y no marca un éxito falso.
 
+El guardado de configuración (`POST /save`, issue #388) valida además cada pin de
+modelo — el `model` y el `fallback[]` de cada rol y de cada subagente — contra el
+catálogo vivo antes de persistirlo: un pin que el catálogo no confirma se rechaza con
+`400` y un `ClientError` legible (p. ej. `roles.execute.model → «id-desconocido»`), en
+vez de persistirlo en silencio y que el runtime rutee después a otro modelo. Un
+catálogo vacío no confirma nada (guardado no-op), un id con prefijo de proveedor se
+acepta siempre y un id pelón ambiguo es inválido.
+
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
 validan con el mismo regex que cualquier guardado antes de cualquier
@@ -673,6 +681,10 @@ servidor y permite descartar los cambios locales, el toggle de idioma (`UI_LANG`
 revisión, escribe solo al confirmar, `baseRevision` protegida según #102), el
 refresco de catálogo/datos (respaldo frente a directo) y un guardado degradado
 seguido de un undo en inglés (#120 + #142).
+
+El wrapper es `scripts/test-renderer-flows.mjs`: monta cada flujo contra el servidor
+loopback real y recoge automáticamente todos los `model-router/test/renderer-flows/*.test.mjs`,
+así que añadir un flujo nuevo no exige tocar `package.json`.
 
 > La semántica *idle-only* del timeout por petición, el 408 con cuerpo saneado y la exención deliberada de SSE están en [`docs/server-internals.md`](docs/server-internals.md).
 > Cómo se repartió `server.mjs` en módulos bajo `model-router/server/` (ronda 14) está en [`docs/server-internals.md`](docs/server-internals.md) y en [`docs/architecture.md`](docs/architecture.md).
