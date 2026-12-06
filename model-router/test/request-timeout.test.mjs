@@ -282,7 +282,7 @@ function slowDripClient(entry, { body, gapMs, pieceCount }) {
 test("a slow-drip body under the idle threshold completes with 200 and never gets a 408", async () => {
     // Timing-budget policy (issue #415): budgets >= 2x the expected interval,
     // deterministic seeds for temporal fuzz, and caution with margins < 100ms
-    // under coverage — see docs/testing-ci.md section 5 before tweaking these
+    // under coverage — see docs/testing-ci.md section 6 before tweaking these
     // constants.
     // Idle budget of 600ms; we drip with 120ms gaps so no single gap goes quiet
     // long enough to trip the timer, yet the whole body lands well past the budget.
