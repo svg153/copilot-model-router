@@ -8,6 +8,13 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.122] - 2026-12-06
+
+- chore: use glob pattern in e2e:renderer script ([#389](https://github.com/svg153/copilot-model-router/pull/389))
+- ci: add test-packaging.mjs to refresh workflow inline suite ([#390](https://github.com/svg153/copilot-model-router/pull/390))
+- fix(ci): restore renderer-flows target in e2e:renderer script ([#394](https://github.com/svg153/copilot-model-router/pull/394))
+- fix(routing): validate model pins against the catalog on save ([#392](https://github.com/svg153/copilot-model-router/pull/392))
+
 ## [1.0.121] - 2026-12-06
 
 - feat(path-contained): harden containment with realpath (symlinks) ([#381](https://github.com/svg153/copilot-model-router/pull/381))

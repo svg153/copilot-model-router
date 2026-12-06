@@ -1,6 +1,6 @@
 {
   "name": "copilot-model-router",
-  "version": "1.0.121",
+  "version": "1.0.123",
   "private": true,
   "description": "Model Router canvas extension + routing policy for GitHub Copilot (zero-dependency ESM).",
   "type": "module",
@@ -20,7 +20,7 @@
     "test": "node --test model-router/test/",
     "test:coverage": "node --test --experimental-test-coverage model-router/test/",
     "e2e": "node scripts/e2e.mjs",
-"e2e:renderer": "node --test model-router/test/renderer*.test.mjs"
+    "e2e:renderer": "node scripts/test-renderer-flows.mjs"
   },
   "devDependencies": {
     "eslint": "^10.16.0"

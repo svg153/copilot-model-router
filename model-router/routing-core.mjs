@@ -281,6 +281,54 @@ export function normalizeRoutingModels(routing, models) {
     return next;
 }
 
+/**
+ * Issue #388: every model pin the routing config carries — each role's and each
+ * subagent entry's `model` plus their `fallback[]` ids — checked against the
+ * live catalog. Returns `{ where, id }` for pins the catalog cannot confirm,
+ * using `resolveOrNull` semantics: an empty catalog confirms nothing (no-op),
+ * a provider-prefixed id is always accepted, an ambiguous bare id is invalid.
+ */
+export function findInvalidModelPins(routing, models) {
+    const list = Array.isArray(models) ? models : [];
+    if (!routing || typeof routing !== "object" || !list.length) return [];
+    const invalid = [];
+    const check = (id, where) => {
+        if (typeof id !== "string" || !id) return;
+        if (resolveOrNull(id, list) === null) invalid.push({ where, id });
+    };
+    const checkEntry = (entry, base) => {
+        if (!entry || typeof entry !== "object") return;
+        check(entry.model, `${base}.model`);
+        if (Array.isArray(entry.fallback)) {
+            entry.fallback.forEach((id, index) => check(id, `${base}.fallback[${index}]`));
+        }
+    };
+    if (routing.roles && typeof routing.roles === "object") {
+        for (const [role, entry] of Object.entries(routing.roles)) {
+            checkEntry(entry, `roles.${role}`);
+        }
+    }
+    if (routing.subagents && typeof routing.subagents === "object" &&
+        routing.subagents.agents && typeof routing.subagents.agents === "object") {
+        for (const [type, entry] of Object.entries(routing.subagents.agents)) {
+            checkEntry(entry, `subagents.agents.${type}`);
+        }
+    }
+    return invalid;
+}
+
+/**
+ * Issue #388: refuses a config whose pins the catalog cannot confirm, so a bad
+ * id never persists silently — the runtime would otherwise route to a different
+ * model than the pin names. The message is shown verbatim by the canvas.
+ */
+export function assertValidModelPins(routing, models) {
+    const invalid = findInvalidModelPins(routing, models);
+    if (!invalid.length) return;
+    const details = invalid.map(({ where, id }) => `${where} → «${id}»`).join("; ");
+    throw new ClientError(`Pin(s) de modelo no confirmados por el catálogo actual: ${details}.`);
+}
+
 /** Model ids the policy should steer bulk work away from. */
 export function expensiveModelIds(catalog) {
     return catalog
