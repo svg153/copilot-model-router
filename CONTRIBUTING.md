@@ -26,7 +26,7 @@ un PR solo se mergea con todas las piernas verdes.
 
 ## Separar formatting de lógica
 
-Los PRs que mezclan reformatting con cambios lógicos (p. ej. #260, #282) dificultan el
+Los PRs que mezclan reformatting con cambios lógicos (mezcla frecuente en refactors grandes) dificultan el
 review: el diff ya no muestra solo lo que importa. Regla:
 
 1. **Commit 1 — formatting puro** (sin cambios semánticos; verificable con `git diff -w`
