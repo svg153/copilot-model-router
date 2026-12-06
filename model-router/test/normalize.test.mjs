@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeId, normalizeKey } from "../normalize.mjs";
@@ -9,7 +9,9 @@ import { SNAPSHOT_FILE } from "../enrichment.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..");
-const SCRIPT = join(REPO_ROOT, "scripts", "build-data.mjs");
+// Issue #446 split the monolithic build script into scripts/build-data/*.mjs;
+// the shared-normalizer guarantee now applies to the whole pipeline.
+const BUILD_DATA_DIR = join(REPO_ROOT, "scripts", "build-data");
 
 // Corpus: the kinds of ids that flow through both the runtime (enrichment.mjs)
 // and the weekly build (scripts/build-data.mjs) — runtime ids, BYOK
@@ -82,18 +84,25 @@ test("the runtime (enrichment.mjs) and the shared module agree on the whole corp
     }
 });
 
-test("build-data.mjs consumes the shared module instead of redefining normalization", () => {
-    const source = readFileSync(SCRIPT, "utf8");
-    assert.match(
-        source,
-        /import\s*{[^}]*normalizeId[^}]*}\s*from\s*["']\.\.\/model-router\/normalize\.mjs["']/,
-        "scripts/build-data.mjs must import normalizeId from the shared module"
-    );
-    assert.doesNotMatch(
-        source,
-        /const\s+normalizeId\s*=/,
-        "scripts/build-data.mjs must not keep a local normalizeId implementation"
-    );
+test("build-data pipeline consumes the shared module instead of redefining normalization", () => {
+    // Issue #446: the build pipeline lives in scripts/build-data/*.mjs (plus the
+    // thin orchestrator scripts/build-data.mjs). Whichever module normalizes ids
+    // must import the shared normalizeId, and none may keep a local copy.
+    const pipelineFiles = readdirSync(BUILD_DATA_DIR).filter((file) => file.endsWith(".mjs"));
+    assert.ok(pipelineFiles.length > 0, "scripts/build-data/ has no pipeline modules");
+    let importers = 0;
+    for (const file of pipelineFiles) {
+        const source = readFileSync(join(BUILD_DATA_DIR, file), "utf8");
+        if (/import\s*{[^}]*normalizeId[^}]*}\s*from\s*["']\.\.\/\.\.\/model-router\/normalize\.mjs["']/.test(source)) {
+            importers += 1;
+        }
+        assert.doesNotMatch(
+            source,
+            /const\s+normalizeId\s*=/,
+            `scripts/build-data/${file} must not keep a local normalizeId implementation`
+        );
+    }
+    assert.ok(importers > 0, "the build-data pipeline must import normalizeId from the shared module");
 });
 
 test("every golden snapshot key is a fixed point of the normalizer", () => {

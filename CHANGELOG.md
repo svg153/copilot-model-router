@@ -8,6 +8,25 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.143] - 2026-12-06
+
+- refactor: dividir build-data.mjs en pasos por responsabilidad ([#454](https://github.com/svg153/copilot-model-router/pull/454))
+
+## [1.0.142] - 2026-12-06
+
+- chore: refresh model data snapshot ([#453](https://github.com/svg153/copilot-model-router/pull/453))
+
+## [1.0.141] - 2026-12-06
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.140...v1.0.141).
+
+## [1.0.140] - 2026-12-06
+
+- chore: regla eol-last y diagnóstico !cancelled() en coverage-node-gate ([#449](https://github.com/svg153/copilot-model-router/pull/449))
+- ci: eliminar actions: write de refresh-data.yml ([#450](https://github.com/svg153/copilot-model-router/pull/450))
+- ci: arreglar generador de release notes y backfill CHANGELOG 1.0.136 ([#451](https://github.com/svg153/copilot-model-router/pull/451))
+- docs: corregir prosa obsoleta de cobertura Node 26 en testing-ci.md ([#452](https://github.com/svg153/copilot-model-router/pull/452))
+
 ## [1.0.139] - 2026-12-06
 
 - chore: refresh model data snapshot ([#439](https://github.com/svg153/copilot-model-router/pull/439))
@@ -22,7 +41,10 @@ release, so its entries mirror the published release notes.
 
 ## [1.0.136] - 2026-12-06
 
-- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.135...v1.0.136).
+- ci: expand release paths to scripts and document policy (#427) ([#434](https://github.com/svg153/copilot-model-router/pull/434))
+- test: guard for docs section cross-references in comments (#426) ([#435](https://github.com/svg153/copilot-model-router/pull/435))
+- refactor: split enrichment test suite by group (#431) ([#436](https://github.com/svg153/copilot-model-router/pull/436))
+- refactor: split e2e suite into domain modules (#430) ([#437](https://github.com/svg153/copilot-model-router/pull/437))
 
 ## [1.0.135] - 2026-12-06
 

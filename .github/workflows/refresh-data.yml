@@ -28,12 +28,12 @@ on:
     branches: [main]
     paths:
       - "scripts/build-data.mjs"
+      - "scripts/build-data/**"
       - ".github/workflows/refresh-data.yml"
 
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 
 concurrency:
   group: refresh-model-data

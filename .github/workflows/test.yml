@@ -180,8 +180,10 @@ jobs:
         # #429 the job blocks the build, so a failure here is visible in the
         # checks anyway; the step adds a Step Summary entry pointing at the
         # run so the failing gate is explained without digging through logs.
-        # This step never fails itself.
-        if: failure()
+        # This step never fails itself. `!cancelled()` keeps it from firing on
+        # a cancelled run (#444): a cancel is not a coverage failure, and the
+        # bare `failure()` status would otherwise emit a misleading ::error::.
+        if: ${{ failure() && !cancelled() }}
         shell: bash
         run: |
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
