@@ -75,9 +75,10 @@ test('resolveContained returns an absolute path inside the base and throws outsi
 // Symlink hardening tests (issue #373)
 // ---------------------------------------------------------------------------
 
-test('symlink pointing outside the repo is rejected by isWithinDir', { skip: IS_WIN }, () => {
-  // On Windows, symlink creation may require elevated privileges or developer
-  // mode. We skip on Windows to avoid false failures in CI.
+// On Windows, 'junction' doesn't require admin/developer-mode; use that.
+const LINK_TYPE = IS_WIN ? 'junction' : 'dir';
+
+test('symlink pointing outside the repo is rejected by isWithinDir', () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'path-contained-symlink-'));
   try {
     const repoDir = join(tmpDir, 'repo');
@@ -85,9 +86,9 @@ test('symlink pointing outside the repo is rejected by isWithinDir', { skip: IS_
     mkdirSync(repoDir, { recursive: true });
     mkdirSync(outsideDir, { recursive: true });
 
-    // Create a symlink inside repoDir that points to outsideDir.
+    // Create a symlink/junction inside repoDir that points to outsideDir.
     const symlinkPath = join(repoDir, 'evil-link');
-    symlinkSync(outsideDir, symlinkPath, 'dir');
+    symlinkSync(outsideDir, symlinkPath, LINK_TYPE);
 
     // The symlink path lexically looks contained, but realpath reveals it escapes.
     assert.equal(isWithinDir(repoDir, symlinkPath), false);
@@ -97,16 +98,16 @@ test('symlink pointing outside the repo is rejected by isWithinDir', { skip: IS_
   }
 });
 
-test('symlink pointing inside the repo is accepted by isWithinDir', { skip: IS_WIN }, () => {
+test('symlink pointing inside the repo is accepted by isWithinDir', () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'path-contained-symlink-'));
   try {
     const repoDir = join(tmpDir, 'repo');
     const innerDir = join(repoDir, 'inner');
     mkdirSync(innerDir, { recursive: true });
 
-    // Create a symlink inside repoDir that points to innerDir (still contained).
+    // Create a symlink/junction inside repoDir that points to innerDir (still contained).
     const symlinkPath = join(repoDir, 'good-link');
-    symlinkSync(innerDir, symlinkPath, 'dir');
+    symlinkSync(innerDir, symlinkPath, LINK_TYPE);
 
     assert.equal(isWithinDir(repoDir, symlinkPath), true);
     assert.equal(isWithinDir(repoDir, join(symlinkPath, 'file.txt')), true);
@@ -116,8 +117,6 @@ test('symlink pointing inside the repo is accepted by isWithinDir', { skip: IS_W
 });
 
 test('non-existent paths fall back to lexical containment (partial builds)', () => {
-  // When the target doesn't exist yet (e.g., during a build), the helper must
-  // still use lexical normalisation and not throw or crash.
   const fakeBase = join(REPO_ROOT, 'nonexistent-base-xyz');
   const fakeTarget = join(fakeBase, 'output', 'file.json');
   // The target is lexically inside fakeBase, so it should pass.
@@ -127,7 +126,7 @@ test('non-existent paths fall back to lexical containment (partial builds)', () 
   assert.equal(isWithinDir(fakeBase, escapeTarget), false);
 });
 
-test('resolveContained returns realpath for existing symlink targets', { skip: IS_WIN }, () => {
+test('resolveContained returns realpath for existing symlink targets', () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'path-contained-resolve-'));
   try {
     const repoDir = join(tmpDir, 'repo');
@@ -136,7 +135,7 @@ test('resolveContained returns realpath for existing symlink targets', { skip: I
     writeFileSync(join(innerDir, 'test.txt'), 'hello');
 
     const symlinkDir = join(repoDir, 'link-dir');
-    symlinkSync(innerDir, symlinkDir, 'dir');
+    symlinkSync(innerDir, symlinkDir, LINK_TYPE);
 
     // resolveContained should return the realpath, not the symlink path.
     const result = resolveContained('link-dir/test.txt', repoDir, 'test');

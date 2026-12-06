@@ -20,26 +20,43 @@
 //   * On win32 the comparison is case-insensitive (per the existing repo
 //     convention), so `C:\Foo` contains `c:\foo\bar`.
 
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 
 const IS_WIN = process.platform === "win32";
 
 /**
  * Resolve a path to its real (symlink-resolved) location when it exists;
- * otherwise fall back to plain `resolve` so that partial/in-progress builds
- * still work (the lexical containment check still catches most escapes).
+ * when the full path does not exist (partial builds, leaf artefacts), walk
+ * up to the nearest existing ancestor, realpath that, then re-join the
+ * remaining segments.  This catches symlink traversal even when the leaf
+ * path does not yet exist on disk (issue #373).  If no existing ancestor is
+ * found, fall back to plain lexical resolve().
  */
-function resolved(realOrLexicalPath) {
-    try {
-        if (existsSync(realOrLexicalPath)) {
-            return realpathSync(realOrLexicalPath);
+function resolved(p) {
+    const start = resolve(p);
+    let cur = start;
+    const tail = [];
+    for (;;) {
+        if (existsSync(cur)) {
+            let real = cur;
+            try {
+                real = realpathSync(cur);
+            } catch {
+                /* keep lexical resolution of the found ancestor */
+            }
+            for (let i = tail.length - 1; i >= 0; i -= 1) {
+                real = join(real, tail[i]);
+            }
+            return real;
         }
-    } catch {
-        // realpathSync can throw on certain edge cases (e.g., broken symlinks
-        // that point nowhere). Fall through to the lexical fallback.
+        const parent = dirname(cur);
+        if (parent === cur) {
+            return start; // filesystem root without existing ancestor
+        }
+        tail.push(basename(cur));
+        cur = parent;
     }
-    return resolve(realOrLexicalPath);
 }
 
 /**
