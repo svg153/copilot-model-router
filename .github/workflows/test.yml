@@ -149,6 +149,28 @@ jobs:
         shell: bash
         run: npm run e2e:renderer
 
+  coverage-node-info:
+    # Issue #414: informational coverage leg on the newest Node major (26).
+    # The regression gate (#403) stays pinned to ubuntu + Node 22; this job
+    # only runs scripts/check-coverage.mjs there and logs the margin over the
+    # floors per metric, so a coverage regression that is only visible on the
+    # newest runtime is spotted early. Job-level continue-on-error: it can
+    # never break CI (acceptance criterion of #414), even if the Node 26
+    # toolchain is unavailable on the runner. Cost: one extra Linux job with a
+    # single coverage run — no matrix expansion (docs/testing-ci.md section 4).
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Coverage on Node 26 (informational, #414)
+        shell: bash
+        run: node scripts/check-coverage.mjs
+
   release-integrity:
     # Issue #195: fail when a `chore(release): vX.Y.Z` commit has no matching
     # `vX.Y.Z` tag or no `## [X.Y.Z]` CHANGELOG section (a "phantom release"

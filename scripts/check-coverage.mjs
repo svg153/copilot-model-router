@@ -76,6 +76,15 @@ child.on("close", (code) => {
   }
   console.log(`check-coverage: lines ${measured.lines}% / branches ${measured.branches}% / functions ${measured.functions}%`);
   console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/testing-ci.md section 4)`);
+  // #414: print the margin over the floors per metric so drift on a different
+  // Node major (e.g. the informational Node 26 leg) is visible in the log.
+  const marginPts = (metric) => {
+    const delta = measured[metric] - floors[metric];
+    return `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
+  };
+  console.log(
+    `check-coverage: margins (measured - floor, pts) lines ${marginPts("lines")} / branches ${marginPts("branches")} / functions ${marginPts("functions")}`,
+  );
   if (violations.length > 0) {
     console.error(`check-coverage: COVERAGE REGRESSION: ${violations.join("; ")}.`);
     console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/testing-ci.md.");
