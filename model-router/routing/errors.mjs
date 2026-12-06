@@ -1,0 +1,15 @@
+// Shared error class for user-facing validation failures.
+// Imported by constants (via assertValidModelPins) and by routers (normalizeRouterDoc).
+
+/**
+ * Issue #108: a user-facing, closed-set error. The HTTP API (server.mjs) only
+ * echoes these messages to the canvas; any other error is unexpected and gets
+ * a generic 500 instead, with its detail logged to the extension channel.
+ * Never put secrets, filesystem paths or third-party SDK text in one.
+ */
+export class ClientError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "ClientError";
+    }
+}

@@ -1,0 +1,153 @@
+// Model-id resolution and healing logic.
+// Issue #445: extracted from routing-core.mjs.
+
+import { EFFORT_LEVELS } from "./constants.mjs";
+import { ClientError } from "./errors.mjs";
+
+/**
+ * Resolves a persisted model id to the canonical id the catalog actually knows.
+ *
+ * A bare BYOK id (`qwen3.8-flash`) cannot be resolved by the runtime, which then
+ * silently routes to a different model even under `modelPolicy: "required"`, so
+ * ids are healed against the catalog wherever they are read or written.
+ *
+ * An exact hit wins; an id already carrying a provider prefix is returned
+ * untouched, because remapping it onto a same-named model of *another* provider
+ * would change who is billed; a bare id is resolved only when exactly one catalog
+ * model has it as its basename, since guessing is worse than leaving a visible
+ * misconfiguration.
+ */
+export function resolveModelId(id, models) {
+    if (typeof id !== "string" || !id) return id;
+    const list = Array.isArray(models) ? models : [];
+    if (!list.length) return id;
+    if (list.some((model) => model?.id === id)) return id;
+    if (id.includes("/")) return id;
+    const matches = list.filter((model) => typeof model?.id === "string" && model.id.endsWith(`/${id}`));
+    return matches.length === 1 ? matches[0].id : id;
+}
+
+/**
+ * Effort levels a pinned model can actually use. Mirrors the canvas rule:
+ * the model's own `effortOptions` when it declares a non-empty list, otherwise
+ * the global allowlist. Used to heal a pinned effort exactly the way a pinned
+ * model id is healed, so an effort the model cannot honor never persists.
+ */
+function effortOptionsForModel(modelId, models) {
+    const model = (Array.isArray(models) ? models : []).find((entry) => entry?.id === modelId);
+    if (model && Array.isArray(model.effortOptions) && model.effortOptions.length) {
+        return model.effortOptions;
+    }
+    return EFFORT_LEVELS;
+}
+
+/**
+ * Shallow copy of `routing` with every pinned model id — each role's and each
+ * subagent entry's `model` and every `fallback[]` id — resolved against `models`,
+ * and every pinned effort healed against the model it belongs to. An empty
+ * catalog makes this a strict no-op, so behavior without a live model list is
+ * unchanged. Fallback arrays keep their order and their duplicates.
+ */
+export function normalizeRoutingModels(routing, models) {
+    const list = Array.isArray(models) ? models : [];
+    if (!routing || typeof routing !== "object" || !list.length) return routing;
+
+    const normalizeEntry = (entry) => {
+        if (!entry || typeof entry !== "object") return entry;
+        const out = { ...entry };
+        if ("model" in out) out.model = resolveModelId(out.model, list);
+        if (Array.isArray(out.fallback)) out.fallback = out.fallback.map((id) => resolveModelId(id, list));
+        // Heal the reasoning-effort pin the same way the model pin is healed: a
+        // value the resolved model cannot honor is dropped so it never round-trips.
+        // Workflow roles carry `effort`; subagent entries carry `effortLevel`.
+        for (const field of ["effort", "effortLevel"]) {
+            if (field in out &&
+                (typeof out[field] !== "string" || !effortOptionsForModel(out.model, list).includes(out[field]))) {
+                delete out[field];
+            }
+        }
+        return out;
+    };
+
+    const next = { ...routing };
+    if (routing.roles && typeof routing.roles === "object") {
+        next.roles = Object.fromEntries(
+            Object.entries(routing.roles).map(([role, entry]) => [role, normalizeEntry(entry)])
+        );
+    }
+    if (routing.subagents && typeof routing.subagents === "object" &&
+        routing.subagents.agents && typeof routing.subagents.agents === "object") {
+        next.subagents = {
+            ...routing.subagents,
+            agents: Object.fromEntries(
+                Object.entries(routing.subagents.agents).map(([type, entry]) => [type, normalizeEntry(entry)])
+            ),
+        };
+    }
+    return next;
+}
+
+/**
+ * Issue #388: every model pin the routing config carries — each role's and each
+ * subagent entry's `model` plus their `fallback[]` ids — checked against the
+ * live catalog. Returns `{ where, id }` for pins the catalog cannot confirm,
+ * using `resolveOrNull` semantics: an empty catalog confirms nothing (no-op),
+ * a provider-prefixed id is always accepted, an ambiguous bare id is invalid.
+ */
+export function findInvalidModelPins(routing, models) {
+    const list = Array.isArray(models) ? models : [];
+    if (!routing || typeof routing !== "object" || !list.length) return [];
+    const invalid = [];
+    const check = (id, where) => {
+        if (typeof id !== "string" || !id) return;
+        if (resolveOrNull(id, list) === null) invalid.push({ where, id });
+    };
+    const checkEntry = (entry, base) => {
+        if (!entry || typeof entry !== "object") return;
+        check(entry.model, `${base}.model`);
+        if (Array.isArray(entry.fallback)) {
+            entry.fallback.forEach((id, index) => check(id, `${base}.fallback[${index}]`));
+        }
+    };
+    if (routing.roles && typeof routing.roles === "object") {
+        for (const [role, entry] of Object.entries(routing.roles)) {
+            checkEntry(entry, `roles.${role}`);
+        }
+    }
+    if (routing.subagents && typeof routing.subagents === "object" &&
+        routing.subagents.agents && typeof routing.subagents.agents === "object") {
+        for (const [type, entry] of Object.entries(routing.subagents.agents)) {
+            checkEntry(entry, `subagents.agents.${type}`);
+        }
+    }
+    return invalid;
+}
+
+/**
+ * Issue #388: refuses a config whose pins the catalog cannot confirm, so a bad
+ * id never persists silently — the runtime would otherwise route to a different
+ * model than the pin names. The message is shown verbatim by the canvas.
+ */
+export function assertValidModelPins(routing, models) {
+    const invalid = findInvalidModelPins(routing, models);
+    if (!invalid.length) return;
+    const details = invalid.map(({ where, id }) => `${where} → «${id}»`).join("; ");
+    throw new ClientError(`Pin(s) de modelo no confirmados por el catálogo actual: ${details}.`);
+}
+
+/**
+ * Resolves an id the way resolveModelId does, but reports failure instead of
+ * returning the input: null means "the live catalog cannot confirm this id".
+ * An empty catalog is a strict no-op (nothing to check against), and a
+ * provider-prefixed id is always accepted because remapping it onto another
+ * provider's same-named model would change who is billed.
+ */
+export function resolveOrNull(id, models) {
+    if (typeof id !== "string" || !id) return null;
+    const list = Array.isArray(models) ? models : [];
+    if (!list.length) return id;
+    if (list.some((model) => model?.id === id)) return id;
+    if (id.includes("/")) return id;
+    const matches = list.filter((model) => typeof model?.id === "string" && model.id.endsWith(`/${id}`));
+    return matches.length === 1 ? matches[0].id : null;
+}
