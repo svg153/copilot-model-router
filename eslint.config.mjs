@@ -128,6 +128,12 @@ const rules = {
   "no-useless-escape": "error",
   "no-debugger": "error",
 
+  // Hygiene rule added by #444: files must end with a newline (the coverage
+  // and workflow-pin guards proved byte-level drift is real). Only JS files
+  // are linted, so the ignore list above already keeps vendor/generated
+  // artifacts out of its reach; no per-path exemptions needed.
+  "eol-last": "error",
+
   // Excluded on purpose (not correctness rules): `no-console` — every script in
   // scripts/ prints to stdout by design, and the rule is not part of the
   // recommended set either.
