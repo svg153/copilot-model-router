@@ -32,6 +32,9 @@ deprecated alias that forwards to the same guarded script. The full golden-file
 workflow — commands, the CI gate and the regeneration steps — lives in
 `docs/golden-files.md`.
 
+Tests that depend on real timers (timeouts, idleness, drips, debounce) must
+follow the timing-budget policy in section 6.
+
 Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
 ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
 flows over HTTP: router save, config save, router apply (model pins), undo, the
@@ -65,6 +68,8 @@ live), and a degraded save followed by an English undo (#120 + #142).
 ES: la suite de regresión de enrutado se lanza con `npm test` (`node --test model-router/test/`, todo el directorio; ver `package.json`). El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
 Tras un cambio intencional y revisado del renderer, los pines dorados se regeneran con `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`, issue #261). Cada módulo `renderer/client-*.mjs` tiene su propio pin `__golden__/client-*.js`, y la suite falla si se añade un módulo cliente sin pin o si `update-goldens.mjs` deja de regenerarlo. Reescribir un golden es siempre un acto deliberado: sin `--yes` (o `UPDATE_GOLDENS=1`) el script sale con 1 y no escribe nada, `npm run goldens:check` solo informa de la deriva, y `.github/workflows/test.yml` ejecuta esa comprobación — así que un `npm test` a secas sigue fallando ante la deriva en lugar de curarla. `npm run regen-golden` sobrevive solo como alias deprecado que reenvía al mismo script con guardas. El flujo completo de ficheros dorados — comandos, gate de CI y pasos de regeneración — vive en [`golden-files.md`](golden-files.md).
+
+Los tests que dependen de timers reales (timeouts, inactividad, drips, debounce) deben seguir la política de presupuestos de timing de la sección 6.
 
 Además de la suite unitaria, `npm run e2e` arranca el **servidor real** en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` desechable y recorre los flujos completos por HTTP: guardado de router, guardado de configuración, aplicar router (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el contrato 400 de `ClientError`, el guardián de token (`403` sin `X-Router-Token` y — desde #197 — `403` en `GET /events?token=`, cuyas peticiones anónimas tampoco consumen plaza SSE), un `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los diez módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto de cero si algo falla, nunca toca tus archivos reales y nunca registra el token. La limpieza es de lo mejor posible: cerrar el servidor y borrar el home temporal reintentan y avisan, sin fallar; un directorio bloqueado (`EBUSY` en Windows) ya no puede poner roja una tanda que pasa. `node scripts/smoke.mjs` (`npm run smoke`) solo comprueba sintaxis — esta tanda e2e es el gate funcional.
 
@@ -101,3 +106,62 @@ ES: `npm run test:coverage` (`node --test --experimental-test-coverage "model-ro
 EN: CI tests the last two Node.js LTS majors — currently 22 and 24 — via the matrix in `.github/workflows/test.yml` (`node: ["22", "24"]`), on both ubuntu-latest and windows-latest. `engines` in `package.json` requires `>=22`: Node 20 reached end-of-life on 2026-04-30 and is no longer tested (#416). The coverage regression gate stays pinned to a single leg (ubuntu-latest, Node 22, section 4 above) so the coverage rerun does not multiply the job cost. If a Node 24 leg fails because of a real incompatibility, the documented fallback is to keep the matrix at `["22"]` until the incompatibility is fixed, and note the reason in the PR.
 
 ES: CI prueba los dos últimos majors LTS de Node.js — actualmente 22 y 24 — mediante el matrix de `.github/workflows/test.yml` (`node: ["22", "24"]`), tanto en ubuntu-latest como en windows-latest. `engines` en `package.json` requiere `>=22`: Node 20 alcanzó su fin de vida el 2026-04-30 y ya no se prueba (#416). El gate de cobertura de no-regresión sigue fijado a una sola pierna (ubuntu-latest, Node 22, sección 4 de arriba) para que la rerun de cobertura no multiplique el coste del job. Si una pierna de Node 24 falla por una incompatibilidad real, el fallback documentado es dejar el matrix en `["22"]` hasta corregir la incompatibilidad, anotando el motivo en el PR.
+
+## 6. Timing-sensitive tests (budget policy) / Tests sensibles a timers (política de presupuestos)
+
+EN: Tests that depend on real wall-clock timers — request timeouts, idle
+thresholds, slow-drip bodies, debounce and fuzz over time — must budget for
+coverage instrumentation and loaded CI runners, not just a fast local machine.
+The rules, learned from issue #415 (the slow-drip test in
+`model-router/test/request-timeout.test.mjs` flaked with a 300 ms budget and
+120 ms drip gaps under the #403 coverage gate, and was mitigated in #410 by
+raising `requestTimeoutMs` to 600 ms):
+
+1. **Budget ≥ 2x the expected interval.** Any configured timing value a test
+   exercises against another (e.g. a server `requestTimeoutMs` vs a client
+   drip `gapMs`) needs at least a 2x margin. 600 ms against 120 ms gaps is the
+   reference shape; a budget that is only slightly larger than the interval
+   will flake the moment the event loop slows down.
+2. **Deterministic seeds for temporal fuzz.** Time-based fuzzing or
+   randomized delay injection must use seeded, reproducible values (fixed seed
+   or explicit constants), never `Math.random()` alone, so a failure can be
+   replayed exactly.
+3. **Be wary of small margins under coverage (< 100 ms).** Coverage
+   instrumentation (`--experimental-test-coverage`) and busy runners stretch
+   every timer callback; margins below ~100 ms between "must fire" and "must
+   not fire" thresholds are not reliable. Prefer widening the budget or the
+   gap instead of retrying.
+
+When you change a timing constant, update the test's comment and this policy
+together, and run the affected test at least three times (`node --test`)
+before committing — once is not evidence of stability.
+
+ES: Los tests que dependen de timers reales del reloj — timeouts de petición,
+umbrales de inactividad, cuerpos slow-drip, debounce y fuzz sobre el tiempo —
+deben presupuestar para la instrumentación de cobertura y los runners de CI
+cargados, no solo para una máquina local rápida. Las reglas, aprendidas de la
+issue #415 (el test slow-drip de `model-router/test/request-timeout.test.mjs`
+hacía flake con un presupuesto de 300 ms y gaps de drip de 120 ms bajo el gate
+de cobertura de #403, y se mitigó en #410 subiendo `requestTimeoutMs` a 600
+ms):
+
+1. **Presupuesto ≥ 2x el intervalo esperado.** Cualquier valor de timing
+   configurado que un test ejerce contra otro (p. ej. un `requestTimeoutMs`
+   del servidor frente a un `gapMs` de drip del cliente) necesita al menos un
+   margen de 2x. 600 ms contra gaps de 120 ms es la forma de referencia; un
+   presupuesto apenas mayor que el intervalo flaqueará en cuanto el event loop
+   se ralentice.
+2. **Semillas deterministas para fuzz temporal.** El fuzzing basado en tiempo
+   o la inyección aleatoria de retardos debe usar valores reproducibles con
+   semilla (semilla fija o constantes explícitas), nunca solo
+   `Math.random()`, para poder reejecutar un fallo exactamente.
+3. **Prudencia con márgenes pequeños bajo cobertura (< 100 ms).** La
+   instrumentación de cobertura (`--experimental-test-coverage`) y los runners
+   ocupados estiran cada callback de timer; márgenes de menos de ~100 ms entre
+   umbrales de "debe dispararse" y "no debe dispararse" no son fiables.
+   Prefiere ampliar el presupuesto o el gap antes que reintentar.
+
+Cuando cambies una constante de timing, actualiza el comentario del test y
+esta política a la vez, y corre el test afectado al menos tres veces
+(`node --test`) antes de commitear — una corrida no es evidencia de
+estabilidad.
