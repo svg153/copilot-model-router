@@ -14,9 +14,11 @@ name: Refresh model data
 # ref build the production snapshot and propose it against `main`. The snapshot is verified against the manifest before that PR
 # opens — a PR created with the default GITHUB_TOKEN does not trigger other
 # workflow runs, so the `--verify` gate has to run here rather than in CI on
-# the bot-authored PR. Since #311 the full test suite is still dispatched
-# explicitly against the refresh branch after the PR opens (last step below),
-# so the PR shows lint + test checks before it can merge.
+# the bot-authored PR. Since #375 the full test suite runs inline (last step
+# below) after the PR opens, so the PR shows lint + test checks before it can
+# merge. The previous dispatch-based approach (#311) was unreliable because the
+# dispatch could race with create-pull-request's push, landing checks on a
+# stale commit SHA.
 
 on:
   schedule:
@@ -87,18 +89,29 @@ jobs:
 
             - Built by the `Refresh model data` workflow from the sources pinned in `scripts/build-data.mjs`.
             - `manifest.pin.json` is regenerated together with `manifest.json` in the same build (issue #277), so the pin always ships with the manifest it attests (issue #289).
-            - `node scripts/build-data.mjs --verify` passed in that same run before this PR opened; the build-time gate stays because bot-authored PRs do not auto-trigger the test workflow (GITHUB_TOKEN recursion guard). Since #311 the workflow additionally dispatches `test.yml` (lint + full suite) against this branch after opening the PR, so the checks appear here before merge.
+            - `node scripts/build-data.mjs --verify` passed in that same run before this PR opened; the build-time gate stays because bot-authored PRs do not auto-trigger the test workflow (GITHUB_TOKEN recursion guard). Since #375 the workflow runs the full test suite inline after opening the PR, so the checks appear here before merge.
             - The workflow never pushes to `main` directly; review the snapshot diff before merging.
 
-      - name: Trigger test suite on refresh PR
-        continue-on-error: true
+      - name: Run test suite on refresh PR
         # Issue #311: a PR authored with the default GITHUB_TOKEN does not
         # auto-trigger test.yml (recursion guard), so the data snapshot merged
-        # without CI. Dispatch the suite explicitly against the refresh branch;
-        # the run's checks attach to the PR head commit. An explicit
-        # workflow_dispatch via the API is not subject to the recursion guard.
-        # Skipped when there was no PR (operation=none: no diff this week).
+        # without CI. Issue #375: the previous dispatch-based approach
+        # (gh workflow run test.yml --ref) was unreliable because the dispatch
+        # could race with create-pull-request's push, landing checks on a
+        # stale commit SHA that did not match the PR head. Running the suite
+        # inline here guarantees checks are always on the exact commit that
+        # becomes the PR head. Skipped when there was no PR
+        # (operation=none: no diff this week).
         if: steps.create_pr.outputs.pull-request-operation == 'created' || steps.create_pr.outputs.pull-request-operation == 'updated'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run test.yml --ref chore/refresh-model-data
+        run: |
+          npm ci
+          npm run lint
+          npm run smoke
+          npm run test
+          npm run e2e
+          npm run e2e:renderer
+          node scripts/check-readme.mjs
+          node scripts/check-readme-i18n.mjs
+          node scripts/check-links.mjs
+          npm run goldens:check
+          node scripts/check-release-integrity.mjs
