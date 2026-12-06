@@ -134,6 +134,19 @@ test("rejects empty aliases", () => {
     assert.ok(errors.some((e) => e.includes("aliases")));
 });
 
+test("rejects an alias whose target is not a model (issue #411)", () => {
+    const doc = validDoc();
+    doc.aliases = { "broken-alias": "does-not-exist" };
+    const errors = validateSnapshot(doc);
+    assert.ok(errors.some((e) => e === 'aliases["broken-alias"]: target "does-not-exist" not found in models'));
+});
+
+test("accepts an alias pointing at an existing model (issue #411)", () => {
+    const doc = validDoc();
+    doc.aliases = { "good-alias": "test-model" };
+    assert.deepEqual(validateSnapshot(doc), []);
+});
+
 test("validateSnapshotFile reports unreadable paths instead of throwing", () => {
     const errors = validateSnapshotFile("does-not-exist.json");
     assert.equal(errors.length, 1);

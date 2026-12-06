@@ -11,7 +11,7 @@
 //     numeric counts consistent with the actual model count.
 //   - each model: required fields, numeric types for cost/tokens, known tier
 //     domain, non-empty sources, no credential-bearing URLs in any string.
-//   - aliases: map of slug -> non-empty slug string.
+//   - aliases: map of slug -> non-empty slug string that exists as a model id.
 //
 // Usage: node scripts/validate-snapshot.mjs [path-to-models-enriched.json]
 // Defaults to model-router/data/models-enriched.json. Exits non-zero and
@@ -169,7 +169,13 @@ export function validateSnapshot(doc) {
     } else {
         for (const [from, to] of Object.entries(aliases)) {
             if (typeof from !== "string" || !from.trim()) errors.push(`aliases["${from}"]: empty alias key`);
-            if (typeof to !== "string" || !to.trim()) errors.push(`aliases["${from}"]: expected a non-empty target string`);
+            if (typeof to !== "string" || !to.trim()) {
+                errors.push(`aliases["${from}"]: expected a non-empty target string`);
+            } else if (!Object.prototype.hasOwnProperty.call(models, to)) {
+                // Issue #411: referential integrity — an alias must point at a
+                // model that actually exists in the snapshot.
+                errors.push(`aliases["${from}"]: target "${to}" not found in models`);
+            }
         }
     }
 
