@@ -185,3 +185,71 @@ test("isReleaseNotFoundError distingue not found/404 de otros fallos", { skip: R
     assert.ok(!isReleaseNotFoundError(new Error("network timeout")));
     assert.ok(!isReleaseNotFoundError(null));
 });
+
+// --- Issue #442: extractPrsFromCommits (squash-merge fixture) ---------------
+
+test("extractPrsFromCommits extrae PRs de mensajes squash-merge", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractPrsFromCommits } = await import("../../scripts/generate-release-notes.mjs");
+    // Fixture simulando commits squash-merge reales (patrón #442: rango v1.0.134...v1.0.135).
+    const squashCommits = [
+        "ci: cover npm ecosystem in dependabot (#424) (#432)\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+        "ci: surface Node 26 coverage-leg degradation as warning (#425) (#433)\n\nCo-authored-by: Copilot App",
+        "ci: expand release paths to scripts and document policy (#427) (#434)\n\nCo-authored-by: Copilot App",
+        "test: guard for docs section cross-references in comments (#426) (#435)\n\nCo-authored-by: Copilot App",
+        "refactor: split enrichment test suite by group (#431) (#436)\n\nCo-authored-by: Copilot App",
+        "refactor: split e2e suite into domain modules (#430) (#437)\n\nCo-authored-by: Copilot App",
+        "docs: update CHANGELOG for v1.0.134 [skip ci]",
+        "chore(release): v1.0.135 [skip ci]",
+    ];
+    const result = extractPrsFromCommits(squashCommits);
+    // Solo los 6 PRs squash-mergeados, no los chore/docs.
+    assert.deepEqual(result, [432, 433, 434, 435, 436, 437]);
+});
+
+test("extractPrsFromCommits devuelve array vacío para rango sin PRs", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractPrsFromCommits } = await import("../../scripts/generate-release-notes.mjs");
+    // Fixture del rango v1.0.135...v1.0.136: solo commits chore, sin PRs.
+    const choreOnly = [
+        "docs: update CHANGELOG for v1.0.135 [skip ci]",
+        "chore(release): v1.0.136 [skip ci]",
+    ];
+    const result = extractPrsFromCommits(choreOnly);
+    assert.deepEqual(result, []);
+});
+
+test("extractPrsFromCommits deduplica y maneja entrada vacía/nula", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractPrsFromCommits } = await import("../../scripts/generate-release-notes.mjs");
+    assert.deepEqual(extractPrsFromCommits([]), []);
+    assert.deepEqual(extractPrsFromCommits(null), []);
+    assert.deepEqual(extractPrsFromCommits(undefined), []);
+    // Duplicados: mismo PR aparece dos veces → solo una entrada.
+    const dupes = ["fix: thing (#10)", "chore: bump", "fix: thing (#10)"];
+    assert.deepEqual(extractPrsFromCommits(dupes), [10]);
+});
+
+test("extractPrsFromCommits produce release notes no vacías con fixture squash-merge", { skip: REPO_ONLY_SKIP }, async () => {
+    const { extractPrsFromCommits, groupChanges, renderNotes } = await import("../../scripts/generate-release-notes.mjs");
+    // Fixture completo: commits squash-merge → PRs → notas no vacías.
+    const commits = [
+        "ci: cover npm ecosystem in dependabot (#424) (#432)",
+        "ci: expand release paths to scripts and document policy (#427) (#434)",
+        "refactor: split e2e suite into domain modules (#430) (#437)",
+        "chore(release): v1.0.135 [skip ci]",
+    ];
+    const prNums = extractPrsFromCommits(commits);
+    assert.ok(prNums.length > 0, "debe extraer al menos un PR");
+    // Simular PRs enriquecidos (sin gh real).
+    const prs = prNums.map((n) => ({
+        number: n,
+        title: `PR #${n}`,
+        url: `https://github.com/o/r/pull/${n}`,
+        labels: n === 432 ? ["ci"] : [],
+        linkedIssues: [],
+    }));
+    const groups = groupChanges(prs, {});
+    const notes = renderNotes({ version: "v1.0.135", compareUrl: "https://github.com/o/r/compare/v1.0.134...v1.0.135" }, groups, "en");
+    assert.ok(!notes.includes("No recorded changes"), "no debe decir 'No recorded changes'");
+    assert.ok(notes.includes("#432"), "debe listar PR #432");
+    assert.ok(notes.includes("#434"), "debe listar PR #434");
+    assert.ok(notes.includes("#437"), "debe listar PR #437");
+});

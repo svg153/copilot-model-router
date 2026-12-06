@@ -22,7 +22,10 @@ release, so its entries mirror the published release notes.
 
 ## [1.0.136] - 2026-12-06
 
-- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.135...v1.0.136).
+- ci: expand release paths to scripts and document policy (#427) ([#434](https://github.com/svg153/copilot-model-router/pull/434))
+- test: guard for docs section cross-references in comments (#426) ([#435](https://github.com/svg153/copilot-model-router/pull/435))
+- refactor: split enrichment test suite by group (#431) ([#436](https://github.com/svg153/copilot-model-router/pull/436))
+- refactor: split e2e suite into domain modules (#430) ([#437](https://github.com/svg153/copilot-model-router/pull/437))
 
 ## [1.0.135] - 2026-12-06
 

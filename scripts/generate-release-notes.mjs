@@ -299,6 +299,89 @@ export function resolveSinceDate(from, lookup, now = new Date()) {
     return published.slice(0, 10);
 }
 
+// ---------------------------------------------------------------------------
+// Issue #442: extracción de PRs desde commits squash-merge (rango compare).
+// ---------------------------------------------------------------------------
+
+// Patrón para extraer el número de PR de un mensaje de squash-merge.
+// GitHub genera mensajes como "título (#NNN)" o "título (#NNN) (#MMM)".
+// Nos quedamos con TODOS los números entre paréntesis al final del mensaje,
+// ya que el squash-merge de un PR incluye tanto el # del PR original como el
+// # del PR de squash si hubo rebase. El último es el PR real en main.
+const SQUASH_PR_RE = /\(#(\d+)\)\s*$/;
+
+/**
+ * Extrae números de PR desde una lista de mensajes de commit (squash-merge).
+ * Función pura: recibe strings, devuelve números únicos sin duplicados.
+ * Omite commits que no terminan en (#N) (chore, docs, etc.).
+ *
+ * @param {string[]} commitMessages - Lista de mensajes de commit (solo primera línea).
+ * @returns {number[]} Números de PR en orden de aparición, sin duplicados.
+ */
+export function extractPrsFromCommits(commitMessages) {
+    const nums = [];
+    const seen = new Set();
+    for (const msg of commitMessages ?? []) {
+        // Solo considerar la primera línea del mensaje.
+        const firstLine = String(msg).split("\n")[0];
+        const m = firstLine.match(SQUASH_PR_RE);
+        if (m) {
+            const num = Number(m[1]);
+            if (!seen.has(num)) {
+                seen.add(num);
+                nums.push(num);
+            }
+        }
+    }
+    return nums;
+}
+
+/**
+ * Reúne los cambios usando el endpoint compare de GitHub API entre dos tags.
+ * Extrae PRs squash-mergeados desde los mensajes de commit y enriquece cada
+ * uno con título, URL, labels y linkedIssues. Devuelve { prs, issueLabels }.
+ *
+ * A diferencia de collectChanges (que usa búsqueda por fecha), este método usa
+ * el rango exacto de commits entre dos tags, evitando depender de la fecha de
+ * publicación del tag o ventanas de fallback.
+ */
+export function collectFromCompare(repo, from, to, gh = DEFAULT_GH) {
+    const comparePath = `repos/${repo}/compare/${from}...${to}`;
+    const data = gh.ghJson(["api", comparePath]);
+    const commits = (data.commits ?? []).map((c) => c.commit?.message ?? "");
+    const prNumbers = extractPrsFromCommits(commits);
+
+    const prs = [];
+    const linkedAll = new Set();
+    for (const num of prNumbers) {
+        try {
+            const pr = gh.ghJson(["pr", "view", String(num), "--repo", repo, "--json", "number,title,url,labels,body"]);
+            const linked = parseLinkedIssues(pr.body);
+            linked.forEach((n) => linkedAll.add(n));
+            prs.push({
+                number: pr.number,
+                title: pr.title,
+                url: pr.url,
+                labels: (pr.labels ?? []).map((l) => l.name),
+                linkedIssues: linked,
+            });
+        } catch {
+            // PR no accesible (cerrado sin merge, eliminado, etc.) — se omite.
+        }
+    }
+
+    const issueLabels = {};
+    for (const num of linkedAll) {
+        try {
+            const iss = gh.ghJson(["issue", "view", String(num), "--repo", repo, "--json", "labels,number,url"]);
+            issueLabels[num] = (iss.labels ?? []).map((l) => l.name);
+        } catch {
+            issueLabels[num] = [];
+        }
+    }
+    return { prs, issueLabels };
+}
+
 /**
  * Reúne los cambios usando gh autenticado: PRs mergeados desde la última etiqueta
  * y los labels de sus issues enlazadas. Devuelve { prs, issueLabels }.
@@ -380,7 +463,13 @@ function main() {
     }
     const repo = opts.repo ?? currentRepo();
     const from = opts.from ?? latestTag();
-    const { prs, issueLabels } = collectChanges(repo, from);
+    // Issue #442: cuando se proporcionan ambos tags (--from y --to), usar el
+    // rango compare en lugar de la búsqueda por fecha. Esto evita depender de
+    // la fecha de publicación del tag y garantiza que se capturen todos los
+    // PRs squash-mergeados entre las dos etiquetas.
+    const { prs, issueLabels } = (from && opts.to)
+        ? collectFromCompare(repo, from, opts.to)
+        : collectChanges(repo, from);
     const groups = groupChanges(prs, issueLabels);
     const meta = {
         version: opts.to ?? null,
