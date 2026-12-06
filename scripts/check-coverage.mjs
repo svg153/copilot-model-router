@@ -17,7 +17,12 @@ import { dirname, resolve } from "node:path";
 /** Documented coverage floors (percent). Measured 95.32 / 90.43 / 92.42 on
  *  Node 22 and 90.67 / 86.93 / 85.28 on Node 26 (2026-12, #403); the floors
  *  keep a ~2-5 point margin against the lower of the two so a different
- *  Node minor in CI cannot flap the gate. */
+ *  Node minor in CI cannot flap the gate.
+ *
+ *  Issue #429 re-measured the newest runtime in 3 CI runs
+ *  (90.52 / 86.14 / 85.71, zero variance) plus 3 local runs; every metric
+ *  stayed above the floors, so that leg became a blocking gate — see
+ *  docs/testing-ci.md section 4 (policy marker guard). */
 const THRESHOLDS = { lines: 88, branches: 84, functions: 82 };
 
 function parseArgs(argv) {

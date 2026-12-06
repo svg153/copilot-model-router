@@ -149,17 +149,21 @@ jobs:
         shell: bash
         run: npm run e2e:renderer
 
-  coverage-node-info:
-    # Issue #414: informational coverage leg on the newest Node major (26).
-    # The regression gate (#403) stays pinned to ubuntu + Node 22; this job
-    # only runs scripts/check-coverage.mjs there and logs the margin over the
-    # floors per metric, so a coverage regression that is only visible on the
-    # newest runtime is spotted early. Job-level continue-on-error: it can
-    # never break CI (acceptance criterion of #414), even if the Node 26
-    # toolchain is unavailable on the runner. Cost: one extra Linux job with a
-    # single coverage run — no matrix expansion (docs/testing-ci.md section 4).
+  coverage-node-gate:
+    # Coverage regression gate on the newest runtime. History: #414 added the
+    # leg as informational (job-level continue-on-error), #425 added the
+    # visible degradation warning. Issue #429 (2026-12-06) measured it in
+    # 3 CI runs (workflow_dispatch, refs dispatch-429-a/b/c) plus 3 local
+    # runs: lines 90.52-90.56 / branches 86.14-86.33 / functions 85.71 —
+    # every metric stably above the documented floors (88/84/82) with zero
+    # variance. Per the issue's decision rule a stably above-floor runtime
+    # joins the gate: this job (docs/testing-ci.md section 4, policy marker)
+    # now runs scripts/check-coverage.mjs on the newest major, renamed from
+    # the informational #414 leg, and blocks the build on a regression. The
+    # floors and the matrix (["22","24"]) are unchanged (#429); the #425
+    # failure summary stays as a diagnostic. The decision is machine-checked
+    # by model-router/test/coverage-policy.test.mjs.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -167,27 +171,28 @@ jobs:
         with:
           node-version: "26"
 
-      - name: Coverage on Node 26 (informational, #414)
+      - name: Coverage regression gate on Node 26 (#414, promoted by #429)
         shell: bash
         run: node scripts/check-coverage.mjs
 
-      - name: Surface coverage-leg degradation as a warning (#425)
-        # #425: the job is deliberately non-blocking (job-level
-        # continue-on-error: true), so a failure here used to be only visible
-        # by digging through logs. When any earlier step fails, emit a visible
-        # ::warning:: annotation and a Step Summary entry with a link to the
-        # run. This step never fails itself: CI stays green either way.
+      - name: Summarize a failed Node 26 coverage gate (#425, reworded by #429)
+        # #425 added this diagnostic while the leg was informational. Since
+        # #429 the job blocks the build, so a failure here is visible in the
+        # checks anyway; the step adds a Step Summary entry pointing at the
+        # run so the failing gate is explained without digging through logs.
+        # This step never fails itself.
         if: failure()
         shell: bash
         run: |
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          echo "::warning::The informational Node 26 coverage leg (coverage-node-info) failed. CI stays green by design (job-level continue-on-error), but the newest-runtime coverage drift signal is degraded until this run is investigated: ${RUN_URL}"
+          echo "::error::The Node 26 coverage gate (coverage-node-gate) failed — coverage below the documented floors or a Node 26 toolchain issue. See the logs for the measured metrics and margins: ${RUN_URL}"
           {
-            echo "### ⚠️ Node 26 coverage leg degraded (#425)"
+            echo "### ❌ Node 26 coverage gate failed (#429)"
             echo ""
-            echo "The informational \`coverage-node-info\` job (Node 26 coverage) failed."
-            echo "CI remains green by design (\`continue-on-error: true\`), but the"
-            echo "newest-runtime coverage drift signal is degraded until investigated."
+            echo "The \`coverage-node-gate\` job failed. Since #429 it is a blocking"
+            echo "gate (promoted from the informational #414 leg on 3-run data)."
+            echo "Check the job logs for the measured metrics vs the documented"
+            echo "floors, or for a Node 26 toolchain failure."
             echo ""
             echo "Run: ${RUN_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
