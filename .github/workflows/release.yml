@@ -2,10 +2,16 @@
 # extension code lands on main (issue #36), so the locally installed copy never
 # goes stale without a downloadable artifact.
 #
-# Recursion guard: this workflow only fires for paths under model-router/**,
-# while the version-bump commit below touches only package.json at the repo
-# root — so the bump push cannot retrigger a release. The [skip ci] marker in
-# the bump message is belt and braces for pathless workflows (test.yml).
+# Trigger paths (issue #427): model-router/** (the shipped extension) and
+# scripts/** (the operational scripts — smoke, e2e, coverage, release tooling —
+# are part of the product surface, so they must produce a release too).
+#
+# Recursion guard: this workflow only fires for paths under model-router/** and
+# scripts/**, while the version-bump commit below touches only package.json at
+# the repo root and the CHANGELOG commit only touches CHANGELOG.md — neither is
+# under a trigger path, so neither push can retrigger a release. The [skip ci]
+# marker in those messages is belt and braces for pathless workflows (test.yml).
+# The release-trigger policy is documented in docs/testing-ci.md section 7.
 name: Release
 
 on:
@@ -13,6 +19,7 @@ on:
     branches: [main]
     paths:
       - "model-router/**"
+      - "scripts/**"
   workflow_dispatch:
 
 permissions:

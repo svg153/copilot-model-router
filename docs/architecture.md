@@ -346,6 +346,26 @@ idéntica en ambos idiomas: `npm test`, `npm run smoke`, `npm run e2e`,
 
 ---
 
+## 7. Release triggers / Disparadores de release
+
+EN: a release is published only when a push to `main` touches `model-router/**`
+or `scripts/**` (issue #427 — the operational scripts are part of the product
+surface), or when started manually via `workflow_dispatch`. Docs, workflows,
+READMEs, `CHANGELOG.md` and `.software-factory/**` never trigger a release, and
+the bot's own bump/CHANGELOG commits cannot recurse (they touch neither trigger
+path and carry `[skip ci]`). Full policy: [`testing-ci.md`](testing-ci.md)
+section 7.
+
+ES: solo se publica un release cuando un push a `main` toca `model-router/**` o
+`scripts/**` (issue #427 — los scripts operativos forman parte de la superficie
+del producto), o cuando se arranca manualmente vía `workflow_dispatch`. Los
+docs, los workflows, los README, `CHANGELOG.md` y `.software-factory/**` nunca
+disparan un release, y los commits propios del bot (bump/CHANGELOG) no pueden
+recursar (no tocan ningún path de disparo y llevan `[skip ci]`). Política
+completa: [`testing-ci.md`](testing-ci.md) sección 7.
+
+---
+
 See also / Consulta también: [`token-threat-model.md`](token-threat-model.md)
 (token threat model / modelo de amenaza del token) and
 [`branch-protection.md`](branch-protection.md) (CI/release gates / gates de CI y

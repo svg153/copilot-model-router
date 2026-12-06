@@ -165,3 +165,30 @@ Cuando cambies una constante de timing, actualiza el comentario del test y
 esta política a la vez, y corre el test afectado al menos tres veces
 (`node --test`) antes de commitear — una corrida no es evidencia de
 estabilidad.
+
+## 7. Release trigger policy / Política de disparo de releases
+
+EN: `.github/workflows/release.yml` runs on every push to `main` whose diff
+touches `model-router/**` (the shipped extension) or `scripts/**` (the
+operational scripts — smoke, e2e, coverage and release tooling — are part of
+the product surface, issue #427), and can also be started manually via
+`workflow_dispatch`. Everything else deliberately does **not** trigger a
+release: `docs/**`, `.github/workflows/**`, the READMEs, `CHANGELOG.md` and
+`.software-factory/**` are all outside the trigger paths. The recursion guard
+holds after the paths were widened: the automatic version-bump commit touches
+only `package.json` at the repo root and the CHANGELOG commit only
+`CHANGELOG.md`, neither under a trigger path — and both commit messages carry
+`[skip ci]` as belt and braces for workflows without path filters.
+
+ES: `.github/workflows/release.yml` se ejecuta en cada push a `main` cuyo diff
+toca `model-router/**` (la extensión publicada) o `scripts/**` (los scripts
+operativos — smoke, e2e, cobertura y tooling de release — forman parte de la
+superficie del producto, issue #427), y también puede arrancarse manualmente
+vía `workflow_dispatch`. Todo lo demás **no** dispara release de forma
+deliberada: `docs/**`, `.github/workflows/**`, los README, `CHANGELOG.md` y
+`.software-factory/**` quedan fuera de los paths de disparo. El guard de
+recursión sigue intacto tras ampliar los paths: el commit automático de bump
+de versión solo toca `package.json` en la raíz del repo y el commit del
+CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de disparo — y ambos
+mensajes llevan `[skip ci]` como doble garantía para los workflows sin
+filtro de paths.
