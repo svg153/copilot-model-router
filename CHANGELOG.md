@@ -8,6 +8,16 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.126] - 2026-12-06
+
+- test: HTTP integration for 400 rejection of invalid model pins ([#406](https://github.com/svg153/copilot-model-router/pull/406))
+- test: e2e coverage for 412 precondition conflicts and GET /catalog ([#407](https://github.com/svg153/copilot-model-router/pull/407))
+- test: unit + persistence guards for isSafeRouterName boundary cases ([#408](https://github.com/svg153/copilot-model-router/pull/408))
+
+## [1.0.125] - 2026-12-06
+
+- test: guard that npm script file references exist (#398) ([#404](https://github.com/svg153/copilot-model-router/pull/404))
+
 ## [1.0.124] - 2026-12-06
 
 - chore: refresh model data snapshot ([#391](https://github.com/svg153/copilot-model-router/pull/391))
