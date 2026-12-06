@@ -59,6 +59,13 @@ jobs:
       - name: Build snapshot
         run: node scripts/build-data.mjs
 
+      - name: Validate snapshot schema
+        # Issue #400: field-level schema gate (required fields, numeric types,
+        # credential-free URLs) BEFORE the snapshot is committed. test-packaging
+        # and --verify check packaging/hashes, not field shapes, so a malformed
+        # upstream model would otherwise only surface in the PR's CI.
+        run: node scripts/validate-snapshot.mjs model-router/data/models-enriched.json
+
       - name: Verify snapshot against manifest
         # The PR below carries exactly these bytes, so gate on them now: CI
         # would not run on a PR authored with the default GITHUB_TOKEN.
@@ -89,7 +96,7 @@ jobs:
 
             - Built by the `Refresh model data` workflow from the sources pinned in `scripts/build-data.mjs`.
             - `manifest.pin.json` is regenerated together with `manifest.json` in the same build (issue #277), so the pin always ships with the manifest it attests (issue #289).
-            - `node scripts/build-data.mjs --verify` passed in that same run before this PR opened; the build-time gate stays because bot-authored PRs do not auto-trigger the test workflow (GITHUB_TOKEN recursion guard). Since #375 the workflow runs the full test suite inline after opening the PR, so the checks appear here before merge.
+            - `node scripts/validate-snapshot.mjs` (issue #400 schema gate) and `node scripts/build-data.mjs --verify` passed in that same run before this PR opened; the build-time gate stays because bot-authored PRs do not auto-trigger the test workflow (GITHUB_TOKEN recursion guard). Since #375 the workflow runs the full test suite inline after opening the PR, so the checks appear here before merge.
             - The workflow never pushes to `main` directly; review the snapshot diff before merging.
 
       - name: Run test suite on refresh PR
@@ -116,3 +123,4 @@ jobs:
           npm run goldens:check
           node scripts/check-release-integrity.mjs
           node scripts/test-packaging.mjs
+          node scripts/validate-snapshot.mjs model-router/data/models-enriched.json
