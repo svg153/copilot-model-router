@@ -18,7 +18,7 @@
     "goldens:update": "node scripts/update-goldens.mjs",
     "goldens:check": "node scripts/update-goldens.mjs --check",
     "test": "node --test model-router/test/",
-    "test:coverage": "node --test --experimental-test-coverage \"model-router/test/**/*.test.mjs\"",
+    "test:coverage": "node scripts/check-coverage-node.mjs && node --test --experimental-test-coverage \"model-router/test/**/*.test.mjs\"",
     "test:coverage:check": "node scripts/check-coverage.mjs",
     "e2e": "node scripts/e2e.mjs",
     "e2e:renderer": "node scripts/test-renderer-flows.mjs"
