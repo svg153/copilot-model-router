@@ -36,7 +36,7 @@ jobs:
   full-integrity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Always inspect production `main`, never the ref a manual run was
           # dispatched from. Full depth + tags are required: the gate walks
@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           # Aligned with the primary test/release version (22); the script
           # inspects repo text and git refs only, not the runtime.

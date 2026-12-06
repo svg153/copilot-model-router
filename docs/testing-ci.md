@@ -209,3 +209,30 @@ de versión solo toca `package.json` en la raíz del repo y el commit del
 CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de disparo — y ambos
 mensajes llevan `[skip ci]` como doble garantía para los workflows sin
 filtro de paths.
+
+## 8. GitHub Actions pinning policy / Política de pin de GitHub Actions
+
+EN: every `uses:` directive in `.github/workflows/*.yml` must pin the action
+to a full 40-hex commit SHA with a version comment, e.g.
+`uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7`
+(issue #428). Movable refs (`@v7`, `@main`) are a supply-chain risk: the ref
+can be repointed at different code after review, so an audit that passed once
+no longer describes what actually runs. Dependabot (`github-actions`
+ecosystem) keeps the SHAs updated automatically. The policy is enforced by the
+regression guard `model-router/test/workflow-action-pins.test.mjs`, which
+fails `npm test` when any `uses:` lacks a 40-hex SHA or its SHA pin is missing
+the `# vX.Y.Z` comment. When updating an action, replace the SHA and the
+comment in the same commit so the diff stays reviewable.
+
+ES: toda directiva `uses:` en `.github/workflows/*.yml` debe fijar la action a
+un SHA completo de 40 hex con comentario de versión, p. ej.
+`uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7`
+(issue #428). Las refs movibles (`@v7`, `@main`) son un riesgo de cadena de
+suministro: la ref puede re-apuntar a código distinto tras la revisión, de
+modo que una auditoría que pasó una vez ya no describe lo que se ejecuta de
+realmente. Dependabot (ecosistema `github-actions`) mantiene los SHA
+actualizados automáticamente. La política la aplica el guard de no-regresión
+`model-router/test/workflow-action-pins.test.mjs`, que falla `npm test` cuando
+algún `uses:` carece de SHA de 40 hex o cuando su pin SHA no lleva el
+comentario `# vX.Y.Z`. Al actualizar una action, sustituye el SHA y el
+comentario en el mismo commit para que el diff siga siendo revisable.
