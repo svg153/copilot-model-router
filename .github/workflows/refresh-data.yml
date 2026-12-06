@@ -28,6 +28,7 @@ on:
     branches: [main]
     paths:
       - "scripts/build-data.mjs"
+      - "scripts/build-data/**"
       - ".github/workflows/refresh-data.yml"
 
 permissions:
