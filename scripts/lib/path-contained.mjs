@@ -1,4 +1,4 @@
-// Shared path-containment helpers (issue #372).
+// Shared path-containment helpers (issues #372, #373).
 //
 // Previously two divergent copies existed: `isWithinRepo` in
 // scripts/check-links.mjs (a pre-resolved, case-sensitive `startsWith`) and
@@ -9,6 +9,10 @@
 //   * Both sides are fully resolved first, so interior traversal such as
 //     `base/foo/../../outside` normalises away and is correctly reported as
 //     outside.
+//   * Symlinks are resolved via `fs.realpathSync` so that a symlink pointing
+//     outside the repo cannot alias an external path past the containment
+//     check (issue #373).  When a path does not yet exist (partial builds),
+//     we fall back to lexical `resolve` so valid workflows are not blocked.
 //   * The escape test uses the platform separator (`..` + sep, or a bare `..`)
 //     and rejects an absolute `relative()` result, so a legitimate sibling
 //     entry literally named `..cache` is not misread as an escape, and a path
@@ -17,16 +21,41 @@
 //     convention), so `C:\Foo` contains `c:\foo\bar`.
 
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
 
 const IS_WIN = process.platform === "win32";
 
 /**
+ * Resolve a path to its real (symlink-resolved) location when it exists;
+ * otherwise fall back to plain `resolve` so that partial/in-progress builds
+ * still work (the lexical containment check still catches most escapes).
+ */
+function resolved(realOrLexicalPath) {
+    try {
+        if (existsSync(realOrLexicalPath)) {
+            return realpathSync(realOrLexicalPath);
+        }
+    } catch {
+        // realpathSync can throw on certain edge cases (e.g., broken symlinks
+        // that point nowhere). Fall through to the lexical fallback.
+    }
+    return resolve(realOrLexicalPath);
+}
+
+/**
  * True when `target` resolves to a location contained inside `baseDir` (the
  * directory itself counts as contained).
+ *
+ * Both sides are resolved via `fs.realpathSync` so that interior symlinks
+ * cannot alias an external path past the containment check.  When either
+ * path does not exist on disk (partial builds, new artefacts), we fall back
+ * to the plain `resolve` lexical normalisation — the escape test is still
+ * effective for obvious `..` traversal, and we avoid failing valid workflows
+ * that reference paths which will exist once the build finishes.
  */
 export function isWithinDir(baseDir, target) {
-    let base = resolve(baseDir);
-    let tgt = resolve(target);
+    let base = resolved(baseDir);
+    let tgt = resolved(target);
     if (IS_WIN) {
         base = base.toLowerCase();
         tgt = tgt.toLowerCase();
@@ -55,6 +84,16 @@ export function resolveContained(unsafePath, baseDir, label) {
     const absolute = resolve(baseDir, unsafePath);
     if (!isWithinDir(baseDir, absolute)) {
         throw new Error(`${label} path escapes its expected directory: "${unsafePath}" (resolved to ${absolute})`);
+    }
+    // When the resolved target exists on disk, prefer its realpath so that
+    // downstream callers receive a canonical symlink-free path.  Fall back
+    // to the lexical absolute path when the target doesn't exist yet.
+    try {
+        if (existsSync(absolute)) {
+            return realpathSync(absolute);
+        }
+    } catch {
+        // ignore — fall through to lexical path
     }
     return absolute;
 }
