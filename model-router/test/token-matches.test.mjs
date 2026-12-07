@@ -75,3 +75,4 @@ test("mismatched lengths never throw (hashing fixes digest length)", () => {
     assert.doesNotThrow(() => tokenMatches("x".repeat(1), "y".repeat(100000)));
     assert.doesNotThrow(() => tokenMatches("", "z".repeat(65536)));
 });
+
