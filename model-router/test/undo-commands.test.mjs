@@ -15,9 +15,18 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const home = await mkdtemp(join(tmpdir(), "model-router-undo-cmds-"));
+// Issue #622: register teardown immediately after creating the temp dir so it
+// always runs, even if a dynamic import or an assert in the middle throws.
+// Without this the mkdtemp home leaked into %TEMP% on every run, unlike the
+// rest of the suite (see persistence-units.test.mjs / routers-undo-stack).
+after(async () => {
+    delete process.env.COPILOT_HOME;
+    await removeTempDir(home);
+});
 process.env.COPILOT_HOME = home;
 
 const undoCommands = await import("../persistence/undo-commands.mjs");
