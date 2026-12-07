@@ -107,7 +107,7 @@ button, select, input {
     font: inherit;
     color: inherit;
     background: var(--background-color-default, #ffffff);
-    border: 1px solid var(--border-color-default, #d1d9e0);
+    border: 1px solid var(--color-input-border, var(--border-color-default, #d1d9e0));
     border-radius: 8px;
     padding: 5px 11px;
     transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, transform .06s ease;
@@ -116,10 +116,10 @@ button { cursor: pointer; }
 button:hover { background: var(--background-color-muted, #f6f8fa); border-color: color-mix(in srgb, var(--text-color-muted, #59636e) 40%, transparent); }
 button:active { transform: translateY(1px); }
 button.primary {
-    background: linear-gradient(180deg, color-mix(in srgb, var(--color-focus-outline, #0969da) 88%, #ffffff), var(--color-focus-outline, #0969da));
-    border-color: var(--color-focus-outline, #0969da);
-    color: var(--color-white, #ffffff);
-    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-focus-outline, #0969da) 40%, transparent);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent, #0969da) 88%, #ffffff), var(--color-accent, #0969da));
+    border-color: var(--color-accent, #0969da);
+    color: var(--color-accent-foreground, #ffffff);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--color-accent, #0969da) 40%, transparent);
 }
 button.primary:hover { filter: brightness(1.08); }
 button.danger { color: var(--true-color-red, #cf222e); border-color: color-mix(in srgb, var(--true-color-red, #cf222e) 45%, transparent); }
@@ -176,7 +176,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 tbody tr { transition: background-color .12s ease; }
 tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--text-color-muted, #59636e) 4%, transparent); }
 tbody tr:hover td { background: color-mix(in srgb, var(--color-focus-outline, #0969da) 7%, transparent); }
-tr.mine td { background: color-mix(in srgb, var(--color-focus-outline, #0969da) 9%, transparent) !important; }
+tr.mine td { background: color-mix(in srgb, var(--color-selection, #0969da) 9%, transparent) !important; }
 
 .chip {
     display: inline-block; padding: 1px 8px; border-radius: 999px;

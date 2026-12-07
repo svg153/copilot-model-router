@@ -12,7 +12,9 @@ Part of [`docs/architecture.md`](../architecture.md).
 ```
 renderer/
 ├── index.mjs               — entrada del renderer
-├── styles.mjs              — ensamblador: STYLES = STYLES_BASE + STYLES_MODALS
+├── styles.mjs              — ensamblador: STYLES = STYLES_THEME + STYLES_BASE + STYLES_MODALS
+├── styles-theme.mjs        — STYLES_THEME: tokens --vscode-* → variables del panel
+│                              (tema claro/oscuro/alto contraste en runtime, issue #641)
 ├── styles-constants.mjs    — STYLES_BASE: root, layout, cabecera, tablas, chips
 ├── styles-modals.mjs       — STYLES_MODALS: modales picker, cards, metros, escena,
 │                              scrollbars (issue #470; renombrado en #486 desde el
