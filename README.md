@@ -421,6 +421,20 @@ vez de persistirlo en silencio y que el runtime rutee después a otro modelo. Un
 catálogo vacío no confirma nada (guardado no-op), un id con prefijo de proveedor se
 acepta siempre y un id pelón ambiguo es inválido.
 
+Perfiles exportables (`GET /routers/export`, `POST /routers/import`, issue #642):
+`GET /routers/export` devuelve un JSON portable con toda la configuración (`routing`
+más `routers`), saneado de secretos: cualquier clave que parezca un secreto
+(`token`, `secret`, `password`, `api_key`, `authorization`, `credential`…) se omite
+recursivamente antes de escribir el fichero. `POST /routers/import` recibe ese
+mismo formato (`{ format: "copilot-model-router-profile", version, exportedAt,
+routing, routers }`), valida el esquema completo, comprueba cada pin de modelo
+contra el catálogo vivo (mismas reglas que `POST /save`), rechaza datos malformados
+con un `ClientError` legible y, si la revisión de routing cambió desde la exportación
+(`baseRevision`), responde `412` en vez de pisar el estado local. La importación
+reemplaza la configuración entera en un solo paso y queda revertible con un único
+**Deshacer**. El canvas añade los botones **Exportar** y **Importar** (con modal de
+confirmación) junto a **Deshacer**.
+
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
 validan con el mismo regex que cualquier guardado antes de cualquier
@@ -462,6 +476,19 @@ EN: Both undo endpoints share the same semantics (issue #141): `POST /undo`
 `ClientError` message both when there is no previous copy and when the copy already
 matches the current state (a no-op), instead of silently returning `200` with nothing
 changed. The canvas shows that notice in red and never reports a false success.
+
+EN: Exportable profiles (`GET /routers/export`, `POST /routers/import`, issue #642):
+`GET /routers/export` returns a portable JSON with the whole configuration (`routing`
+plus `routers`), sanitized of secrets: any key that looks like a secret (`token`,
+`secret`, `password`, `api_key`, `authorization`, `credential`…) is recursively
+stripped before the file is written. `POST /routers/import` accepts that same format
+(`{ format: "copilot-model-router-profile", version, exportedAt, routing, routers }`),
+validates the full schema, checks every model pin against the live catalog (same rules
+as `POST /save`), rejects malformed data with a readable `ClientError` and, when the
+routing revision changed since the export (`baseRevision`), replies `412` instead of
+overwriting local state. Import replaces the whole configuration in a single step and
+is revertible with one **Undo**. The canvas adds **Export** and **Import** buttons
+(with a confirmation modal) next to **Undo**.
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are
