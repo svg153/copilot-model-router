@@ -60,8 +60,8 @@ jobs:
         shell: bash
         run: |
           audit_output=""
-          exit_code=0
           for attempt in 1 2 3; do
+            exit_code=0
             echo "=== Attempt ${attempt}/3: npm run audit ==="
             audit_output="$(npm run audit 2>&1)" || exit_code=$?
             echo "$audit_output"
