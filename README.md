@@ -705,7 +705,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 
 | Documento | Contenido |
 | --- | --- |
-| `docs/architecture.md` | Arquitectura del servidor tras la división modular de la ronda 14 (issue #306). |
+| `docs/architecture.md` | Índice de la arquitectura tras la división modular de la ronda 14 (issue #306); los ficheros temáticos viven en `docs/architecture/` (issue #498): `routing.md`, `server.md`, `renderer.md`, `data-pipeline.md`. |
 | `docs/branch-protection.md` | Cómo se aplican y verifican las reglas de protección de `main`. |
 | `docs/golden-files.md` | Los pines dorados del renderer: qué son, el gate de CI y el flujo de regeneración controlada (issue #261). |
 | `docs/token-threat-model.md` | Modelo de amenaza del token loopback por instancia, incluido el plano de datos de terceros (issues #219/#338). |
@@ -713,6 +713,8 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 | `docs/catalog-ui.md` | Comportamiento del catálogo de sesión: cascada de fabricante, precio y benchmarks, recomendación, filtro por fabricante y pestaña 3D (issue #337). |
 | `docs/configuration.md` | Configuración en detalle: fijación permanente sin la extensión, Auto, proveedores externos y cadenas de fallback (issue #337). |
 | `docs/server-internals.md` | Interior del servidor: timeout de inactividad por petición (issue #278) y la estructura modular de la ronda 14 (issue #337). |
+| `docs/sdk-contract.md` | Contrato del SDK de Copilot: qué superficies de `@github/copilot-sdk/extension` fijan los contract tests y cómo falla CI ante un drift (issue #501). |
+| `docs/repo-hygiene.md` | Higiene del repositorio: política y script de poda de ramas (`scripts/prune-branches.mjs`) (issue #459). |
 | `docs/testing-ci.md` | Todos los gates de pruebas, lint, goldens y end-to-end, en local y en CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | Decisión de peso de `models-enriched.json`: métricas medidas, campos que más bytes cuestan y disparadores de revisión (issue #468). |
 
