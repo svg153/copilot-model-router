@@ -53,7 +53,7 @@ jobs:
         with:
           # #213: aligned with the primary test/release version (22) so the
           # snapshot artifacts are generated on the same runtime the extension
-          # is tested and released against (package.json engines: >=20).
+          # is tested and released against (package.json engines: >=22).
           node-version: "22"
 
       - name: Build snapshot

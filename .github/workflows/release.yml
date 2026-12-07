@@ -47,7 +47,7 @@ jobs:
         with:
           # #213: pinned to 22, the version the test suite primarily validates,
           # so released code is never built/published on a different runtime
-          # than the one it was tested under (package.json engines: >=20).
+          # than the one it was tested under (package.json engines: >=22).
           node-version: "22"
 
       - name: Validate and commit version bump (bounded retry)
