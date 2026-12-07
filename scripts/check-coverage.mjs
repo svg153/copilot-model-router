@@ -16,7 +16,8 @@
 // before the persistence tests ran and pin healing became a no-op. The
 // coverage gate inherited that fragility — the suite failure surfaced as an
 // opaque "the test suite itself failed" and the gate went red for a reason
-// unrelated to coverage. Mitigations (the floors 90/84/84 are NOT relaxed):
+// unrelated to coverage. Mitigations (the #469 hardening does NOT relax the
+// floors):
 //   1. a pin-healing preflight probe runs the persistence tests alone before
 //      the coverage run, so this failure class is caught early with an
 //      accurate diagnosis instead of a confusing suite-level one;
@@ -27,7 +28,7 @@
 //      range-validated, so a malformed summary, a NaN reading or an override
 //      outside 0-100 can never silently pass the gate.
 //
-// Usage: node scripts/check-coverage.mjs [--lines 90] [--branches 84] [--functions 84]
+// Usage: node scripts/check-coverage.mjs [--lines 90] [--branches 85] [--functions 84]
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -48,8 +49,14 @@ import { dirname, resolve } from "node:path";
  *  raised to keep the ~2-point cushion against the lower reading; branches
  *  stays at 84 because the round-18 tests did not raise branch coverage
  *  (86.78 - 85 = 1.78 pts of margin would be below the cushion and could
- *  flap the blocking Node 26 gate). */
-export const THRESHOLDS = { lines: 90, branches: 84, functions: 84 };
+ *  flap the blocking Node 26 gate).
+ *
+ *  Issue #619 re-measured after the round-19 tests landed: 92.28 / 86.98 /
+ *  86.74 on Node 26 (2026-12). The branch margin over the floor of 84 was
+ *  +2.98 pts, clearing the issue's >=2-point-margin rule, so branches was
+ *  raised 84 -> 85; the post-raise margin (86.98 - 85 = 1.98 pts) still
+ *  passes the blocking Node 26 gate. */
+export const THRESHOLDS = { lines: 90, branches: 85, functions: 84 };
 
 /** #469: the test file whose persistence tests reproduce the #458/#469
  *  anomaly; the preflight probe runs it alone before the coverage run. */
