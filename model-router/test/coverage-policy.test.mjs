@@ -103,8 +103,8 @@ test("#429 did not change the matrix or engines (#429)", async () => {
 // ---- #469: the gate logic itself -----------------------------------------
 
 test("the #469 mitigation keeps the documented floors and parses both summary formats", () => {
-    assert.deepEqual(THRESHOLDS, { lines: 90, branches: 84, functions: 84 },
-        "the documented floors must stay in sync with scripts/check-coverage.mjs (#590 re-measurement)");
+    assert.deepEqual(THRESHOLDS, { lines: 90, branches: 85, functions: 84 },
+        "the documented floors must stay in sync with scripts/check-coverage.mjs (#619 re-measurement)");
     // TAP style ("#" prefix, Node 20/22) and spec style ("ℹ" prefix, newer).
     const tap = "# all files                     |  95.32 |    90.43 |   92.42 |";
     const spec = "ℹ all files                     |  90.52 |    86.14 |   85.71 |";
@@ -120,7 +120,7 @@ test("evaluateCoverageFloors blocks a regression and passes the #429 measurement
         evaluateCoverageFloors({ lines: 90.52, branches: 86.14, functions: 85.71 }, THRESHOLDS),
         [],
     );
-    const violations = evaluateCoverageFloors({ lines: 89.99, branches: 84, functions: 84 }, THRESHOLDS);
+    const violations = evaluateCoverageFloors({ lines: 89.99, branches: 85, functions: 84 }, THRESHOLDS);
     assert.equal(violations.length, 1);
     assert.match(violations[0], /lines 89\.99% < floor 90%/);
     // #469: a NaN or out-of-range reading must not pass silently
