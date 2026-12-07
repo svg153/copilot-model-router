@@ -138,7 +138,11 @@ jobs:
         # drops below the documented floors (lines 88 / branches 84 /
         # functions 82 — see docs/testing-ci.md section 4). Still pinned to one
         # matrix leg (ubuntu + Node 22, like the other single-leg gates) so the
-        # coverage rerun does not quadruple the job cost.
+        # coverage rerun does not quadruple the job cost. Since #469 the script
+        # also runs a preflight probe of the pin-validation tests alone first,
+        # so the Node 22 hook-ordering anomaly that blocked #458 is diagnosed
+        # up front instead of hiding inside a full-suite failure; the floors
+        # (88/84/82) are unchanged (#469).
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         shell: bash
         run: npm run test:coverage:check
