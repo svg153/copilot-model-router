@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
+// Issue #500: imported through the routing barrel.
+const { CLIENT_ACTIONS } = await import("../renderer/routing-view.mjs");
 
 // Same shape as client-error-contract.test.mjs#topLevelFunction: grab a function
 // body up to its column-0 closing brace so the test runs the real shipped code.

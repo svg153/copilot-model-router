@@ -13,14 +13,13 @@
 import { createHash } from "node:crypto";
 import { STYLES } from "./styles.mjs";
 import { BODY } from "./body.mjs";
-import { CLIENT_CORE } from "./client-core.mjs";
-import { CLIENT_ROUTING } from "./client-routing.mjs";
-import { CLIENT_ROUTERS } from "./client-routers.mjs";
-import { CLIENT_CATALOG } from "./client-catalog.mjs";
-import { CLIENT_BENCH } from "./client-bench.mjs";
-import { CLIENT_SCENE } from "./client-scene.mjs";
-import { CLIENT_GUIDE } from "./client-guide.mjs";
-import { CLIENT_ACTIONS } from "./client-actions.mjs";
+// Issue #500: client sections are pulled through the three domain barrels
+// (catalog / routing / scene) instead of eight individual client-*.mjs files.
+// The CLIENT join order below is unchanged, so the rendered document stays
+// byte-identical (golden-pinned).
+import { CLIENT_CORE, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_GUIDE } from "./catalog-view.mjs";
+import { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } from "./routing-view.mjs";
+import { CLIENT_SCENE } from "./scene-view.mjs";
 const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_GUIDE, CLIENT_ACTIONS].join("\n") + "\n";
 
 /** Serialize a value for embedding inside an inline <script> block. */
