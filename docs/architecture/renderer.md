@@ -43,6 +43,116 @@ por `scripts/update-goldens.mjs --check` en CI.
 
 ---
 
+## `renderer/body-strings.mjs` — contrato / contract (issue #460)
+
+EN: extracted verbatim from `body.mjs` in #460 (shipped in PR #508). It owns the
+i18n HTML of each section of the canvas body and exports exactly one function
+per section — `headerHtml()`, `barTopHtml()`, `tabsHtml()`, `routingHtml()`,
+`routersHtml()`, `catalogHtml()`, `benchHtml()`, `sceneHtml()`, `guideHtml()` —
+each returning a static HTML template string. Contract details:
+
+- **Bilingual by construction**: every visible string ships as a pair of
+  `<span class="ie">` (Spanish) and `<span class="ien">` (English); the language
+  toggle switches between them client-side. No runtime i18n lookup happens here.
+- **No state, no I/O**: the functions are pure — they parse nothing and fetch
+  nothing; they only normalize the markup shape (section → one function, tab
+  order preserved).
+- **Sole consumer**: `renderer/body.mjs` imports the nine functions and joins
+  them in tab order into the exported `BODY` constant, which `renderer.mjs`
+  embeds into the canvas HTML (guarded by the goldens in CI).
+- **Tests**: `model-router/test/body-strings.test.mjs` asserts one exported
+  function per section, that `BODY` joins them in tab order, and that every tab
+  has its button and panel inside its own section.
+
+ES: extraído verbatim de `body.mjs` en #460 (empezado en PR #508). Posee el HTML
+i18n de cada sección del body del canvas y exporta exactamente una función por
+sección — `headerHtml()`, `barTopHtml()`, `tabsHtml()`, `routingHtml()`,
+`routersHtml()`, `catalogHtml()`, `benchHtml()`, `sceneHtml()`, `guideHtml()` —
+cada una devuelve un template HTML estático. Detalles del contrato:
+
+- **Bilingüe por construcción**: cada string visible viaja como par de
+  `<span class="ie">` (español) y `<span class="ien">` (inglés); el toggle de
+  idioma los intercambia en el cliente. Aquí no hay ninguna búsqueda i18n en
+  tiempo de ejecución.
+- **Sin estado, sin I/O**: las funciones son puras — no parsean ni hacen fetch;
+  solo normalizan la forma del marcado (una sección → una función, orden de
+  pestañas preservado).
+- **Único consumidor**: `renderer/body.mjs` importa las nueve funciones y las
+  une en orden de pestañas en la constante exportada `BODY`, que `renderer.mjs`
+  incrusta en el HTML del canvas (custodiado por los goldens en CI).
+- **Tests**: `model-router/test/body-strings.test.mjs` comprueba una función por
+  sección, que `BODY` las une en orden de pestañas y que cada pestaña tiene su
+  botón y su panel dentro de su sección.
+
+---
+
+## E2E flows 16-18 — dominio `coverage` / dominio de cobertura (issue #559, PR #563)
+
+EN: `scripts/e2e/coverage.mjs` covers critical server routes that had no
+real-HTTP assertions. Each flow restores what it changes so later domains stay
+unperturbed:
+
+- **Flow 16 — read paths + guards**: `GET /defaults` and `GET /data` (200,
+  `cache-control: no-store`, valid shape, no path leaks), 404 on unknown paths
+  and non-bundled vendor assets, vendor path-traversal (`..%2f`) → 404, and the
+  Host-binder guard (raw `http.request` with a foreign `Host` header → 403,
+  because `fetch` forbids setting `Host`).
+- **Flow 17 — `/routers/delete` + `/routers/undo` cycle**: saves a second
+  router, confirms it lists; delete with a stale `baseRevision` → 412 with the
+  server conflict payload; delete with the correct revision → 200 (router gone,
+  `undos` depth increases); `/routers/undo` restores it.
+- **Flow 18 — `POST /reset` → undo restores**: captures the current routing and
+  revision, resets to defaults (200, revision advanced), then `POST /undo`
+  restores the pre-reset state both in the response and on disk.
+
+Dependency sketch among the e2e modules (`scripts/e2e.mjs` is the orchestrator;
+each module exports `run(ctx)` and shares `helpers.mjs` fixtures + HTTP harness
+— `get`, `post`, `check`, `report`, `assertNoPathLeak`):
+
+```
+basics(1) → routers(2-4) → conflicts(5) → sse(6) → canvas(7) → persistence(8)
+    → conflicts(9) → catalog(10) → subagent(11) → gaps(12-15) → coverage(16-18)
+```
+
+Ordering constraints that matter for `coverage.mjs`: it runs **after** `gaps.mjs`
+(issue #559), because flow 18's `/reset` pushes an undo snapshot that could
+perturb the gaps domain's undo-stack assertions if it ran earlier.
+
+ES: `scripts/e2e/coverage.mjs` cubre rutas críticas del servidor que no tenían
+aserciones a nivel HTTP real. Cada flujo restaura lo que cambia para no perturbar
+los dominios posteriores:
+
+- **Flow 16 — paths de lectura + guardas**: `GET /defaults` y `GET /data` (200,
+  `cache-control: no-store`, forma válida, sin fugas de paths), 404 en paths
+  desconocidos y assets vendor no empaquetados, path-traversal de vendor
+  (`..%2f`) → 404, y la guarda del Host-binder (`http.request` crudo con un
+  header `Host` ajeno → 403, porque `fetch` prohíbe fijar `Host`).
+- **Flow 17 — ciclo `/routers/delete` + `/routers/undo`**: guarda un segundo
+  router y confirma que aparece en la lista; borrado con `baseRevision` obsoleta
+  → 412 con el payload de conflicto del servidor; borrado con la revisión
+  correcta → 200 (router fuera, profundidad de `undos` aumenta);
+  `/routers/undo` lo restaura.
+- **Flow 18 — `POST /reset` → undo restaura**: captura el routing y la revisión
+  actuales, restaura los valores por defecto (200, revisión avanza), y
+  `POST /undo` restaura el estado previo tanto en la respuesta como en disco.
+
+Sketch de dependencias entre los módulos e2e (`scripts/e2e.mjs` es el
+orquestador; cada módulo exporta `run(ctx)` y comparte los fixtures + harness
+HTTP de `helpers.mjs` — `get`, `post`, `check`, `report`, `assertNoPathLeak`):
+
+```
+basics(1) → routers(2-4) → conflicts(5) → sse(6) → canvas(7) → persistence(8)
+    → conflicts(9) → catalog(10) → subagent(11) → gaps(12-15) → coverage(16-18)
+```
+
+Restricciones de orden que importan para `coverage.mjs`: corre **después** de
+`gaps.mjs` (issue #559), porque el `/reset` del flow 18 empuja un snapshot de
+undo que podría perturbar las aserciones del stack de undo del dominio gaps si
+corriera antes. La suite completa y sus gates viven en
+[`docs/testing-ci.md`](../testing-ci.md).
+
+---
+
 ## Post-split rules / Reglas post-split
 
 Since the #486 rename the old non-semantic `…-2` file name no longer appears
