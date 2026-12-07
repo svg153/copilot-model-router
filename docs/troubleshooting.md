@@ -51,9 +51,9 @@ cat "$env:COPILOT_HOME\extensions\model-router\artifacts\routing.json" 2>$null |
   will carry the new revision.
 - Stuck lock: the lock uses a PID probe (`process.kill(pid, 0)`) and a TTL
   backstop (`STALE_MS = 30 000`). If the writer has truly died, the next acquirer
-  reaps the lock automatically. If you see repeated 412s or the error message
-  *"Otra escritura de routing.json está en curso; espera un momento y vuelve a
-  intentarlo"* (ClientError from `routing-lock.mjs` — acquire timeout of 10 s
+  reaps the lock automatically. If a POST instead returns a **400** with the
+  curated message *"Otra escritura de routing.json está en curso; espera un momento y vuelve a
+  intentarlo"* (`ClientError` from `routing-lock.mjs` — acquire timeout of 10 s
   and polling at 25 ms), the lock is still legitimately held. Wait and retry, or
   restart the Canvas / Copilot Desktop process.
 
@@ -97,9 +97,9 @@ cat "$env:COPILOT_HOME\extensions\model-router\artifacts\routing.json" 2>$null |
   el siguiente POST llevará la nueva revisión.
 - Lock atascado: el lock usa una prueba de PID (`process.kill(pid, 0)`) y una
   salvaguarda TTL (`STALE_MS = 30 000`). Si el escritor ha muerto, el siguiente
-  acquiridor reapa el lock automáticamente. Si ves 412s repetidos o el mensaje de
-  error *"Otra escritura de routing.json está en curso; espera un momento y vuelve a
-  intentarlo"* (ClientError desde `routing-lock.mjs` — timeout de adquisición de 10 s
+  acquiridor reapa el lock automáticamente. Si un POST devuelve en cambio un **400**
+  con el mensaje curado *"Otra escritura de routing.json está en curso; espera un momento y vuelve a
+  intentarlo"* (`ClientError` desde `routing-lock.mjs` — timeout de adquisición de 10 s
   y polling a 25 ms), el lock aún se mantiene legítimamente. Espera y reintenta, o
   reinicia el proceso del Canvas / Copilot Desktop.
 
@@ -341,20 +341,17 @@ down, the canvas does not receive updates from the loopback server.
 
 **Diagnosing locally:**
 
-1. Check the loopback server URL (the extension prints it on boot). Copy it and paste
-   into a new browser tab to verify it opens the SSE stream:
-
-   ```
-   http://127.0.0.1:PORT/events?token=YOUR_TOKEN
-   ```
-
-   Or, using the fetch-based client (same as the canvas):
+1. Check the loopback server URL (the extension prints it on boot). Open the
+   `/events` stream with the per-instance token in the `Authorization` header —
+   the legacy `?token=` query param is **deliberately not read** (issue #467: the
+   secret must stay out of URLs), so a token-less `EventSource` gets 403:
 
    ```powershell
    curl -H "Authorization: Bearer YOUR_TOKEN" http://127.0.0.1:PORT/events -N
    ```
 
-   Press Ctrl+C to stop.
+   Press Ctrl+C to stop. A successful open prints `retry: 3000` and `: connected`;
+   comment frames (`: ping`) arrive every 20 s.
 
 2. Count active SSE connections:
 
@@ -395,19 +392,17 @@ cambios de enrutado: si el stream SSE está caído, el Canvas no recibe las actu
 **Diagnóstico local:**
 
 1. Comprueba la URL del servidor loopback (la extensión la imprime al arrancar).
-   Copiala y pégala en una pestaña nueva para verificar que abre el stream SSE:
-
-   ```
-   http://127.0.0.1:PORT/events?token=YOUR_TOKEN
-   ```
-
-   O, usando el cliente basado en fetch (igual que el Canvas):
+   Abre el stream `/events` con el token por instancia en la cabecera `Authorization`;
+   el antiguo parámetro `?token=` en la query **se ignora deliberadamente** (issue
+   #467: el secreto debe salir de las URLs), así que un `EventSource` sin token
+   recibe 403:
 
    ```powershell
    curl -H "Authorization: Bearer YOUR_TOKEN" http://127.0.0.1:PORT/events -N
    ```
 
-   Pulsa Ctrl+C para detenerlo.
+   Pulsa Ctrl+C para detenerlo. Una apertura correcta imprime `retry: 3000` y
+   `: connected`; los frames de comentario (`: ping`) llegan cada 20 s.
 
 2. Cuenta las conexiones SSE activas:
 
