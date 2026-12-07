@@ -33,6 +33,11 @@ import { performance } from "node:perf_hooks";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const BUDGET_MS = 500; // reference budget from issue #309 (report, not a gate)
+// Issue #555: hard ceiling on child probes. Without it, a regression that
+// stalls the event loop before listen() would hang the CI gate indefinitely
+// (until GitHub's default ~360 min job timeout). On timeout spawnSync kills
+// the child and sets r.error (ETIMEDOUT); we turn that into a clear failure.
+const CHILD_TIMEOUT_MS = 60000;
 
 // Import order matters for interpretation: the first entry pays for shared
 // node:* core modules (node:crypto via http.mjs), later ones show the
@@ -58,7 +63,9 @@ function measureImport(relPath) {
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", code, url], {
         encoding: "utf8",
         windowsHide: true,
+        timeout: CHILD_TIMEOUT_MS,
     });
+    if (r.error) throw new Error(`import probe failed for ${relPath} (${r.error.message})`);
     if (r.status !== 0) throw new Error(`import probe failed for ${relPath}: ${r.stderr}`);
     return Number(r.stdout);
 }
@@ -83,9 +90,16 @@ async function profileBoot() {
                 encoding: "utf8",
                 env: { ...process.env, COPILOT_ROUTER_PROFILE_STARTUP: "1" },
                 windowsHide: true,
+                timeout: CHILD_TIMEOUT_MS,
             }
         );
         const wallMs = performance.now() - t0;
+        if (r.error) {
+            throw new Error(
+                `boot child failed: timed out after ${CHILD_TIMEOUT_MS}ms ` +
+                    `(${r.error.message}) — likely an event-loop stall before listen() (#555)`
+            );
+        }
         if (r.status !== 0) throw new Error(`boot child failed: ${r.stderr}`);
         const summary = JSON.parse(r.stdout.trim().split("\n").pop());
         return { wallMs, summary, stages: r.stderr.split("\n").filter((l) => l.includes("startup profile:")) };

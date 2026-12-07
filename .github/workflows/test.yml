@@ -192,6 +192,9 @@ jobs:
     # Blocking by design: no continue-on-error (machine-checked by
     # model-router/test/startup-perf-gate-policy.test.mjs).
     runs-on: ubuntu-latest
+    # Issue #555: bound the job so a hung boot child fails fast instead of
+    # burning GitHub's default ~360 min job timeout on every push and PR.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
