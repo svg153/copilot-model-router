@@ -45,6 +45,7 @@ pinned module:
 | `client-catalog.js` | `model-router/renderer/client-catalog.mjs` | `CLIENT_CATALOG` |
 | `client-bench.js` | `model-router/renderer/client-bench.mjs` | `CLIENT_BENCH` |
 | `client-scene.js` | `model-router/renderer/client-scene.mjs` | `CLIENT_SCENE` |
+| `client-scene-render.js` | `model-router/renderer/client-scene-render.mjs` | `CLIENT_SCENE_RENDER` |
 | `client-guide.js` | `model-router/renderer/client-guide.mjs` | `CLIENT_GUIDE` |
 | `client-actions.js` | `model-router/renderer/client-actions.mjs` | `CLIENT_ACTIONS` |
 | `client-modal.js` | `model-router/renderer/client-modal.mjs` | `CLIENT_MODAL` |

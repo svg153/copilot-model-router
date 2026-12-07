@@ -21,6 +21,7 @@
 //   persistence/router-files.mjs   readRouterFiles / loadRouters / revision fingerprint
 //   persistence/tmp-gc.mjs         orphaned writeAtomic temporary reclamation (#179/#192/#193)
 //   persistence/undo-stack.mjs     bounded routers snapshot stack + undo-depth cache (#166/#196)
+//   persistence/undo-commands.mjs  snapshot / restore / drop primitives of that stack (#166, split #466)
 //   persistence/rename-journal.mjs write-ahead rename journal + journaled commit (#180)
 //   persistence/recovery.mjs       startup/mutation reconcile (#178)
 
