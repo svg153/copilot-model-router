@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { EventEmitter } from "node:events";
-import { removeTempDir, assertNoPathLeak, closeServer } from "./suite-helpers.mjs";
+import { removeTempDir, assertNoPathLeak, closeServer, retryTransientFs } from "./suite-helpers.mjs";
 
 // --- isolation: COPILOT_HOME set before the fs-fault seam module is imported --
 const home = await mkdtemp(join(tmpdir(), "model-router-570-"));
@@ -20,7 +20,9 @@ const artifacts = join(home, "extensions", "model-router", "artifacts");
 await mkdir(artifacts, { recursive: true });
 
 // Seed a valid routing.json so the server can boot without a 500.
-await writeFile(
+// Real-fs happy path: retry on transient Windows locks (#634). The injected
+// failures below are NOT wrapped — their errno is what the tests assert on.
+await retryTransientFs(() => writeFile(
     join(artifacts, "routing.json"),
     JSON.stringify({
         version: 1,
@@ -28,7 +30,7 @@ await writeFile(
         subagents: { agents: {} },
     }),
     "utf8"
-);
+));
 
 // Import modules that depend on COPILOT_HOME (persistence, routing, http,
 // server) — all read the home path from routing-core.mjs which resolves
@@ -177,12 +179,12 @@ test("POST /routing triggers routing.json fs write error → 500 sanitized, no-s
 //    apply handler calls saveRouting as part of its post-catalog-patch step).
 test("POST /routers/apply triggers routing.json fs write error → 500 sanitized, no-store", async () => {
     // Ensure the router exists on disk first.
-    await routing.saveRouter({
+    await retryTransientFs(() => routing.saveRouter({
         version: 1,
         name: "apply-lane",
         switching: "manual",
         routes: [{ name: "plan", models: ["custom/plan"] }],
-    });
+    }));
     logged.length = 0;
     injectFsFailure(
         "writeFile",

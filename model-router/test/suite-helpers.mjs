@@ -64,6 +64,44 @@ export async function removeTempDir(dir, { attempts = 5, delayMs = 120 } = {}) {
     }
 }
 
+/**
+ * Retry a function that performs real fs operations, on the transient Windows
+ * lock codes (EPERM/EBUSY/EACCES) that an antivirus scan or the search indexer
+ * can leave behind on a just-written file.  Returns the first successful
+ * result; rethrows immediately on any non-transient errno (e.g. ENOSPC/EIO/
+ * ENOENT) and on exhaustion.
+ *
+ * IMPORTANT: wrap ONLY happy-path real-fs operations.  Never wrap a call that
+ * arms or expects an injected fault (`injectFsFailure` + `assert.rejects`): the
+ * seam is one-shot, so retrying an injected EACCES/EPERM would let the write
+ * succeed after the errno already fired and break the rejection assertion.
+ *
+ * Port of the EBUSY/EPERM retry pattern already used by
+ * `removeTempDir` and `atomic-write.test.mjs` (issue #143 / issue #634).
+ *
+ * @param {() => Promise<any>} fn  – happy-path real-fs operation (seed, readFile, saveRouting, saveRouter, etc.)
+ * @param {object} [opts]
+ * @param {number} [opts.attempts]
+ * @param {number} [opts.delayMs]
+ * @returns {Promise<any>} resolves with the first successful result of `fn`
+ */
+export async function retryTransientFs(fn, { attempts = 5, delayMs = 120 } = {}) {
+    const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await fn();
+        } catch (error) {
+            if (error?.code && !TRANSIENT.has(error.code)) {
+                throw error; // non-transient: rethrow immediately (preserves injected errno)
+            }
+            if (attempt >= attempts) {
+                throw error; // exhausted: let the test see the final failure
+            }
+            await sleep(delayMs * attempt);
+        }
+    }
+}
+
 // A Windows path looks like "C:\x" or "C:/x", but the naive /[A-Za-z]:[\\/]/
 // matches any "word:" followed by a slash: the "p:/" of "https://…", a data: URI,
 // or "time:/" inside a curated message. The lookbehind keeps the drive letter

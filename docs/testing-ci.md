@@ -143,6 +143,66 @@ nivel de fuente en `model-router/test/atomic-write.test.mjs` fijan el doble gate
 para que un refactor futuro no pueda eliminar silenciosamente ninguna de las
 dos condiciones.
 
+### Deterministic fs-error injection suites (issue #634)
+
+EN: The fs-fault injection suites (`model-router/test/persistence-errors.test.mjs`
+and `model-router/test/error-hygiene.test.mjs`) arm single-shot errno failures
+through the seam above — that part is fully deterministic. The nondeterminism
+reported on Windows with Node v26 came from the **real-fs happy-path operations**
+those suites also perform next to the injected calls: seed writes, healthy
+`saveRouting`/`saveRouter`/`undoRouting` round-trips (writeAtomic = tmp write +
+rename, plus the raw `copyFile` backup) and file reads. An antivirus scan or the
+search indexer can hold a transient lock on a just-written file, surfacing as a
+real `EPERM`/`EBUSY`/`EACCES` that has nothing to do with the injected errno —
+12 local failures on Windows Node 26 while the CI matrix (Node 22/24) stayed
+green.
+
+The policy, matching the transient-retry pattern `removeTempDir` (#143) and
+`atomic-write.test.mjs` already use:
+
+1. **Wrap happy-path real-fs ops** with `retryTransientFs`
+   (`model-router/test/suite-helpers.mjs`): it retries only on
+   `EPERM`/`EBUSY`/`EACCES`, up to 5 attempts with linear backoff (120 ms ×
+   attempt number), and rethrows any other errno immediately.
+2. **Never wrap the injected-failure calls** (`injectFsFailure` +
+   `assert.rejects`): the seam is one-shot, so a retry would let the write
+   succeed after the injected errno already fired and break the rejection
+   assertion. Their errno is the contract under test and must propagate verbatim.
+3. **No skips.** Skip count is **0**: the suites run deterministically on every
+   platform — including local Windows Node 26 — and on the CI matrix, so
+   `npm test` is green everywhere without platform-conditional skips.
+
+ES: Las suites de inyección de fallos fs
+(`model-router/test/persistence-errors.test.mjs` y
+`model-router/test/error-hygiene.test.mjs`) arman fallos de errno de un solo uso
+a través del seam de arriba — esa parte es totalmente determinista. La
+nondeterminismo reportado en Windows con Node v26 venía de las
+**operaciones reales de fs del camino sano** que esas suites también ejecutan
+junto a las llamadas inyectadas: escrituras de semilla, round-trips sanos de
+`saveRouting`/`saveRouter`/`undoRouting` (writeAtomic = escritura tmp + rename,
+más el `copyFile` crudo del backup) y lecturas de ficheros. Un escaneo del
+antivirus o el indexador pueden mantener un lock transitorio sobre un fichero
+recién escrito, lo que se manifiesta como un `EPERM`/`EBUSY`/`EACCES` real sin
+relación con el errno inyectado — 12 fallos locales en Windows Node 26 mientras
+la matriz CI (Node 22/24) seguía en verde.
+
+La política, siguiendo el patrón de reintento transitorio que ya usan
+`removeTempDir` (#143) y `atomic-write.test.mjs`:
+
+1. **Envolver las operaciones reales del camino sano** con `retryTransientFs`
+   (`model-router/test/suite-helpers.mjs`): reintenta solo sobre
+   `EPERM`/`EBUSY`/`EACCES`, hasta 5 intentos con backoff lineal (120 ms ×
+   número de intento), y relanza de inmediato cualquier otro errno.
+2. **Nunca envolver las llamadas de fallo inyectado** (`injectFsFailure` +
+   `assert.rejects`): el seam es de un solo uso, así que un reintento dejaría
+   que la escritura tuviera éxito después de que el errno inyectado ya se hubiera
+   disparado, rompiendo la aserción de rechazo. Su errno es el contrato bajo
+   prueba y debe propagarse verbatim.
+3. **Sin skips.** El conteo de skips es **0**: las suites corren de forma
+   determinista en toda plataforma — incluida la local Windows Node 26 — y en la
+   matriz CI, de modo que `npm test` está verde en todas partes sin skips
+   condicionales por plataforma.
+
 ### Prohibited pattern: `new Function()` / Patrón prohibido: `new Function()` (issue #497)
 
 EN: `new Function()` is **forbidden in production code**. It is `eval` in

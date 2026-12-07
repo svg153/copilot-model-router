@@ -30,7 +30,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { removeTempDir } from "./suite-helpers.mjs";
+import { removeTempDir, retryTransientFs } from "./suite-helpers.mjs";
 
 // --- throwaway COPILOT_HOME, set before the persistence module is imported ----
 const home = await mkdtemp(join(tmpdir(), "model-router-310-"));
@@ -77,8 +77,11 @@ function isRoutingTmp(path) {
 }
 
 async function seed(raw = SEED_A) {
-    await rm(routingBakFile, { force: true });
-    await writeFile(routingFile, raw, "utf8");
+    // Real-fs happy path: retry on the transient Windows locks an antivirus or
+    // the indexer can leave behind (#634). The injected-failure calls below are
+    // NOT wrapped — their errno is the assertion under test.
+    await retryTransientFs(() => rm(routingBakFile, { force: true }));
+    await retryTransientFs(() => writeFile(routingFile, raw, "utf8"));
 }
 
 async function tmpLeftovers(dir) {
@@ -91,7 +94,8 @@ async function tmpLeftovers(dir) {
 }
 
 async function routingModel() {
-    return JSON.parse(await readFile(routingFile, "utf8")).roles.plan.model;
+    const raw = await retryTransientFs(() => readFile(routingFile, "utf8"));
+    return JSON.parse(raw).roles.plan.model;
 }
 
 before(() => {
@@ -170,7 +174,7 @@ test("saveRouting EPERM (lock transitorio en rename): degrada sin corromper", as
 
     assert.equal(await routingModel(), "custom/plan");
     // The failed attempt left the state clean, so a retry with no injection lands.
-    await routing.saveRouting({ roles: { plan: { model: "custom/flash" } } });
+    await retryTransientFs(() => routing.saveRouting({ roles: { plan: { model: "custom/flash" } } }));
     assert.equal(await routingModel(), "custom/flash", "tras el fallo transitorio, un reintento sano persiste");
     assert.deepEqual(await tmpLeftovers(artifacts), []);
 });
@@ -198,7 +202,7 @@ test("resetRouting con rename fallido: conserva el routing.json previo (no reset
 test("undoRouting tras un save fallido: sin cuelgue, sin errno de sistema, solo un 400 controlado", async () => {
     await seed();
     // Un save sano primero: fija una versión previa real y su backup.
-    await routing.saveRouting({ roles: { plan: { model: "custom/flash" } } });
+    await retryTransientFs(() => routing.saveRouting({ roles: { plan: { model: "custom/flash" } } }));
 
     // Ahora un save que falla con ENOSPC sobre la tmp.
     injectFsFailure("writeFile", isRoutingTmp, { code: "ENOSPC" });
@@ -235,8 +239,8 @@ test("undoRouting tras un save fallido: sin cuelgue, sin errno de sistema, solo 
 // ---------------------------------------------------------------------------
 test("undoRouting normal restaura la versión previa (el seam no altera el camino sano)", async () => {
     await seed();
-    await routing.saveRouting({ roles: { plan: { model: "custom/flash" } } }); // A→B
-    const out = await routing.undoRouting(); // B→A
+    await retryTransientFs(() => routing.saveRouting({ roles: { plan: { model: "custom/flash" } } })); // A→B
+    const out = await retryTransientFs(() => routing.undoRouting()); // B→A
     assert.equal(out.roles.plan.model, "custom/plan", "undo devolvió el valor original");
     assert.equal(await routingModel(), "custom/plan", "y lo dejó en disco");
 });
@@ -276,7 +280,7 @@ test("sin la env de inyección, un ENOSPC armado es no-op (gate #198 intacto)", 
     delete process.env.COPILOT_ROUTER_FS_INJECTION;
     try {
         injectFsFailure("writeFile", isRoutingTmp, { code: "ENOSPC" });
-        await routing.saveRouting({ roles: { plan: { model: "custom/flash" } } }); // no debe rechazar
+        await retryTransientFs(() => routing.saveRouting({ roles: { plan: { model: "custom/flash" } } })); // no debe rechazar
         assert.equal(await routingModel(), "custom/flash", "el seam gateado no armó el fallo");
         assert.deepEqual(await tmpLeftovers(artifacts), []);
     } finally {
