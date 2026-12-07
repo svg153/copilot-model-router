@@ -12,7 +12,7 @@
 // constants) is a safe ESM cycle: neither module runs cross-module code at load
 // time — every binding is only touched inside function bodies, at call time.
 
-import { mkdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { isSafeRouterName } from "../routing-core.mjs";
@@ -20,6 +20,7 @@ import { writeAtomic } from "./atomic-write.mjs";
 import { ROUTERS_BAK_DIR, ROUTERS_DIR, RENAME_MARKER } from "./paths.mjs";
 import { fingerprintFiles, readRouterFiles } from "./router-files.mjs";
 import { invalidateUndoDepthCache, readLevels } from "./undo-stack.mjs";
+import { ClientError } from "../routing/errors.mjs";
 
 // ------------------------- undo snapshot stack (issue #166) ------------------
 //
@@ -80,6 +81,62 @@ function sameFileSet(a, b) {
     return names.length === Object.keys(b).length && names.every((name) => b[name] === a[name]);
 }
 
+// Issue #638: un snapshot truncado (proceso muerto a mitad del write) no debe
+// poder borrar routers legítimos en un restore posterior. El .meta del nivel
+// lleva el fingerprint del contenido snapshoteado; restoreLevel lo usa como
+// marcador de commit: si falta el .meta o el fingerprint no cuadra, el nivel
+// está incompleto o corrupto y el restore aborta sin tocar disco.
+const CORRUPT_SNAPSHOT_MESSAGE =
+    "El snapshot de deshacer de routers está corrupto o incompleto; no se ha modificado ningún router.";
+
+/**
+ * Valida que cada *.json del snapshot sea JSON parseable y un objeto no-nulo,
+ * de modo que un fichero truncado por un crash se detecte antes de escribir o
+ * borrar nada. Lanza ClientError (→ 400 curated) en el primer fichero ilegible.
+ *
+ * @param {import("../routing/types.mjs").RouterFiles} files
+ * @returns {void}
+ */
+function validateSnapshotContent(files) {
+    for (const content of Object.values(files)) {
+        let doc;
+        try {
+            doc = JSON.parse(content.replace(/^\uFEFF/, ""));
+        } catch {
+            throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+        }
+        if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+            throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+        }
+    }
+}
+
+/**
+ * Lee un nivel del stack y prueba su integridad completa antes de tocar disco:
+ * valida el contenido de cada router y, cuando el nivel trae .meta con
+ * revision, verifica que el fingerprint recalcado cuadre (snapshot completo).
+ * `verified` indica si la integridad está probada: solo un nivel verificado
+ * autoriza al restore a borrar routers que el snapshot no conocía.
+ *
+ * @param {string} dir - directorio del nivel.
+ * @returns {Promise<{ files: import("../routing/types.mjs").RouterFiles, verified: boolean }>}
+ */
+async function readValidatedSnapshot(dir) {
+    const files = await readRouterFiles(dir);
+    validateSnapshotContent(files);
+    let revision = null;
+    try {
+        const meta = JSON.parse(await readFile(join(dir, LEVEL_META_FILE), "utf8"));
+        if (meta && typeof meta === "object" && typeof meta.revision === "string") revision = meta.revision;
+    } catch {
+        /* sin .meta legible: la completitud no es verificable */
+    }
+    if (revision !== null && fingerprintFiles(files) !== revision) {
+        throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+    }
+    return { files, verified: revision !== null };
+}
+
 /**
  * Snapshots the current routers directory as a new stack level before a mutation,
  * mirroring backupRouting's lesson: a snapshot identical to the newest level is
@@ -109,13 +166,17 @@ export async function snapshotRouters(kind = "save") {
     const dir = levelDirFor((newest?.id ?? LEGACY_LEVEL_ID) + 1);
     await rm(dir, { recursive: true, force: true });
     await mkdir(dir, { recursive: true });
+    // Issue #638: cada fichero del nivel se escribe atómico (tmp + rename), así
+    // un proceso que muere a mitad del snapshot nunca deja bytes truncados: o el
+    // fichero completo está, o no existe. El .meta va al final y lleva el
+    // fingerprint del contenido: es el marcador de commit que permite a
+    // restoreLevel probar la integridad completa del nivel antes de borrar nada.
     for (const [file, content] of Object.entries(current)) {
-        await writeFile(join(dir, file), content, "utf8");
+        await writeAtomic(join(dir, file), content);
     }
-    await writeFile(
+    await writeAtomic(
         join(dir, LEVEL_META_FILE),
-        `${JSON.stringify({ kind, timestamp: new Date().toISOString(), revision: fingerprintFiles(current) }, null, 2)}\n`,
-        "utf8"
+        `${JSON.stringify({ kind, timestamp: new Date().toISOString(), revision: fingerprintFiles(current) }, null, 2)}\n`
     );
     // Bounded stack: the oldest level falls off first, a pending legacy snapshot
     // included, so the depth never exceeds UNDO_STACK_LIMIT.
@@ -141,7 +202,7 @@ export async function writeRootMarkerMirror(levels) {
     const marker = await readLevelMarker(newest.dir);
     if (marker) {
         await mkdir(ROUTERS_BAK_DIR, { recursive: true });
-        await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), JSON.stringify(marker), "utf8");
+        await writeAtomic(join(ROUTERS_BAK_DIR, RENAME_MARKER), JSON.stringify(marker));
     }
 }
 
@@ -173,6 +234,11 @@ export async function dropLevel(level) {
  */
 async function restoreLegacyLevel(level) {
     const backup = await readRouterFiles(level.dir);
+    // Issue #638: valida el contenido del backup antes de tocar disco, igual que
+    // el nivel moderno. El backup plano no trae .meta, así que la completitud no
+    // es verificable; la semántica single-step nunca borra en bloque lo que el
+    // backup no conocía, y el unlink del marker es semántica de rename.
+    validateSnapshotContent(backup);
     let changed = false;
     for (const file of Object.keys(backup)) {
         const prevRaw = backup[file];
@@ -211,7 +277,10 @@ async function restoreLegacyLevel(level) {
  */
 export async function restoreLevel(level) {
     if (level.legacy) return restoreLegacyLevel(level);
-    const files = await readRouterFiles(level.dir);
+    // Issue #638: valida la integridad del snapshot (contenido + fingerprint del
+    // .meta) ANTES de tocar disco. Un snapshot truncado o incompleto lanza
+    // ClientError sin unlink; solo un nivel verificado autoriza borrar routers.
+    const { files, verified } = await readValidatedSnapshot(level.dir);
     const current = await readRouterFiles(ROUTERS_DIR);
     const marker = await readLevelMarker(level.dir);
     let changed = false;
@@ -221,17 +290,22 @@ export async function restoreLevel(level) {
         await writeAtomic(join(ROUTERS_DIR, file), content);
         changed = true;
     }
-    for (const file of Object.keys(current)) {
-        if (file in files) continue;
-        await unlink(join(ROUTERS_DIR, file)).catch(() => {});
-        changed = true;
-    }
-    if (marker && typeof marker.to === "string" && isSafeRouterName(marker.to)) {
-        try {
-            await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
+    // Solo eliminar archivos presentes en un snapshot válido (verificado): un
+    // nivel sin .meta o con fingerprint inconsistente no autoriza unlink, para
+    // no borrar routers legítimos que el proceso no llegó a snapshotear.
+    if (verified) {
+        for (const file of Object.keys(current)) {
+            if (file in files) continue;
+            await unlink(join(ROUTERS_DIR, file)).catch(() => {});
             changed = true;
-        } catch {
-            /* the renamed file is already gone: nothing to remove */
+        }
+        if (marker && typeof marker.to === "string" && isSafeRouterName(marker.to)) {
+            try {
+                await unlink(join(ROUTERS_DIR, `${marker.to}.json`));
+                changed = true;
+            } catch {
+                /* the renamed file is already gone: nothing to remove */
+            }
         }
     }
     return changed;

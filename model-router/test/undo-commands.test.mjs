@@ -41,6 +41,7 @@ const {
 } = undoCommands;
 const { readLevels, routersUndoDepth, resetUndoDepthStats } = await import("../persistence/undo-stack.mjs");
 const { ROUTERS_DIR, ROUTERS_BAK_DIR, RENAME_MARKER } = await import("../persistence/paths.mjs");
+const { ClientError } = await import("../routing/errors.mjs");
 
 const rootMarkerPath = join(ROUTERS_BAK_DIR, RENAME_MARKER);
 const levelDir = (id) => join(ROUTERS_BAK_DIR, `${LEVEL_PREFIX}${id}`);
@@ -300,6 +301,75 @@ test("restoreLevel ignora markers malformados o con nombre inseguro (sin escapar
     await writeFile(join(dir3, "alfa.json"), routerFile("alfa"), "utf8");
     await writeFile(join(dir3, RENAME_MARKER), JSON.stringify({ to: 42 }), "utf8");
     assert.equal(await restoreLevel({ id: 3, dir: dir3, legacy: false }), false);
+});
+
+// --------------------- integridad del snapshot (issue #638) ------------------
+
+test("restoreLevel rechaza un snapshot truncado por fingerprint sin borrar routers (#638)", async () => {
+    await reset();
+    await writeRouters({ "alfa.json": routerFile("alfa") });
+    const dir = await snapshotRouters("save"); // undo-1 = {alfa}, .meta.revision = fingerprint({alfa})
+    // Crash a mitad del snapshot: se pierde un fichero del nivel pero el .meta
+    // sobrevive con su fingerprint, dejando el nivel incompleto.
+    await rm(join(dir, "alfa.json"));
+    // Mutación posterior que el usuario podría perder si el restore borrara en bloque.
+    await writeRouters({ "gamma.json": routerFile("gamma") });
+    // El fingerprint del .meta ya no cuadra con el contenido presente → ClientError.
+    await assert.rejects(() => restoreLevel({ id: 1, dir, legacy: false }), (err) => {
+        assert.ok(err instanceof ClientError, "un snapshot incompleto es un error de cliente");
+        assert.equal(err.message.includes(dir), false, "el mensaje no filtra el path del nivel");
+        return true;
+    });
+    // Ningún router fue tocado: gamma sobrevive y alfa no se restauró ni se borró.
+    assert.equal(await exists(join(ROUTERS_DIR, "gamma.json")), true, "gamma sobrevive: el restore abortó sin tocar disco");
+    assert.equal(await exists(join(ROUTERS_DIR, "alfa.json")), false, "alfa no fue restaurado ni borrado");
+});
+
+test("restoreLevel rechaza un fichero del snapshot con JSON truncado (#638)", async () => {
+    await reset();
+    await writeRouters({ "alfa.json": routerFile("alfa") });
+    const dir = await snapshotRouters("save");
+    // Proceso muerto escribiendo un fichero del nivel: bytes truncados a mitad.
+    await writeFile(join(dir, "alfa.json"), '{"version": 1, "na', "utf8");
+    await writeRouters({ "gamma.json": routerFile("gamma") });
+    await assert.rejects(() => restoreLevel({ id: 1, dir, legacy: false }), (err) => {
+        assert.ok(err instanceof ClientError, "un fichero con JSON roto es un error de cliente");
+        assert.equal(err.message.includes(dir), false, "el mensaje no filtra el path del nivel");
+        return true;
+    });
+    assert.equal(await exists(join(ROUTERS_DIR, "gamma.json")), true, "gamma sobrevive: nada se borró");
+});
+
+test("restoreLevel de un nivel sin .meta restaura ficheros pero no borra (#638)", async () => {
+    await reset();
+    await mkdir(ROUTERS_DIR, { recursive: true });
+    // Nivel moderno escrito a mano SIN .meta (push anterior al fix, o crash antes
+    // del commit): la completitud del snapshot no es verificable.
+    const dir = levelDir(1);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "alfa.json"), routerFile("alfa"), "utf8");
+    // Mutación posterior: alfa editado + gamma creado.
+    await writeRouters({ "alfa.json": routerFile("alfa-editado"), "gamma.json": routerFile("gamma") });
+    const changed = await restoreLevel({ id: 1, dir, legacy: false });
+    assert.equal(changed, true, "alfa se restaura desde el snapshot");
+    assert.equal(await readFile(join(ROUTERS_DIR, "alfa.json"), "utf8"), routerFile("alfa"));
+    // Sin .meta no hay verificación → NO se autoriza borrar lo que el snapshot no
+    // conocía (gamma pudo no estar snapshoteado).
+    assert.equal(await exists(join(ROUTERS_DIR, "gamma.json")), true, "gamma sobrevive: nivel sin .meta no autoriza unlink");
+});
+
+test("snapshotRouters no deja ficheros .tmp huérfanos en el nivel (#638)", async () => {
+    await reset();
+    await writeRouters({ "alfa.json": routerFile("alfa"), "beta.json": routerFile("beta") });
+    const dir = await snapshotRouters("save");
+    const entries = await readdir(dir);
+    assert.equal(entries.filter((f) => f.endsWith(".tmp")).length, 0, "el write atómico no deja tmps huérfanos");
+    assert.deepEqual(
+        entries.filter((f) => f.endsWith(".json")).sort(),
+        ["alfa.json", "beta.json"],
+        "el contenido se escribe completo"
+    );
+    assert.equal(entries.includes(LEVEL_META_FILE), true, "el .meta queda como marcador de commit");
 });
 
 // ------------------------- restoreLevel (legacy pre-#166) ---------------------
