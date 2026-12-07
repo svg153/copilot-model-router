@@ -298,6 +298,34 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 Tests, lint, golden files and the end-to-end suites run on every PR; they are listed in [`docs/testing-ci.md`](docs/testing-ci.md), and the golden-file workflow itself lives in [`docs/golden-files.md`](docs/golden-files.md).
 
+### Commands
+
+Every command exists in `package.json`; the table is kept in sync with the real
+scripts (issue #589):
+
+| Command | What it does |
+| --- | --- |
+| `npm run lint` | Static analysis with ESLint over the whole repo (`--max-warnings 0`). |
+| `npm run typecheck` | Type checking with `tsc --noEmit`, without emitting files. |
+| `npm test` | Unit test suite for `model-router/test/`. |
+| `npm run test:isolated` | The same tests, but each file in an isolated process. |
+| `npm run test:coverage` | Full suite with Node's experimental coverage. |
+| `npm run smoke` | Syntax smoke test: `node --check` over every `.mjs` in the repo. |
+| `npm run e2e` | Real end-to-end: boots the loopback server and drives the flows. |
+| `npm run e2e:renderer` | Renderer flows (client half) against the real server. |
+| `npm run audit` | Dependency audit (`npm audit --audit-level=high`). |
+| `npm run audit:retry` | Retries `npm run audit` up to 3 times with back-off, as in CI; a real vulnerability report fails without retrying. |
+| `npm run goldens:check` | Checks the renderer golden pins in check mode. |
+| `npm run regen-golden` | Regenerates the golden files under supervision. |
+| `npm run profile:startup:gate` | Measures the server startup cost and applies the performance gate. |
+| `npm run check:readme` | Validates the README figures against `meta.counts`. |
+| `npm run check:readme:i18n` | Validates ES/EN README parity (generated block and sections). |
+| `npm run check:release` | Checks release integrity. |
+
+When a command fails recurrently (`npm audit` retries in CI, startup perf-gate
+failures or 412 lock conflicts), the runbook is the
+[`docs/troubleshooting.md`](docs/troubleshooting.md) manual.
+
 ## Configuration
 
 `model-router/artifacts/routing.json` is the saved state. If the file is missing or
