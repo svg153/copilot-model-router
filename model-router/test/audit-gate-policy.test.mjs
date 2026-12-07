@@ -20,6 +20,17 @@ function extractJob(workflow, jobName) {
     return match ? match[1] : null;
 }
 
+/**
+ * Extract the audit step block from a job (#558 narrowing).
+ * Splits the job into step chunks (each starting at the `      - ` step
+ * indent) and returns the chunk whose `run` invokes `npm run audit`, so the
+ * blocking-gate guards below apply to the audit step only — not the whole
+ * job — letting other steps use `continue-on-error` legitimately.
+ */
+function extractAuditStep(job) {
+    return job.split(/^ {6}- /m).slice(1).find((step) => /npm run audit/.test(step)) ?? null;
+}
+
 test("package.json declares the audit script with the high threshold", async () => {
     const pkg = JSON.parse(await read("package.json"));
     assert.equal(
@@ -38,15 +49,45 @@ test("test.yml lint job runs the blocking audit gate", async () => {
         /npm run audit/,
         "lint job does not run the audit gate (npm run audit, #542)"
     );
+    // #558 narrowing: the blocking-gate guards apply only to the audit step,
+    // not the whole lint job (other steps may use continue-on-error legitimately).
+    const auditStep = extractAuditStep(lintJob);
+    assert.ok(auditStep, "audit step not found in the lint job");
     assert.doesNotMatch(
-        lintJob,
+        auditStep,
         /continue-on-error/,
-        "audit gate must be blocking: no continue-on-error in the lint job"
+        "audit gate must be blocking: no continue-on-error on the audit step"
     );
     assert.doesNotMatch(
-        lintJob,
+        auditStep,
         /npm audit[^\n]*\|\|/,
         "audit step must not swallow the exit code with `||`"
+    );
+});
+
+test("#558: continue-on-error guard is scoped to the audit step, not the job", () => {
+    // Synthetic lint job: a sibling step legitimately opts out of blocking,
+    // while the audit step itself must never gain continue-on-error.
+    const syntheticJob = [
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Install devDependencies",
+        "        run: npm ci",
+        "      - name: npm audit supply-chain gate (#542)",
+        "        run: npm run audit",
+        "      - name: ESLint rule regression test (#522)",
+        "        continue-on-error: true",
+        "        run: node --test model-router/test/renderer-no-innerhtml.test.mjs"
+    ].join("\n");
+    const auditStep = extractAuditStep(syntheticJob);
+    assert.ok(auditStep, "audit step not extracted from synthetic job");
+    // Legitimate change: a sibling step's continue-on-error must not trip the guard.
+    assert.doesNotMatch(auditStep, /continue-on-error/);
+    // Malicious change: adding continue-on-error to the audit step itself must trip it.
+    const tamperedStep = `${auditStep}        continue-on-error: true\n`;
+    assert.throws(
+        () => assert.doesNotMatch(tamperedStep, /continue-on-error/),
+        "continue-on-error on the audit step must be rejected"
     );
 });
 
