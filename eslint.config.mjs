@@ -171,7 +171,9 @@ export default [
     // with textContent/createElement and never with raw HTML sinks; this entry
     // keeps `innerHTML`/`outerHTML` assignments and `insertAdjacentHTML` calls
     // from creeping back into model-router/renderer/**. Best-effort guard:
-    // dot-notation assignments/calls only (bracket notation is out of scope).
+    // dot-notation assignments/calls only (bracket notation is out of scope);
+    // model-router/test/renderer-xss-sinks.test.mjs scans the raw sources for
+    // bracket-notation/document.write/createContextualFragment sinks (issue #541).
     files: ["model-router/renderer/**/*.mjs", "model-router/renderer/**/*.js"],
     rules: {
       "no-restricted-syntax": [
