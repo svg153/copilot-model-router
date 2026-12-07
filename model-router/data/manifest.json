@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-06T22:43:48.674Z",
+  "generatedAt": "2026-12-07T05:22:45.603Z",
   "algorithm": "sha256",
   "artifacts": {
     "model-router/data/models-enriched.json": {
-      "sha256": "4c8106b5e843423ceab787353175ca8df9760376d15dd05260b9f54cc84142b5",
-      "bytes": 173681
+      "sha256": "774920324b31d4b52aa48c6a334a14e0d3dc98a915e09823906bca0f117e11a7",
+      "bytes": 173519
     },
     "model-router/vendor/three.core.min.js": {
       "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de",
@@ -18,7 +18,7 @@
   },
   "sources": {
     "https://models.dev/api.json": {
-      "sha256": "2153a0df4ae27801735d999e8246e68d2cafb18b8705c23d83c2ade35f636197"
+      "sha256": "4eebead2a427eb47d7bd4b20478b0e1294c516f70febb7c9ef3a5ba220129eda"
     },
     "https://raw.githubusercontent.com/verseles/showdown/aba476b837e06609807a8ef0f1125262a360bdc9/data/showdown.json": {
       "sha256": "52fefbae5bcf6326f89585fce2ad905219db51b76bf47425cfd16339d5d0ffde"
