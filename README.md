@@ -354,6 +354,34 @@ All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
 Pruebas, lint, ficheros dorados y las tandas end-to-end se ejecutan en cada PR; están listados en [`docs/testing-ci.md`](docs/testing-ci.md), y el flujo completo de golden files vive en [`docs/golden-files.md`](docs/golden-files.md).
 
+### Comandos
+
+Todos los comandos existen en `package.json`; tabla mantenida en sincronía con los
+scripts reales (issue #589):
+
+| Comando | Qué hace |
+| --- | --- |
+| `npm run lint` | Análisis estático con ESLint sobre todo el repo (`--max-warnings 0`). |
+| `npm run typecheck` | Verificación de tipos con `tsc --noEmit`, sin emitir ficheros. |
+| `npm test` | Suite de pruebas unitarias de `model-router/test/`. |
+| `npm run test:isolated` | Mismas pruebas, pero cada fichero en un proceso aislado. |
+| `npm run test:coverage` | Suite completa con cobertura experimental de Node. |
+| `npm run smoke` | Smoke de sintaxis: `node --check` sobre todos los `.mjs` del repo. |
+| `npm run e2e` | End-to-end real: arranca el servidor loopback y ejercita los flujos. |
+| `npm run e2e:renderer` | Flujos del renderer (mitad cliente) contra el servidor real. |
+| `npm run audit` | Auditoría de dependencias (`npm audit --audit-level=high`). |
+| `npm run audit:retry` | Reintenta `npm run audit` hasta 3 veces con back-off, como en CI; un informe real de vulnerabilidades falla sin reintentar. |
+| `npm run goldens:check` | Comprueba los pines dorados del renderer en modo comprobación. |
+| `npm run regen-golden` | Regenera los ficheros dorados bajo supervisión. |
+| `npm run profile:startup:gate` | Mide el coste de arranque del servidor y aplica el gate de rendimiento. |
+| `npm run check:readme` | Valida las cifras del README contra `meta.counts`. |
+| `npm run check:readme:i18n` | Valida la paridad ES/EN de los README (bloque generado y secciones). |
+| `npm run check:release` | Comprueba la integridad de los releases. |
+
+Si algún comando falla de forma recurrente (reintentos de `npm audit` en CI, fallos del
+gate de performance de arranque o conflictos de lock 412), el runbook es el manual
+[`docs/troubleshooting.md`](docs/troubleshooting.md).
+
 ## Configuración
 
 `model-router/artifacts/routing.json` es el estado guardado. Si el archivo falta o

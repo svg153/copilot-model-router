@@ -125,6 +125,44 @@ try {
 }
 
 harness.attachServer(entry);
+
+// Issue #584: wall-clock budget guard (mirrors the #555 ETIMEDOUT pattern in
+// scripts/profile-server-startup.mjs). Without it a hung flow burns GitHub's
+// default ~360 min job timeout (the e2e step has no job-level
+// timeout-minutes). Override the budget with E2E_TIMEOUT_MS (ms). The timer is
+// unref'd so it never keeps a healthy run alive, and it is cleared once the
+// flows complete — the process can only linger if the event loop is stalled,
+// which is exactly the hang this guard reports.
+const E2E_TIMEOUT_DEFAULT_MS = 8 * 60 * 1000;
+const e2eTimeoutMs = (() => {
+    const raw = Number(process.env.E2E_TIMEOUT_MS);
+    if (Number.isFinite(raw) && raw > 0) return raw;
+    if (process.env.E2E_TIMEOUT_MS !== undefined) {
+        console.warn(`e2e: ignoring invalid E2E_TIMEOUT_MS="${process.env.E2E_TIMEOUT_MS}", using ${E2E_TIMEOUT_DEFAULT_MS}ms`);
+    }
+    return E2E_TIMEOUT_DEFAULT_MS;
+})();
+const budgetTimer = setTimeout(() => {
+    console.error(
+        `e2e: wall-time budget of ${e2eTimeoutMs}ms exceeded — aborting (override with E2E_TIMEOUT_MS, #584)`
+    );
+    const abort = async () => {
+        try {
+            await closeServer(entry);
+        } catch {
+            /* best effort: the run is already failing */
+        }
+        try {
+            await removeTempDir(home);
+        } catch {
+            /* best effort */
+        }
+        process.exit(1);
+    };
+    abort();
+}, e2eTimeoutMs);
+budgetTimer.unref();
+
 const base = entry.url;
 const token = entry.token;
 console.log(`e2e: server on ${base} (token ${mask(token)}), data dir ${relative(process.cwd(), home) || home}`);
@@ -162,6 +200,10 @@ await runGaps(ctx);
 await runCoverage(ctx);
 
 // ---- teardown ---------------------------------------------------------------
+// Stop the wall-clock budget so the process can exit normally if the event loop
+// is healthy (issue #584).
+clearTimeout(budgetTimer);
+
 // Best-effort (issue #143): a Windows EBUSY on the temp home used to reject here
 // and mask the flow results. Close first, then remove, then report.
 if (restartEntry) await closeServer(restartEntry);

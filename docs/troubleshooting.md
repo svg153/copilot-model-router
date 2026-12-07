@@ -219,26 +219,25 @@ E/S de disco o overhead de arranque en frío puede causar el fallo del gate.
 failed on attempt N — giving up`, or it succeeds after retries.
 
 **Root cause:** The audit gate in `.github/workflows/test.yml` (issues #542 / #556)
-runs a bash retry loop that tolerates npm registry network flakes (DNS timeout,
-503). It retries up to 3 times with 10 s back-off between attempts. However, if the
-audit output contains the word `"vulnerabilities"` the job fails immediately —
-vulnerability reports are **not** retried (only network errors are).
+uses the `npm run audit:retry` npm script which delegates to
+`scripts/audit-retry.mjs` (issue #566). This script retries up to 3 times with a
+10 s back-off between attempts when the npm registry returns network flakes
+(DNS timeout, 503). However, if the audit output contains the word `"vulnerabilities"`
+the job fails immediately — vulnerability reports are **not** retried (only network
+errors are).
 
-**How it works (bash retry loop, `.github/workflows/test.yml`):**
+**How it works (`scripts/audit-retry.mjs`):**
 
-```bash
-for attempt in 1 2 3; do
-  audit_output="$(npm run audit 2>&1)" || exit_code=$?
-  if [ "$exit_code" -eq 0 ]; then exit 0; fi
-  if echo "$audit_output" | grep -qi "vulnerabilities"; then
-    # Genuine finding — fail immediately (not a network flake).
-    exit "$exit_code"
-  fi
-  if [ "$attempt" -eq 3 ]; then echo "giving up"; exit "$exit_code"; fi
-  echo "Retrying in 10s ..."
-  sleep 10
-done
-```
+The script runs `npm run audit` (which itself uses `--audit-level=high` from
+`package.json`) up to 3 times:
+
+- Exit code 0 → step passes immediately.
+- Output contains `"vulnerabilities"` (case-insensitive) → fails immediately
+  without retrying (a genuine finding, not a network flake).
+- Any other failure → waits 10 s and retries; on the 3rd attempt the job gives up.
+
+The retry delay is configurable in the script and the unit tests use a
+non-blocking stub so they never sleep.
 
 **Diagnosing failures locally:**
 
@@ -246,26 +245,13 @@ done
 # 1. Run audit manually to reproduce
 npm run audit
 
-# 2. If it fails with a network error (no "vulnerabilities" word), simulate the CI
-#    retry loop:
-for /l %i in (1,1,3) do ( npm run audit 2>nul && echo "Success on attempt %i" && break; timeout /t 10 /nobreak 2>nul ) 2>nul
+# 2. If it fails with a network error (no "vulnerabilities" word), use the same
+#    retry logic that CI uses:
+npm run audit:retry
 ```
 
-On Windows PowerShell:
-
-```powershell
-# PowerShell equivalent of the CI retry loop:
-$exit_code = 1
-for ($i = 1; $i -le 3; $i++) {
-    Write-Host "=== Attempt $i/3: npm run audit ==="
-    $audit_output = npm run audit 2>&1; $exit_code = $LASTEXITCODE
-    if ($exit_code -eq 0) { Write-Host "npm audit passed on attempt $i."; break }
-    if ($audit_output -match "vulnerabilities") { Write-Host "Real vulnerability found — not a network flake."; exit $exit_code }
-    if ($i -eq 3) { Write-Host "npm audit failed on attempt $i - giving up."; exit $exit_code }
-    Write-Host "npm audit failed (exit $exit_code) - likely network issue. Retrying in 10s ..."
-    Start-Sleep -Seconds 10
-}
-```
+On Windows the `audit:retry` script is cross-platform (Node.js `execSync`), so it
+works natively in cmd.exe, PowerShell, and Git Bash without platform-specific loops.
 
 **Resolution:**
 
@@ -279,19 +265,25 @@ for ($i = 1; $i -le 3; $i++) {
 failed on attempt N — giving up`, o se resuelve tras reintentos.
 
 **Causa raíz:** El gate de audit en `.github/workflows/test.yml` (issues #542 / #556)
-ejecuta un bucle de reintento en bash que tolera problemas de red del registro npm
-(DNS timeout, 503). Reintenta hasta 3 veces con 10 s de back-off entre intentos. Sin
+usa el script npm `npm run audit:retry` que delega a
+`scripts/audit-retry.mjs` (issue #566). Este script reintenta hasta 3 veces con 10 s
+de back-off cuando el registro npm devuelve errores de red (DNS timeout, 503). Sin
 embargo, si la salida del audit contiene la palabra `"vulnerabilities"` el job falla
 inmediatamente: los informes de vulnerabilidad **no** se reintentan (solo se reintenta
 el error de red).
 
-**Cómo funciona (bucle de reintento, `.github/workflows/test.yml`):**
+**Cómo funciona (`scripts/audit-retry.mjs`):**
 
-El gate itera hasta 3 intentos; si `npm run audit` termina con código 0, el paso
-pasa. Si la salida contiene la palabra `"vulnerabilities"`, se asume un hallazgo
-genuino y el job falla de inmediato (sin reintentos). En cualquier otro fallo (típicamente
-DNS timeout o 503 del registro), espera 10 s y reintenta; si el tercer intento también
-falla sin `"vulnerabilities"`, el job se rinde con `giving up` y el código de error.
+El script ejecuta `npm run audit` (que a su vez usa `--audit-level=high` de
+`package.json`) hasta 3 veces:
+
+- Código de salida 0 → el paso se completa.
+- La salida contiene `"vulnerabilities"` (insensible a mayúsculas) → falla de inmediato
+  sin reintentos (un hallazgo genuino, no un error de red).
+- Cualquier otro fallo → espera 10 s y reintenta; en el 3er intento el job se rinde.
+
+El tiempo de reintento es configurable en el script y las pruebas unitarias usan un
+stub sin bloqueo para no esperar de verdad.
 
 **Diagnóstico local:**
 
@@ -299,18 +291,14 @@ falla sin `"vulnerabilities"`, el job se rinde con `giving up` y el código de e
 # 1. Ejecuta audit manualmente para reproducir
 npm run audit
 
-# 2. Si falla con error de red (sin palabra "vulnerabilities"), simula el bucle de
-#    reintento de CI (equivalente PowerShell):
-$exit_code = 1
-for ($i = 1; $i -le 3; $i++) {
-    Write-Host "=== Attempt $i/3: npm run audit ==="
-    $audit_output = npm run audit 2>&1; $exit_code = $LASTEXITCODE
-    if ($audit_output -match "vulnerabilities") { Write-Host "Vulnerabilidad real — no es un problema de red."; exit $exit_code }
-    if ($i -eq 3) { Write-Host "Fallo en intento $i — se abandona."; exit $exit_code }
-    Write-Host "Probablemente error de red. Reintento en 10s ..."
-    Start-Sleep -Seconds 10
-}
+# 2. Si falla con error de red (sin palabra "vulnerabilities"), usa el mismo
+#    mecanismo de reintento que CI:
+npm run audit:retry
 ```
+
+En Windows el script `audit:retry` es multi-plataforma (usa `execSync` de Node.js),
+por lo que funciona directamente en cmd.exe, PowerShell y Git Bash sin bucles
+específicos del sistema.
 
 **Resolución:**
 

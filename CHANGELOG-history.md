@@ -6,6 +6,10 @@ Histórico de las versiones anteriores a las que recoge [CHANGELOG.md](CHANGELOG
 Releases older than the ones listed in [CHANGELOG.md](CHANGELOG.md). `release.yml`
 moves the sections that drop out of that file here, unchanged.
 
+## [1.0.167] - 2026-12-07
+
+- refactor: extract the body i18n HTML to renderer/body-strings.mjs (Closes #460) ([#508](https://github.com/svg153/copilot-model-router/pull/508))
+
 ## [1.0.166] - 2026-12-07
 
 - docs: rotate CHANGELOG, keep the last 5 releases (Closes #463) ([#506](https://github.com/svg153/copilot-model-router/pull/506))

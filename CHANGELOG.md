@@ -10,6 +10,17 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.172] - 2026-12-07
+
+- ci: add wall-time budget guard to e2e script ([#591](https://github.com/svg153/copilot-model-router/pull/591))
+- test: add direct unit tests for renderer-lazy (closes #585) ([#592](https://github.com/svg153/copilot-model-router/pull/592))
+- test: assert distinct initial PID in routing-conflict takeover ([#593](https://github.com/svg153/copilot-model-router/pull/593))
+- docs: replace obsolete audit retry loop with audit:retry workflow ([#594](https://github.com/svg153/copilot-model-router/pull/594))
+- test: add direct unit tests for core-dom and core-filter-ui ([#595](https://github.com/svg153/copilot-model-router/pull/595))
+- test: cover REQUEST_TIMEOUT_ERROR / REQUEST_TIMED_OUT with injected clock ([#596](https://github.com/svg153/copilot-model-router/pull/596))
+- docs: add commands table to README (bilingual, #589) ([#597](https://github.com/svg153/copilot-model-router/pull/597))
+- docs(server): sync 412 conflict contract with routing-lock behavior ([#598](https://github.com/svg153/copilot-model-router/pull/598))
+
 ## [1.0.171] - 2026-12-07
 
 - No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.170...v1.0.171).
@@ -37,8 +48,4 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - feat: add critical-route coverage e2e flows (16-18) ([#563](https://github.com/svg153/copilot-model-router/pull/563))
 - docs: external PR review summary round 16 (#557) ([#565](https://github.com/svg153/copilot-model-router/pull/565))
 - ci: retry npm audit step to tolerate network flakes ([#564](https://github.com/svg153/copilot-model-router/pull/564))
-
-## [1.0.167] - 2026-12-07
-
-- refactor: extract the body i18n HTML to renderer/body-strings.mjs (Closes #460) ([#508](https://github.com/svg153/copilot-model-router/pull/508))
 

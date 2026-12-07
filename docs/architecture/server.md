@@ -176,8 +176,8 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
-| POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` conflict, `400` `ClientError`, `500` generic |
-| POST | `/routers/save`, `/routers/delete`, `/routers/undo`, `/routers/apply` | `200` result | `412` conflict, `400` `ClientError`, `500` generic; unknown `/routers/*` → `404` |
+| POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
+| POST | `/routers/save`, `/routers/delete`, `/routers/undo`, `/routers/apply` | `200` result | `412` revision conflict (see below), `400` `ClientError`, `500` generic; unknown `/routers/*` → `404` |
 | — | any other path | — | `404 { error: "not found" }` |
 
 Error contract (issues #108/#116/#120): only curated `ClientError` messages reach
@@ -195,5 +195,54 @@ y el detalle va solo al log local de la extensión. Una vez `routing.json` ya es
 escrito, un fallo en un paso *post-persistencia* (empuje de ajustes de subagente o
 difusión SSE) degrada a un **200 con la revisión nueva** más un `warning` y un
 `warningCode` estable, registrado en los diagnósticos.
+
+### 412 revision conflict / conflicto de revisión 412
+
+When a POST carries `baseRevision` — the `routing.json` / routers content
+fingerprint (first 16 hex chars of the file-content sha256) the canvas got from
+its last GET — the server re-checks it before writing; a mismatch refuses the
+write with **412** (optimistic concurrency, issue #182). Every 412 reply carries
+`Cache-Control: no-store`.
+
+- `POST /routing`, `/reset`, `/undo` (`server/routes.mjs`): body
+  `{ error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
+  conflict: true, routing: <current state>, revision: <current fingerprint> }`.
+  Since issues #523/#534 the check-and-write run inside `withRoutingLock` (an
+  atomic cross-process lock file), so this verdict is **reliable across
+  processes**; #548 updated the message accordingly and dropped the old
+  "best-effort" caveat.
+- `POST /routers/*`: body `{ error: <curated message>, conflict: true,
+  routers: <current list>, revision: <current fingerprint> }`. The routers
+  mutex is still an in-process promise chain, so cross-process detection here
+  remains **best-effort**.
+
+Client contract: adopt the returned `routing`/`routers` and `revision` as the
+new baseline instead of retrying with the stale `baseRevision`, and surface the
+conflict to the user (the canvas shows "Conflict: another window saved first." /
+"Conflicto: otra ventana guardó antes." for routing, and the payload `error`
+message for routers).
+
+Cuando un POST lleva `baseRevision` — la huella de contenido de `routing.json` /
+routers (primeros 16 caracteres hex del sha256 del contenido del fichero) que el
+canvas obtuvo en su último GET — el servidor la revalida antes de escribir; si no
+coincide, rechaza la escritura con **412** (concurrencia optimista, issue #182).
+Toda respuesta 412 lleva `Cache-Control: no-store`.
+
+- `POST /routing`, `/reset`, `/undo` (`server/routes.mjs`): cuerpo
+  `{ error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
+  conflict: true, routing: <estado actual>, revision: <huella actual> }`. Desde
+  los issues #523/#534 la comprobación y la escritura se ejecutan dentro de
+  `withRoutingLock` (fichero de bloqueo atómico entre procesos), por lo que este
+  veredicto es **fiable entre procesos**; #548 actualizó el mensaje y eliminó la
+  antigua advertencia de «mejor esfuerzo».
+- `POST /routers/*`: cuerpo `{ error: <mensaje curado>, conflict: true,
+  routers: <lista actual>, revision: <huella actual> }`. El mutex de routers
+  sigue siendo una cadena de promesas intra-proceso, así que la detección entre
+  procesos aquí continúa siendo **de mejor esfuerzo**.
+
+Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
+como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar
+el conflicto al usuario (el canvas muestra «Conflicto: otra ventana guardó antes.»
+para routing, y el mensaje `error` del payload para routers).
 
 See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).
