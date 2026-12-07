@@ -141,6 +141,25 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   sanitization, not the token. Error text is painted with `textContent`, never with
   `innerHTML` (`model-router/renderer/client-routers.mjs:18`).
 
+### 4.5 CSP without `'unsafe-inline'` (issue #464)
+
+- ES: La CSP del canvas ya no usa `'unsafe-inline'` en `script-src`/`style-src`.
+  Los bloques `<script>` y `<style>` inline se fijan con hashes SHA-256 calculados
+  sobre el HTML renderizado (`computeInlineHashes()` en `model-router/renderer/index.mjs`,
+  aplicado en `model-router/server/routes.mjs`), equivalentes a un nonce pero sin
+  estado por petición. Los atributos `style=""` inline se migraron a clases CSS
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` en `styles.mjs`), porque los
+  hashes solo cubren bloques `<script>`/`<style>`, no atributos de estilo. Un
+  script inyectado sin hash exacto queda bloqueado por la CSP.
+- EN: The canvas CSP no longer uses `'unsafe-inline'` in `script-src`/`style-src`.
+  Inline `<script>` and `<style>` blocks are pinned by SHA-256 hashes computed over
+  the rendered HTML (`computeInlineHashes()` in `model-router/renderer/index.mjs`,
+  applied in `model-router/server/routes.mjs`), equivalent to a nonce but without
+  per-request state. Inline `style=""` attributes were migrated to CSS classes
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` in `styles.mjs`), because
+  hashes only cover `<script>`/`<style>` blocks, not style attributes. An injected
+  script without an exact hash is blocked by the CSP.
+
 ## 5. What the token DOES and does NOT defend / Qué defiende y qué no (límites honestos)
 
 **Defends / Defiende:**

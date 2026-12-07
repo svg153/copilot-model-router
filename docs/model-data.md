@@ -15,7 +15,7 @@
 ```mermaid
 flowchart LR
     A[Weekly GitHub Action<br/>refresh-data.yml] -->|fetch| B[public sources:<br/>models.dev · chinese-llm-benchmark · showdown]
-    B -->|scripts/build-data.mjs| C[models-enriched.json<br/>~213 KB, shipped in the extension]
+    B -->|scripts/build-data.mjs| C[models-enriched.json<br/>~170 KB, shipped in the extension]
     C -->|match by normalized id| D[runtime enrichment<br/>enrichment.mjs]
     D --> E[Catalog tab:<br/>"Data origin" column]
     D --> F[Comparative / 3D:<br/>benchmark notes and estimates]
@@ -28,9 +28,12 @@ flowchart LR
 | [`jeinlee1991/chinese-llm-benchmark`](https://github.com/jeinlee1991/chinese-llm-benchmark) | Real notes on reasoning, code, agents, `TAU` and `Terminal-Bench`. This is the quality source. |
 | [`verseles/showdown`](https://github.com/verseles/showdown) | Output speed and time-to-first-token. Used as a cross-check and to fill in families. |
 
-The snapshot weighs ~190 KB and ships inside the extension, so the panel works without
+The snapshot weighs ~170 KB and ships inside the extension, so the panel works without
 network; if the file is older than a week, the most recent one is downloaded and cached in
-`artifacts/`.
+`artifacts/`. How much repository weight that versioned file is allowed to carry —
+which fields cost the most bytes, why it stays committed instead of Git LFS or
+runtime-download-only, and the triggers to revisit — is decided and measured in
+[`docs/snapshot-weight-strategy.md`](snapshot-weight-strategy.md) (issue #468).
 
 > There is no public, key-free API that returns quality scores: LMArena answers 403,
 > Artificial Analysis 401 and the HuggingFace dataset is restricted. That is why the
@@ -49,7 +52,7 @@ prefix matching). The Catalog tab shows exactly which origin supplied each value
 ```mermaid
 flowchart LR
     A[GitHub Action semanal<br/>refresh-data.yml] -->|fetch| B[fuentes públicas:<br/>models.dev · chinese-llm-benchmark · showdown]
-    B -->|scripts/build-data.mjs| C[models-enriched.json<br/>~213 KB, vía en la extensión]
+    B -->|scripts/build-data.mjs| C[models-enriched.json<br/>~170 KB, vía en la extensión]
     C -->|cruce por id normalizado| D[enrichment en runtime<br/>enrichment.mjs]
     D --> E[Catalog tab:<br/>columna «Origen del dato»]
     D --> F[Comparativa / 3D:<br/>notas y estimaciones de benchmark]
@@ -62,9 +65,13 @@ flowchart LR
 | [`jeinlee1991/chinese-llm-benchmark`](https://github.com/jeinlee1991/chinese-llm-benchmark) | Notas reales de razonamiento, código, agentes, `TAU` y `Terminal-Bench`. Es la fuente de calidad. |
 | [`verseles/showdown`](https://github.com/verseles/showdown) | Velocidad de salida y latencia del primer token. Se usa como contraste y para completar familias. |
 
-La instantánea pesa ~190 KB y va dentro de la extensión, así que el panel
+La instantánea pesa ~170 KB y va dentro de la extensión, así que el panel
 funciona sin red; si el fichero tiene más de una semana, se intenta descargar el más
-reciente y se cachea en `artifacts/`.
+reciente y se cachea en `artifacts/`. Cuánto peso de repositorio puede acumular ese
+fichero versionado —qué campos cuestan más bytes, por qué se mantiene commiteado en
+lugar de Git LFS o de descarga solo en runtime, y los disparadores para revisarlo—
+está decidido y medido en [`docs/snapshot-weight-strategy.md`](snapshot-weight-strategy.md)
+(issue #468).
 
 > No hay ninguna API pública y sin clave que devuelva notas de calidad: LMArena responde
 > 403, Artificial Analysis 401 y el dataset de HuggingFace está restringido. Por eso el

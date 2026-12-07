@@ -8,6 +8,19 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.149] - 2026-12-07
+
+- docs: decidir y documentar la estrategia de peso de models-enriched.json ([#478](https://github.com/svg153/copilot-model-router/pull/478))
+
+## [1.0.148] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.147...v1.0.148).
+
+## [1.0.147] - 2026-12-07
+
+- ci: script de poda de ramas (#459) ([#471](https://github.com/svg153/copilot-model-router/pull/471))
+- CSP sin unsafe-inline con hashes SHA-256 (#464) ([#473](https://github.com/svg153/copilot-model-router/pull/473))
+
 ## [1.0.146] - 2026-12-07
 
 - refactor: dividir routing-core.mjs en modulos por dominio ([#458](https://github.com/svg153/copilot-model-router/pull/458))

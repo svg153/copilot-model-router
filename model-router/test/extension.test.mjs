@@ -242,3 +242,16 @@ test("canvas HTML carries Content-Security-Policy with frame-ancestors 'none'", 
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /default-src 'self'/);
 });
+
+// Issue #464 anti-regression: 'unsafe-inline' must NOT appear in script-src
+// or style-src. SHA-256 hashes replace them.
+test("CSP does not contain 'unsafe-inline' in script-src or style-src", async () => {
+    const res = await fetch(`${base()}`);
+    assert.equal(res.status, 200);
+    const csp = res.headers.get("content-security-policy");
+    assert.ok(csp, "CSP header missing");
+    assert.doesNotMatch(csp, /unsafe-inline/, "CSP must not contain 'unsafe-inline' (issue #464)");
+    // Verify SHA-256 hashes are present for both script-src and style-src.
+    assert.match(csp, /script-src\s+'self'\s+'sha256-/, "script-src must contain SHA-256 hash");
+    assert.match(csp, /style-src\s+'self'\s+'sha256-/, "style-src must contain SHA-256 hash");
+});

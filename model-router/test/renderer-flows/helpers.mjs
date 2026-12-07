@@ -98,6 +98,7 @@ export const serverSnapshot = async () => {
 export const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function makeNode(tag) {
+    const _classes = new Set();
     return {
         tag,
         children: [],
@@ -105,6 +106,15 @@ function makeNode(tag) {
         dataset: {},
         attrs: {},
         parentNode: null,
+        // Issue #464: classList shim for the toy DOM so code can toggle
+        // visibility classes instead of inline style.display.
+        classList: {
+            add(...names)     { names.forEach((n) => _classes.add(n)); },
+            remove(...names)  { names.forEach((n) => _classes.delete(n)); },
+            contains(name)    { return _classes.has(name); },
+            toggle(name)      { if (_classes.has(name)) { _classes.delete(name); return false; } _classes.add(name); return true; },
+            get value()       { return [..._classes].join(" "); },
+        },
         append() {
             for (const item of Array.prototype.flat.call(arguments)) {
                 if (item) {

@@ -10,6 +10,7 @@
  * ../README.md. Nothing here is specific to a provider or an account.
  */
 
+import { createHash } from "node:crypto";
 import { STYLES } from "./styles.mjs";
 import { BODY } from "./body.mjs";
 import { CLIENT_CORE } from "./client-core.mjs";
@@ -96,4 +97,32 @@ ${CLIENT}
 </body>
 </html>
 `;
+}
+
+/**
+ * Issue #464: compute SHA-256 hashes for every inline <script> and <style>
+ * block found in `html` and return the CSP source-expression fragments
+ * ('sha256-…' values) ready to be inserted into script-src / style-src
+ * directives.  Replaces the need for 'unsafe-inline'.
+ *
+ * Returns { scriptHashes: string[], styleHashes: string[] } where each entry
+ * is e.g. "'sha256-abc…='" (with surrounding single quotes as CSP requires).
+ */
+export function computeInlineHashes(html) {
+    const scriptHashes = [];
+    const styleHashes  = [];
+    // Match <script>…</script> (no type/module attrs — all inline in this page)
+    const scriptRe = /<script>([\s\S]*?)<\/script>/g;
+    let m;
+    while ((m = scriptRe.exec(html)) !== null) {
+        const hash = createHash("sha256").update(m[1], "utf8").digest("base64");
+        scriptHashes.push(`'sha256-${hash}'`);
+    }
+    // Match <style>…</style>
+    const styleRe = /<style>([\s\S]*?)<\/style>/g;
+    while ((m = styleRe.exec(html)) !== null) {
+        const hash = createHash("sha256").update(m[1], "utf8").digest("base64");
+        styleHashes.push(`'sha256-${hash}'`);
+    }
+    return { scriptHashes, styleHashes };
 }

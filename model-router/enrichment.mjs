@@ -48,6 +48,10 @@ export { applyEnrichment, benchmarkRows, inferVendor } from "./enrichment-scorin
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+// Committed snapshot (~170 KB, refreshed weekly by CI). Its repository-weight
+// strategy — which fields cost the most bytes, why it stays versioned instead
+// of LFS or runtime-download-only, and the triggers to revisit — is documented
+// in docs/snapshot-weight-strategy.md (issue #468).
 export const SNAPSHOT_FILE = join(HERE, "data", "models-enriched.json");
 export const MANIFEST_FILE = join(HERE, "data", "manifest.json");
 

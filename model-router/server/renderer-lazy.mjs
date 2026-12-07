@@ -34,3 +34,12 @@ export async function renderHtmlLater(options) {
     const { renderHtml } = await loadRenderer();
     return renderHtml(options);
 }
+
+/**
+ * Issue #464: lazy wrapper for computeInlineHashes (same module as renderHtml).
+ * Returns { scriptHashes, styleHashes } for CSP directives.
+ */
+export async function computeInlineHashesLater(html) {
+    const { computeInlineHashes } = await loadRenderer();
+    return computeInlineHashes(html);
+}
