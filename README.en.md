@@ -313,6 +313,7 @@ scripts (issue #589):
 | `npm run smoke` | Syntax smoke test: `node --check` over every `.mjs` in the repo. |
 | `npm run e2e` | Real end-to-end: boots the loopback server and drives the flows. |
 | `npm run e2e:renderer` | Renderer flows (client half) against the real server. |
+| `npm run e2e:all` | Full e2e suite in one step: `smoke` + `e2e` + `e2e:renderer`, fail-fast. |
 | `npm run audit` | Dependency audit (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Retries `npm run audit` up to 3 times with back-off, as in CI; a real vulnerability report fails without retrying. |
 | `npm run goldens:check` | Checks the renderer golden pins in check mode. |
