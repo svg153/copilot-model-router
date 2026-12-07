@@ -141,9 +141,13 @@ const { run: runCanvas } = await import(e2eUrl("canvas.mjs"));
 const { run: runPersistence } = await import(e2eUrl("persistence.mjs"));
 const { run: runCatalog } = await import(e2eUrl("catalog.mjs"));
 const { run: runSubagent } = await import(e2eUrl("subagent.mjs"));
-// Issue #516: coverage-gap domain, runs last — it temporarily swaps the
-// process-wide catalog loader (flow 13) and boots a second server (flow 15).
+// Issue #516: coverage-gap domain, runs last among the existing domains — it
+// temporarily swaps the process-wide catalog loader (flow 13) and boots a second
+// server (flow 15), so nothing may run while it holds the loader.
 const { run: runGaps } = await import(e2eUrl("gaps.mjs"));
+// Issue #559: critical-route coverage domain (flows 16–18), runs after gaps so
+// the /reset snapshot in flow 18 cannot perturb gaps' undo-stack assertions.
+const { run: runCoverage } = await import(e2eUrl("coverage.mjs"));
 
 await runBasics(ctx);
 await runRouters(ctx);
@@ -155,6 +159,7 @@ await runFlow9(ctx);
 await runCatalog(ctx);
 await runSubagent(ctx);
 await runGaps(ctx);
+await runCoverage(ctx);
 
 // ---- teardown ---------------------------------------------------------------
 // Best-effort (issue #143): a Windows EBUSY on the temp home used to reject here
@@ -169,7 +174,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 15;
+const total = 18;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);
