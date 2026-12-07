@@ -13,7 +13,7 @@ export async function run(ctx) {
 
     // ---- flow 2: POST /routers/save with the token ------------------------------
     report(
-        "2/11 POST /routers/save (token) -> 200 and the router lists in GET /routers",
+        "2/15 POST /routers/save (token) -> 200 and the router lists in GET /routers",
         await check("flow 2", async () => {
             const out = await post("routers/save", ROUTER);
             assert.equal(out.res.status, 200, `save status ${out.res.status}: ${out.text}`);
@@ -37,7 +37,7 @@ export async function run(ctx) {
     // ---- flow 3: save config + apply router -> pins land in GET /routing --------
     let preApplyRevision;
     report(
-        "3/11 POST /routing -> new revision; POST /routers/apply -> GET /routing shows the pins",
+        "3/15 POST /routing -> new revision; POST /routers/apply -> GET /routing shows the pins",
         await check("flow 3", async () => {
             // A plain config save (model + effort pins) must bump the revision.
             const before = await get("routing");
@@ -81,7 +81,7 @@ export async function run(ctx) {
 
     // ---- flow 4: undo restores the previous state -------------------------------
     report(
-        "4/11 POST /undo restores the state from before the apply",
+        "4/15 POST /undo restores the state from before the apply",
         await check("flow 4", async () => {
             const out = await post("undo", {});
             assert.equal(out.res.status, 200, `undo: ${out.text}`);

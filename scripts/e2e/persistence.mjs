@@ -18,7 +18,7 @@ export async function run(ctx) {
     // through it — a real reload of the persisted state, not an in-memory read.
     let restartEntry;
     report(
-        "8/11 los pins aplicados sobreviven a un reinicio del servidor (reload desde disco)",
+        "8/15 los pins aplicados sobreviven a un reinicio del servidor (reload desde disco)",
         await check("flow 8", async () => {
             // Park the state on a known save first, then apply the router on top.
             const saved = await post("routing", { roles: { plan: { model: "custom/strong", effort: "low" } } });

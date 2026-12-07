@@ -12,7 +12,7 @@ export async function run(ctx) {
 
     // ---- flow 6: unauthenticated POST/SSE -> 403; GET /catalog is sanitized ------
     report(
-        "6/11 POST y GET /events sin token -> 403 (sin plazas SSE, #197); GET /catalog responde catálogo + diagnósticos",
+        "6/15 POST y GET /events sin token -> 403 (sin plazas SSE, #197); GET /catalog responde catálogo + diagnósticos",
         await check("flow 6", async () => {
             const unauth = await fetch(`${base}routing`, {
                 method: "POST",

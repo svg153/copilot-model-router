@@ -12,7 +12,7 @@ export async function run(ctx) {
 
     // ---- flow 7: canvas HTML embeds BOOT.routerToken + all client modules -----
     report(
-        "7/11 GET / embeds BOOT.routerToken and all client-*.mjs modules",
+        "7/15 GET / embeds BOOT.routerToken and all client-*.mjs modules",
         await check("flow 7", async () => {
             const out = await fetch(base);
             assert.equal(out.status, 200);
