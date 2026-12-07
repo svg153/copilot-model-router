@@ -48,6 +48,8 @@ import { connect } from "./sse.mjs";
  *   reportUnexpected — #108 machine-local logger for unexpected failures
  *   notifyAfterPersist, withDegraded, broadcastRoutersDepth — from createPersistence
  *   requestTimeoutMs — #278 idle per-request timer (SSE exempt)
+ *   scheduleTimeout — optional #586 injection point for the idle timer
+ *                     scheduler; defaults to req.setTimeout (production)
  *   sseMaxConnections, sseHeartbeatMs, sseRetryMs — #163/#197 SSE tuning
  *   vendorDir        — absolute path to the bundled third-party assets
  * }
@@ -62,6 +64,10 @@ export function createRequestHandler(ctx) {
         withDegraded,
         broadcastRoutersDepth,
         requestTimeoutMs,
+        // Issue #586: minimal clock-injection point for the #278 idle gate.
+        // Tests supply a fake scheduler so the timeout path runs without real
+        // timers; the default keeps production behavior byte-identical.
+        scheduleTimeout: scheduleTimeoutFn = (idleReq, ms, onTimeout) => idleReq.setTimeout(ms, onTimeout),
         sseMaxConnections,
         sseHeartbeatMs,
         sseRetryMs,
@@ -89,14 +95,14 @@ export function createRequestHandler(ctx) {
         // cleared so it can never sever a healthy keep-alive connection.
         const isSse = req.method === "GET" && url.pathname === "/events";
         if (!isSse && requestTimeoutMs > 0) {
-            req.setTimeout(requestTimeoutMs, () => {
+            scheduleTimeoutFn(req, requestTimeoutMs, () => {
                 req[REQUEST_TIMED_OUT] = true;
                 if (!res.headersSent) {
                     sendJson(res, 408, { error: REQUEST_TIMEOUT_ERROR });
                 }
                 req.destroy();
             });
-            res.on("finish", () => req.setTimeout(0));
+            res.on("finish", () => scheduleTimeoutFn(req, 0));
         }
 
         // DNS-rebinding guard: only answer for the loopback host we bound to.
