@@ -10,11 +10,19 @@
 //      line per boot stage) and performs a first request, so the listen()→
 //      first-request interval is covered too.
 //
-// Diagnostics only: this script never gates CI (perf thresholds there are
-// intentionally loose — see model-router/test/server-startup-profile.test.mjs).
-// The reference budget from issue #309 (500 ms to listen) is reported, not enforced.
+// Issue #544: --gate turns this script into a CI performance gate. Gate mode
+// boots the real server in a child process once per --runs (default 3), takes
+// the WORST (max) launch→listen measurement, and exits non-zero when it
+// exceeds the conservative budget (--budget-ms, default 2000). The .github/
+// workflows/test.yml job `startup-perf-gate` runs exactly this mode; the
+// threshold and its calibration data live in docs/testing-ci.md section 10.
+// Report-only mode (no --gate) keeps the original #309 diagnostics: the 500 ms
+// reference budget is printed, never enforced, and the loose in-suite ceiling
+// stays in model-router/test/server-startup-profile.test.mjs.
 //
-// Usage: node scripts/profile-server-startup.mjs [--runs N]
+// Usage:
+//   node scripts/profile-server-startup.mjs [--runs N]                  (report)
+//   node scripts/profile-server-startup.mjs --gate [--runs N] [--budget-ms M]  (CI gate)
 
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -99,6 +107,10 @@ async function runChild(home) {
         logError: () => {},
     });
     const t1 = performance.now();
+    // Issue #544 gate metric: process start → server listening. performance.now()
+    // is anchored at process creation, so this is the true cold-boot latency
+    // including node startup, module graph import and boot stages.
+    const listenMs = t1;
     const routingRes = await fetch(`${entry.url}routing`);
     await routingRes.text();
     const firstReqMs = performance.now() - t1;
@@ -109,12 +121,63 @@ async function runChild(home) {
     entry.server.closeAllConnections?.();
     await new Promise((resolve) => { entry.server.close(resolve); });
     process.stdout.write(
-        JSON.stringify({ importMs, firstReqMs, indexReqMs, routingStatus: routingRes.status, indexStatus: indexRes.status })
+        JSON.stringify({ importMs, listenMs, firstReqMs, indexReqMs, routingStatus: routingRes.status, indexStatus: indexRes.status })
     );
+}
+
+/**
+ * Issue #544 CI gate: boot the real server in a child process `--runs` times
+ * (default 3), take the WORST process-start→listening measurement and fail
+ * (exit 1) when it exceeds `--budget-ms` (default GATE_BUDGET_MS). Worst-of-N
+ * rather than a mean keeps the gate honest about tail latency; the budget
+ * itself carries the anti-flakiness margin over the calibrated baseline
+ * (docs/testing-ci.md section 10).
+ */
+const GATE_BUDGET_MS = 2000; // conservative CI ceiling: ~10x the calibrated cold-boot baseline
+const GATE_RUNS = 3;
+
+function readGateOption(flag, fallback) {
+    const i = process.argv.indexOf(flag);
+    if (i < 0) return fallback;
+    const value = Number(process.argv[i + 1]);
+    if (!Number.isFinite(value) || value <= 0) {
+        console.error(`startup perf gate: ${flag} expects a positive number, got "${process.argv[i + 1]}"`);
+        process.exit(2);
+    }
+    return value;
+}
+
+async function runGate() {
+    const budgetMs = readGateOption("--budget-ms", GATE_BUDGET_MS);
+    const runs = readGateOption("--runs", GATE_RUNS);
+    console.log(`startup perf gate (#544): ${runs} cold boot(s), budget ${budgetMs}ms`);
+    const samples = [];
+    for (let i = 0; i < runs; i += 1) {
+        const { summary } = await profileBoot();
+        samples.push(summary.listenMs);
+        console.log(`  boot ${i + 1}/${runs}: process start → listening ${summary.listenMs.toFixed(1)}ms`);
+    }
+    const worst = Math.max(...samples);
+    const verdict = worst <= budgetMs ? "PASS" : "FAIL";
+    console.log(`  worst boot: ${worst.toFixed(1)}ms vs ${budgetMs}ms budget → ${verdict}`);
+    if (verdict === "FAIL") {
+        console.error(
+            `startup perf gate: server boot regressed past the ${budgetMs}ms budget ` +
+                "(threshold and calibration: docs/testing-ci.md section 10)"
+        );
+        process.exit(1);
+    }
+    return undefined;
 }
 
 async function main() {
     if (process.argv.includes("--child")) return runChild(process.argv[2]);
+
+    // Issue #544 CI gate mode: worst-of-N cold boots must stay under a
+    // conservative budget. Threshold + calibration data: docs/testing-ci.md
+    // section 10. Report-only mode is everything below this branch.
+    if (process.argv.includes("--gate")) return runGate();
+
     const runs = (() => {
         const i = process.argv.indexOf("--runs");
         return i > 0 ? Math.max(1, Number(process.argv[i + 1]) || 1) : 3;

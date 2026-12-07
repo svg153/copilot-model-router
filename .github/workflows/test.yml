@@ -182,6 +182,26 @@ jobs:
         shell: bash
         run: npm run e2e:renderer
 
+  startup-perf-gate:
+    # Issue #544: conservative server-startup performance gate. Boots the real
+    # loopback server in a child process 3 times, takes the worst process-start
+    # -> listening measurement and fails when it exceeds the documented budget
+    # (scripts/profile-server-startup.mjs --gate; threshold + calibration data
+    # in docs/testing-ci.md section 10). The script has zero dependencies, so
+    # no npm install is needed here — checkout + node is the whole setup.
+    # Blocking by design: no continue-on-error (machine-checked by
+    # model-router/test/startup-perf-gate-policy.test.mjs).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Server startup performance gate (#544)
+        run: npm run profile:startup:gate
+
   coverage-node-gate:
     # Coverage regression gate on the newest runtime. History: #414 added the
     # leg as informational (job-level continue-on-error), #425 added the

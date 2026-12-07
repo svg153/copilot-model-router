@@ -12,6 +12,7 @@
     "lint": "eslint . --max-warnings 0",
     "audit": "npm audit --audit-level=high",
     "smoke": "node scripts/smoke.mjs",
+    "profile:startup:gate": "node scripts/profile-server-startup.mjs --gate",
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",

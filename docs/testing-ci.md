@@ -174,9 +174,9 @@ Los dos README se comprueban automáticamente, así que la documentación no pue
 
 ## 3. What CI runs / Qué ejecuta CI
 
-`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
+`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). A dedicated `startup-perf-gate` job runs the server startup performance gate `npm run profile:startup:gate` (issue #544, section 10 below): worst-of-3 cold boots must stay under the documented budget or the build fails. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
 
-`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
+`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `startup-perf-gate` ejecuta el gate de performance de arranque del servidor `npm run profile:startup:gate` (issue #544, sección 10 más abajo): la peor de 3 corridas de cold boot debe quedarse bajo el presupuesto documentado o el build falla. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
 
 ## 4. Test coverage (regression gate) / Cobertura de tests (gate de no-regresión)
 
@@ -381,3 +381,88 @@ advisory high conocido (p. ej. `npm i semver@7.5.1` — GHSA-c2qf-rxjj-qqgw), ej
 > **high**. This line is machine-checked against
 > `.github/workflows/test.yml` and `package.json` by
 > `model-router/test/audit-gate-policy.test.mjs` — update them together.
+
+## 10. Server startup performance gate / Gate de performance de arranque del servidor
+
+EN: a dedicated `startup-perf-gate` job in `.github/workflows/test.yml` runs
+`npm run profile:startup:gate` (`node scripts/profile-server-startup.mjs
+--gate`, issue #544) on every push and PR. The script boots the real loopback
+server in a child process (throwaway `COPILOT_HOME`, stub catalog) 3 times,
+measures **process start → listening** for each cold boot and fails when the
+**worst** measurement exceeds the budget — worst-of-N keeps the gate honest
+about tail latency instead of averaging a spike away. **Threshold: 2000 ms**
+(`GATE_BUDGET_MS` in the script, overridable per run with `--budget-ms M`).
+
+**Calibration data (3 runs, 2026-12-07, dev box, Node v26.10.0, Windows):**
+process start → listening measured **75.6 / 68.1 / 80.9 ms** (worst 80.9 ms).
+The #309 profiler stages on the same boots: import graph ≈ 55 ms, `listening`
+stage total 14.5–15.1 ms, first `GET /routing` after listen 17.1–18.2 ms. The
+2000 ms budget is ≈ 25× the worst calibrated reading, deliberately loose:
+shared CI runners can be several times slower on cold `node:*` imports (the
+same anti-flakiness reasoning as the 5000 ms ceiling in
+`model-router/test/server-startup-profile.test.mjs` and the timing-budget
+policy of section 6). The gate still catches the regression class it exists
+for: a heavy module added to the boot graph, a blocking call introduced in a
+boot stage, or an event-loop stall before `listen()`.
+
+**How to update the threshold:** re-run `node scripts/profile-server-startup.mjs
+--gate --runs 5` on the target runner class, take the worst reading, and set
+the new budget at ≥ 3× it with headroom for slower CI hardware; update
+`GATE_BUDGET_MS` in `scripts/profile-server-startup.mjs`, the calibration
+numbers above and this paragraph in the same PR. A deliberate loosening never
+needs an issue; a budget **below** the calibrated worst reading must be
+justified with fresh multi-run data in the PR.
+
+Verifying the gate fails on an artificial regression (local): run
+`node scripts/profile-server-startup.mjs --gate --budget-ms 1 --runs 1` and
+confirm exit code 1 with a `FAIL` verdict, then rerun without `--budget-ms`
+and confirm exit code 0. `model-router/test/startup-perf-gate-policy.test.mjs`
+machine-checks that the workflow job, the npm script and this section stay in
+sync and that an artificially tiny budget actually fails the gate.
+
+ES: un job dedicado `startup-perf-gate` en `.github/workflows/test.yml` ejecuta
+`npm run profile:startup:gate` (`node scripts/profile-server-startup.mjs
+--gate`, issue #544) en cada push y PR. El script arranca el servidor
+loopback real en un proceso hijo (`COPILOT_HOME` desechable, catálogo stub) 3
+veces, mide **inicio del proceso → listening** en cada cold boot y falla cuando
+la **peor** medida supera el presupuesto — worst-of-N mantiene el gate honesto
+sobre la latencia de cola en vez de promediar un pico. **Umbral: 2000 ms**
+(`GATE_BUDGET_MS` en el script, override por corrida con `--budget-ms M`).
+
+**Datos de calibración (3 corridas, 2026-12-07, dev box, Node v26.10.0,
+Windows):** inicio del proceso → listening midió **75.6 / 68.1 / 80.9 ms**
+(peor 80.9 ms). Las etapas del profiler de #309 en los mismos boots: grafo de
+imports ≈ 55 ms, etapa `listening` total 14.5–15.1 ms, primer `GET /routing`
+tras listen 17.1–18.2 ms. El presupuesto de 2000 ms es ≈ 25× la peor lectura
+calibrada, deliberadamente holgado: los runners compartidos de CI pueden ser
+varias veces más lentos en imports fríos de `node:*` (la misma razonabilidad
+anti-flakiness del techo de 5000 ms en
+`model-router/test/server-startup-profile.test.mjs` y la política de
+presupuestos de timing de la sección 6). El gate sigue capturando la clase de
+regresión para la que existe: un módulo pesado añadido al grafo de arranque,
+una llamada bloqueante introducida en una etapa de boot o un stall del event
+loop antes de `listen()`.
+
+**Cómo actualizar el umbral:** vuelve a ejecutar
+`node scripts/profile-server-startup.mjs --gate --runs 5` en la clase de
+runner objetivo, toma la peor lectura y fija el nuevo presupuesto en ≥ 3× ella
+con margen para hardware de CI más lento; actualiza `GATE_BUDGET_MS` en
+`scripts/profile-server-startup.mjs`, las cifras de calibración de arriba y
+este párrafo en el mismo PR. Un relajamiento deliberado nunca necesita issue;
+un presupuesto **por debajo** de la peor lectura calibrada debe justificarse
+con datos frescos de varias corridas en el PR.
+
+Verificar que el gate falla con una regresión artificial (local): ejecuta
+`node scripts/profile-server-startup.mjs --gate --budget-ms 1 --runs 1` y
+confirma exit code 1 con veredicto `FAIL`, luego reimprime sin `--budget-ms` y
+confirma exit code 0. `model-router/test/startup-perf-gate-policy.test.mjs`
+comprueba machine-checked que el job del workflow, el script npm y esta sección
+se mantienen sincronizados y que un presupuesto artificialmente diminuto hace
+fallar de verdad el gate.
+
+> **Policy marker (#544)**: the startup perf gate is **blocking**
+> (`startup-perf-gate` job, `npm run profile:startup:gate`, no
+> `continue-on-error`); threshold is **2000 ms** (`GATE_BUDGET_MS`). This line
+> is machine-checked against `.github/workflows/test.yml`, `package.json` and
+> `scripts/profile-server-startup.mjs` by
+> `model-router/test/startup-perf-gate-policy.test.mjs` — update them together.
