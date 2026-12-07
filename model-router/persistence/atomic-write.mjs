@@ -22,10 +22,16 @@ import { open, rename, unlink, writeFile } from "node:fs/promises";
 // (the seams are NOT on the public routing.mjs facade) cannot arm a failure in
 // a real user runtime. They stay exported for test compatibility; the
 // crash-recovery suite opts in via that env in its setup.
+//
+// Double gate (issue #462): the seam ALSO requires `NODE_ENV === "test"`.
+// A user who accidentally sets COPILOT_ROUTER_FS_INJECTION=1 in their shell
+// still cannot arm a failure outside the test runner, because NODE_ENV is
+// never "test" in a production runtime. The test script in package.json sets
+// NODE_ENV=test cross-platform via scripts/run-tests.mjs.
 let fsFail = null;
 
 function fsInjectionEnabled() {
-    return process.env.COPILOT_ROUTER_FS_INJECTION === "1";
+    return process.env.COPILOT_ROUTER_FS_INJECTION === "1" && process.env.NODE_ENV === "test";
 }
 
 /** Arm a one-shot failure of `fsName` for the next call whose first string
@@ -40,7 +46,8 @@ function fsInjectionEnabled() {
  *  #180 behaviour (code `EIO`, message "inyección de fallo #180 en <fsName>"),
  *  so every existing 2-arg caller — and the crash-recovery suite's message /
  *  code assertions — is byte-for-byte unchanged.
- *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" AND
+  *  NODE_ENV === "test" (#198 + #462 double gate). */
 export function injectFsFailure(fsName, pathIncludes, opts) {
     if (!fsInjectionEnabled()) return;
     fsFail = {
@@ -53,7 +60,8 @@ export function injectFsFailure(fsName, pathIncludes, opts) {
 }
 
 /** Disarm a pending injection that never matched, so it cannot leak into a later call.
- *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" (#198). */
+ *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" AND
+ *  NODE_ENV === "test" (#198 + #462 double gate). */
 export function clearInjectedFsFailure() {
     if (!fsInjectionEnabled()) return;
     fsFail = null;
@@ -98,11 +106,15 @@ export const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlink(...args
  * loss cannot leave a target whose bytes never reached the platter. The flag is
  * read per write; without it the write keeps the fast writeFile+rename path with
  * no extra disk round-trip.
+ *
+ * Double gate (issue #462): like the fs-injection seam, COPILOT_ROUTER_FSYNC
+ * also requires NODE_ENV === "test". The test runner sets this via
+ * scripts/run-tests.mjs.
  */
 let tmpSeq = 0;
 
 function fsyncRequested() {
-    return process.env.COPILOT_ROUTER_FSYNC === "1";
+    return process.env.COPILOT_ROUTER_FSYNC === "1" && process.env.NODE_ENV === "test";
 }
 
 export async function writeAtomic(target, data) {
