@@ -36,6 +36,7 @@ import {
 } from "./enrichment.mjs";
 import { planThenExecute, routerDecide } from "./workflow.mjs";
 import { startServer as startHttpServer, formatErrorForLog } from "./server.mjs";
+import { singleFlight } from "./server/single-flight.mjs";
 
 /** Machine-local copy of the downloaded snapshot, so the TTL survives restarts. */
 const ENRICHMENT_CACHE_FILE = join(ARTIFACT_DIR, "models-enriched.cache.json");
@@ -69,13 +70,13 @@ async function applySubagentSettings(session, routing) {
 const CATALOG_TTL_MS = 60_000;
 const catalogCache = { value: null, at: 0 };
 
-async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false } = {}) {
-    const labels = providerLabels ?? DEFAULT_PROVIDER_LABELS;
-    const now = Date.now();
-    if (!refresh && !refreshData && catalogCache.value && now - catalogCache.at < CATALOG_TTL_MS) {
-        return catalogCache.value;
-    }
-
+/**
+ * Core catalog fetch logic wrapped with single-flight (issue #640).
+ * When the TTL cache is stale, concurrent callers share one upstream fetch
+ * instead of fanning out N parallel requests. The first caller's arguments
+ * are used; subsequent callers receive the same result.
+ */
+const coalescedCatalogFetch = singleFlight(async (session, labels, { refresh, refreshData }) => {
     if (refreshData) resetEnrichmentCache();
     // Issue #292: a snapshot that stopped refreshing is now a visible event.
     // enrichment.mjs writes the console warning; this mirrors it into the extension
@@ -122,8 +123,17 @@ async function fetchCatalog(session, { refresh = false, providerLabels, refreshD
         };
     }
 
-    catalogCache.at = now;
+    catalogCache.at = Date.now();
     return catalogCache.value;
+});
+
+async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false } = {}) {
+    const labels = providerLabels ?? DEFAULT_PROVIDER_LABELS;
+    const now = Date.now();
+    if (!refresh && !refreshData && catalogCache.value && now - catalogCache.at < CATALOG_TTL_MS) {
+        return catalogCache.value;
+    }
+    return coalescedCatalogFetch(session, labels, { refresh, refreshData });
 }
 
 /** The public benchmark leaderboard the canvas's Benchmarks tab renders. */

@@ -186,3 +186,42 @@ Import layering: `http.mjs` depends on no other `server/*` module; `sse.mjs` and
 everything (**http → sse/persistence → routes → server**). The full server
 contract (endpoints, status codes, `no-store`, `ClientError` and troubleshooting)
 lives in [`architecture.md`](architecture.md) → [`architecture/server.md`](architecture/server.md).
+
+## 3. Catalog single-flight coalescing (issue #640) / Coalescencia single-flight del catálogo (issue #640)
+
+`model-router/server/single-flight.mjs` exports `singleFlight(fn)`, a generic
+promise-coalescing wrapper: when `fn` is called concurrently, only one invocation
+is launched and all callers share the same promise.
+
+In `extension.mjs`, `fetchCatalog` uses `singleFlight` to wrap its core fetch
+logic (enrichment load + upstream model-list RPC + normalization + cache write).
+The TTL cache check (60 s) remains the first gate. When the cache is stale and
+N concurrent callers request the catalog simultaneously (e.g. N open canvas tabs
+refreshing), only one upstream fetch is launched; the remaining N−1 callers
+receive the same result. This reduces upstream load and latency without changing
+the public contract:
+
+- **Same signature**: `fetchCatalog(session, { refresh, providerLabels, refreshData })`.
+- **Same error behavior**: upstream failures still degrade to the fallback catalog.
+- **Same cache semantics**: the TTL cache is unchanged; single-flight only
+  coalesces calls that reach the fetch path.
+
+ES: `singleFlight(fn)` es un wrapper de coalescencia de promesas: cuando `fn` se
+llama concurrentemente, solo se lanza una invocación y todos los llamantes
+comparten la misma promesa. En `extension.mjs`, `fetchCatalog` usa `singleFlight`
+para envolver su lógica de fetch (enriquecimiento + RPC de lista de modelos +
+normalización + escritura en caché). El check de TTL (60 s) sigue siendo la
+primera puerta. Cuando la caché está vencida y N llamantes concurrentes piden el
+catálogo a la vez, solo se lanza un fetch upstream; los N−1 restantes reciben el
+mismo resultado. El contrato público no cambia: misma firma, mismos errores,
+misma semántica de caché.
+
+EN: `singleFlight(fn)` is a promise-coalescing wrapper: when `fn` is called
+concurrently, only one invocation is launched and all callers share the same
+promise. In `extension.mjs`, `fetchCatalog` uses `singleFlight` to wrap its core
+fetch logic (enrichment load + upstream model-list RPC + normalization + cache
+write). The TTL cache check (60 s) remains the first gate. When the cache is
+stale and N concurrent callers request the catalog simultaneously, only one
+upstream fetch is launched; the remaining N−1 callers receive the same result.
+The public contract is unchanged: same signature, same error behavior, same cache
+semantics.
