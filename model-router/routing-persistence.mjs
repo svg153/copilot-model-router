@@ -56,6 +56,7 @@ import { dropLevel, readLevels, restoreLevel, routersUndoDepth, snapshotRouters,
 export { ARTIFACT_DIR } from "./persistence/paths.mjs";
 export { readRouterFiles } from "./persistence/router-files.mjs";
 export { injectFsFailure, clearInjectedFsFailure } from "./persistence/atomic-write.mjs";
+export { withRoutingLock, ROUTING_LOCK_FILE } from "./persistence/routing-lock.mjs";
 export { gcOrphanedTmpFiles } from "./persistence/tmp-gc.mjs";
 export { routersUndoStack, undoDepthScanStats, resetUndoDepthStats } from "./persistence/undo-stack.mjs";
 export { reconcileRouters } from "./persistence/recovery.mjs";

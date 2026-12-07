@@ -26,6 +26,7 @@ import {
     saveRouting,
     undoRouting,
     undoRouters,
+    withRoutingLock,
 } from "../routing.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import {
@@ -230,33 +231,40 @@ export function createRequestHandler(ctx) {
                 // Optimistic concurrency: a canvas that knew the file when it
                 // opened sends that fingerprint back. If the disk moved on
                 // (another window saved), refuse instead of overwriting blind.
-                // Issue #182: this check is only fully reliable against writers in
-                // THIS process; each canvas instance runs its own loopback server
-                // over the same artifacts directory, so concurrent cross-process
-                // writes inside the read-then-write window are best-effort, not
-                // guaranteed (documented limitation, see routing-persistence.mjs).
-                const baseRevision = typeof body?.baseRevision === "string" ? body.baseRevision : "";
-                if (baseRevision) {
-                    const current = await routingRevision();
-                    if (current !== baseRevision) {
-                        sendJson(res, 412, {
-                            error: "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).",
-                            conflict: true,
-                            routing: await loadRouting(),
-                            revision: current,
-                        });
-                        return;
-                    }
-                }
+                // Issue #523: the whole read-then-write window — revision check plus
+                // write — now runs inside withRoutingLock, an atomic cross-process
+                // lock file (persistence/routing-lock.mjs). Every canvas instance
+                // shares the artifacts directory, so the lock serialises the window
+                // across processes and the 412 becomes reliable cross-process, not
+                // just the best-effort it was under the #182 in-process mutex. The
+                // HTTP contract (412 body, no-store headers) is unchanged.
+                let replied = false;
                 let routing;
-                if (url.pathname === "/undo") {
-                    routing = await undoRouting();
-                } else if (url.pathname === "/reset") {
-                    routing = await resetRouting();
-                } else {
-                    const { baseRevision: _base, ...patch } = body;
-                    routing = await saveRouting(patch);
-                }
+                await withRoutingLock(async () => {
+                    const baseRevision = typeof body?.baseRevision === "string" ? body.baseRevision : "";
+                    if (baseRevision) {
+                        const current = await routingRevision();
+                        if (current !== baseRevision) {
+                            sendJson(res, 412, {
+                                error: "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).",
+                                conflict: true,
+                                routing: await loadRouting(),
+                                revision: current,
+                            });
+                            replied = true;
+                            return;
+                        }
+                    }
+                    if (url.pathname === "/undo") {
+                        routing = await undoRouting();
+                    } else if (url.pathname === "/reset") {
+                        routing = await resetRouting();
+                    } else {
+                        const { baseRevision: _base, ...patch } = body;
+                        routing = await saveRouting(patch);
+                    }
+                });
+                if (replied) return;
                 // Issue #120: the write already landed on disk. Compute the new
                 // revision, then run the notification steps; a subagent-settings
                 // or broadcast failure degrades to a 200 that still carries the
