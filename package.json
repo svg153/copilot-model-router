@@ -10,6 +10,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
+    "audit": "npm audit --audit-level=high",
     "smoke": "node scripts/smoke.mjs",
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",

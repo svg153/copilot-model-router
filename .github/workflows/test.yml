@@ -47,6 +47,14 @@ jobs:
       - name: Install devDependencies (eslint + typescript)
         run: npm ci
 
+      - name: npm audit supply-chain gate (#542)
+        # Supply-chain: fail the PR when the dependency tree gains a high or
+        # critical vulnerability (docs/testing-ci.md section 9). Linux-only,
+        # like the other gates in this job — the audit result is OS-independent.
+        # No secrets: npm audit reads package-lock.json and queries the public
+        # advisory database only.
+        run: npm run audit
+
       - name: npm run lint
         run: npm run lint
 

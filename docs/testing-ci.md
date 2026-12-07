@@ -174,7 +174,7 @@ Los dos README se comprueban automáticamente, así que la documentación no pue
 
 ## 3. What CI runs / Qué ejecuta CI
 
-`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
+`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
 
 `.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
 
@@ -322,3 +322,62 @@ actualizados automáticamente. La política la aplica el guard de no-regresión
 algún `uses:` carece de SHA de 40 hex o cuando su pin SHA no lleva el
 comentario `# vX.Y.Z`. Al actualizar una action, sustituye el SHA y el
 comentario en el mismo commit para que el diff siga siendo revisable.
+
+## 9. Dependency audit policy (supply-chain gate) / Política de auditoría de dependencias (gate de cadena de suministro)
+
+EN: every push and PR runs `npm run audit`
+(`npm audit --audit-level=high`, issue #542) as a step in the `lint` job of
+`.github/workflows/test.yml`. **What is blocked:** any dependency-tree
+vulnerability with severity **high** or **critical** fails the gate (npm exits
+non-zero); low/moderate findings are reported in the log but do not block. The
+step uses no secrets: `npm audit` reads `package-lock.json` and queries only
+the public npm advisory database. Local equivalent: `npm run audit` after
+`npm ci`. **Temporary allowlist for transitive dependencies:** `npm audit`
+has no per-package ignore list, so an exception is never silent. To request
+one, open an issue titled `audit exception: <advisory id> — <package>`
+documenting the advisory URL, the package path that pulls it in (transitive),
+why no fix/override is available yet, an owner and an expiry date. While the
+issue is open, the only sanctioned relief is a reviewed PR that changes the CI
+step to `npm audit --audit-level=critical` **and** updates this section to
+record the exception, the issue link and the expiry. Forbidden shortcuts:
+`continue-on-error`, `|| true`, or removing the step without an issue. When a
+fix lands, bump the dependency (or add an `overrides` entry), restore
+`--audit-level=high` and close the exception issue. The gate is machine-checked
+by `model-router/test/audit-gate-policy.test.mjs`: it fails `npm test` if the
+workflow step, the `audit` script or the documented threshold drift apart.
+Verifying the gate fails on a vulnerable dependency (local fixture): in a
+throwaway clone add a devDependency with a known high advisory (e.g.
+`npm i semver@7.5.1` — GHSA-c2qf-rxjj-qqgw, ReDoS), run
+`npm run audit`, confirm exit code 1, then revert.
+
+ES: cada push y PR ejecuta `npm run audit`
+(`npm audit --audit-level=high`, issue #542) como step del job `lint` de
+`.github/workflows/test.yml`. **Qué se bloquea:** cualquier vulnerabilidad del
+árbol de dependencias de severidad **high** o **critical** hace fallar el gate
+(npm sale con código no cero); los hallazgos low/moderate se reportan en el log
+pero no bloquean. El step no usa secretos: `npm audit` lee
+`package-lock.json` y solo consulta la base de datos pública de advisories de
+npm. Equivalente local: `npm run audit` tras `npm ci`. **Allowlist temporal
+para dependencias transitivas:** `npm audit` no tiene lista de ignores por
+paquete, así que una excepción nunca es silenciosa. Para pedirla, abre una
+issue titulada `audit exception: <id del advisory> — <paquete>` documentando la
+URL del advisory, la ruta del paquete que la arrastra (transitiva), por qué aún
+no hay fix/override disponible, un responsable y una fecha de expiración.
+Mientras la issue esté abierta, el único alivio sancionado es un PR revisado
+que cambie el step de CI a `npm audit --audit-level=critical` **y** actualice
+esta sección para registrar la excepción, el enlace a la issue y la expiración.
+Atajos prohibidos: `continue-on-error`, `|| true` o eliminar el step sin una
+issue. Cuando llegue un fix, sube la dependencia (o añade una entrada
+`overrides`), restaura `--audit-level=high` y cierra la issue de excepción. El
+gate está machine-checked por `model-router/test/audit-gate-policy.test.mjs`:
+falla `npm test` si el step del workflow, el script `audit` o el umbral
+documentado divergen. Verificar localmente que el gate falla con una dep
+vulnerable (fixture): en un clon desechable añade una devDependency con un
+advisory high conocido (p. ej. `npm i semver@7.5.1` — GHSA-c2qf-rxjj-qqgw), ejecuta
+`npm run audit`, confirma exit code 1 y revierte.
+
+> **Policy marker (#542)**: the audit gate is **blocking** (`npm run audit` =
+> `npm audit --audit-level=high`, no `continue-on-error`); threshold is
+> **high**. This line is machine-checked against
+> `.github/workflows/test.yml` and `package.json` by
+> `model-router/test/audit-gate-policy.test.mjs` — update them together.
