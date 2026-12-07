@@ -42,6 +42,7 @@ pinned module:
 | `client-core.js` | `model-router/renderer/client-core.mjs` | `CLIENT_CORE` |
 | `client-routing.js` | `model-router/renderer/client-routing.mjs` | `CLIENT_ROUTING` |
 | `client-routers.js` | `model-router/renderer/client-routers.mjs` | `CLIENT_ROUTERS` |
+| `client-routers-core.js` | `model-router/renderer/client-routers-core.mjs` | `CLIENT_ROUTERS_CORE` |
 | `client-catalog.js` | `model-router/renderer/client-catalog.mjs` | `CLIENT_CATALOG` |
 | `client-bench.js` | `model-router/renderer/client-bench.mjs` | `CLIENT_BENCH` |
 | `client-scene.js` | `model-router/renderer/client-scene.mjs` | `CLIENT_SCENE` |
