@@ -209,16 +209,24 @@ test("412: an orphaned lock (dead owner PID) is reaped and the next save succeed
 // ---- Scenario 3: TTL-expired lock with a live holder ------------------------
 test("412: an active waiter takes over a TTL-expired lock even with a live PID", async () => {
     await unlink(ROUTING_LOCK_FILE).catch(() => {});
-    // Fresh lock whose owner is a LIVE process (this one): the PID probe says
-    // alive, so only the TTL backstop can reap it — the exact case the module
-    // documents for hung holders and reused PIDs.
-    await writeFile(ROUTING_LOCK_FILE, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+    // Fresh lock whose owner is a LIVE process OTHER than this one (the test
+    // runner's parent, alive for the whole run): the PID probe says alive, so
+    // only the TTL backstop can reap it — the exact case the module documents
+    // for hung holders and reused PIDs. The PID is deliberately NOT
+    // process.pid so the takeover assertion below cannot pass tautologically:
+    // if the lock is never rewritten, the foreign PID remains and the assert
+    // fails.
+    const initialCreatedAt = Date.now();
+    await writeFile(ROUTING_LOCK_FILE, JSON.stringify({ pid: process.ppid, createdAt: initialCreatedAt }));
 
     const started = Date.now();
     const waiter = withRoutingLock(async () => {
-        // While the task holds the taken-over lock, it must be ours.
-        const held = await readFile(ROUTING_LOCK_FILE, "utf8");
-        assert.equal(JSON.parse(held).pid, process.pid, "the waiter owns the taken-over lock");
+        // While the task holds the taken-over lock, it must be ours: the foreign
+        // holder PID must be gone and the lock must carry the rewrite's own
+        // timestamp (the initial lock was written ≥100 ms earlier).
+        const held = JSON.parse(await readFile(ROUTING_LOCK_FILE, "utf8"));
+        assert.equal(held.pid, process.pid, "the waiter owns the taken-over lock");
+        assert.notEqual(held.createdAt, initialCreatedAt, "the takeover rewrote the lock, not the stale file");
         return "taken-over";
     }, { staleMs: 300, pollMs: 25, timeoutMs: 3000 });
 
