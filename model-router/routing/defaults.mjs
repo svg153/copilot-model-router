@@ -9,6 +9,7 @@ const ROUTED_MODEL_PROVIDER_ID = EXTERNAL_PROVIDER_ID;
 const ROUTED_MODEL_PREFIX = ROUTED_MODEL_PROVIDER_ID ? `${ROUTED_MODEL_PROVIDER_ID}/` : "";
 const CHEAP = `${ROUTED_MODEL_PREFIX}qwen3.8-flash`;
 
+/** @type {import("./types.mjs").RoutingConfig} */
 export const DEFAULT_ROUTING = {
     version: 1,
     // Provider display names, so the canvas can label a BYOK group without this

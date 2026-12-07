@@ -40,6 +40,12 @@ export function escapeJsonForScript(value) {
  * @param {string[]} options.effortLevels
  * @param {string[]} options.subagentTypes
  * @param {string[]} options.modelPolicies
+ * @param {Object}  [options.catalogDiagnostics] availability-table diagnostics for the canvas
+ * @param {string}  [options.routerToken]        per-server POST secret echoed back by the canvas
+ * @param {string}  [options.routingRevision]    routing.json fingerprint at page load ("absent" when no file)
+ * @param {Array}   [options.routers]            saved router definitions (issue #68)
+ * @param {string}  [options.routersRevision]    routers directory fingerprint ("absent" when empty)
+ * @param {number}  [options.routersUndos]       remaining undo steps for the routers history (issue #166)
  */
 export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision, routersUndos }) {
     const boot = {

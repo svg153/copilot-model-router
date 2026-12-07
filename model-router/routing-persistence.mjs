@@ -69,13 +69,21 @@ function routerConflictError(current, routers) {
     // guaranteed is detection of two writers interleaving inside the check-then-write
     // window across separate processes (see the serialisation note in
     // persistence/routers-lock.mjs).
-    const error = new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).");
+    // The conflict payload rides on the error as extra fields; declared here so
+    // checkJs sees the widened shape without touching runtime behaviour.
+    const error = /** @type {import("./routing-core.mjs").ClientError & { status?: number; routers?: unknown; revision?: string }} */ (
+        new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).")
+    );
     error.status = 412;
     error.routers = routers;
     error.revision = current;
     return error;
 }
 
+/**
+ * @param {any} doc - raw router document.
+ * @param {{ baseRevision?: string; originalName?: string }} [options]
+ */
 export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
@@ -121,6 +129,10 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     });
 }
 
+/**
+ * @param {string} name
+ * @param {{ baseRevision?: string }} [options]
+ */
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
     if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.");
@@ -210,6 +222,9 @@ export function resetInvalidPinWarnings() {
     warnedInvalidPins.clear();
 }
 
+/**
+ * @returns {Promise<import("./routing/types.mjs").RoutingConfig>} the healed routing document.
+ */
 export async function loadRouting() {
     // Healing happens in memory only: the read path never writes the file, so a
     // pre-existing routing.json with bare ids works again without being touched.

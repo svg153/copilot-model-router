@@ -60,11 +60,14 @@ function effortOptionsForModel(modelId, models) {
  *   {@link import("./types.mjs").RoutingConfig}; loose here because the function
  *   deliberately tolerates partial/legacy shapes at runtime.
  * @param {import("./types.mjs").CatalogModel[]} models
- * @returns {Record<string, any>} a healed shallow copy (the input itself when the catalog is empty).
+ * @returns {import("./types.mjs").RoutingConfig} a healed RoutingConfig-shaped object (the input itself when the catalog is empty).
  */
 export function normalizeRoutingModels(routing, models) {
     const list = Array.isArray(models) ? models : [];
-    if (!routing || typeof routing !== "object" || !list.length) return routing;
+    if (!routing || typeof routing !== "object" || !list.length) {
+        // Strict no-op path: the caller's shape is passed through untouched.
+        return /** @type {import("./types.mjs").RoutingConfig} */ (routing);
+    }
 
     const normalizeEntry = (entry) => {
         if (!entry || typeof entry !== "object") return entry;
@@ -98,7 +101,7 @@ export function normalizeRoutingModels(routing, models) {
             ),
         };
     }
-    return next;
+    return /** @type {import("./types.mjs").RoutingConfig} */ (next);
 }
 
 /**

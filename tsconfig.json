@@ -1,5 +1,5 @@
 {
-  "$comment": "Issue #499: static type checking for the routing/ and persistence/ domains without migrating to TypeScript. Scope is deliberately limited to those two directories (plus whatever they import); the rest of the runtime stays JSDoc-free until later issues widen it. Non-strict on purpose: the goal is to gate real type errors on the persistence-critical modules, not to force a full strictness retrofit (#499 spec).",
+  "$comment": "Issue #499: static type checking for the routing/ and persistence/ domains without migrating to TypeScript. Issue #517 widened the scope to the server/ domain as well (annotations only, no runtime changes). Scope is deliberately limited to those directories (plus whatever they import); the rest of the runtime stays JSDoc-free until later issues widen it. Non-strict on purpose: the goal is to gate real type errors on the persistence-critical modules, not to force a full strictness retrofit (#499 spec).",
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,
@@ -15,6 +15,7 @@
   },
   "include": [
     "model-router/routing/**/*.mjs",
-    "model-router/persistence/**/*.mjs"
+    "model-router/persistence/**/*.mjs",
+    "model-router/server/**/*.mjs"
   ]
 }
