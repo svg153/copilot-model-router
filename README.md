@@ -239,10 +239,13 @@ Copia la carpeta `model-router/` dentro de `%USERPROFILE%\.copilot\extensions\`
 
 ### Releases
 
-Cada merge a `main` que modifica `model-router/` publica automáticamente una release
+Los merges a `main` que modifican `model-router/` publican automáticamente releases
 `vX.Y.Z` (workflow `release.yml`): sube la versión de `package.json`, etiqueta el commit
-y adjunta un zip con `model-router/`, `install.ps1` y `package.json`. Para instalar esa
-versión exacta:
+y adjunta un zip con `model-router/`, `install.ps1` y `package.json`. Desde la issue
+#636 las releases se agrupan por ventana de merge: máximo una release cada 24 h
+(`RELEASE_WINDOW_HOURS`); el primer push posterior a la ventana publica todo lo mergeado
+desde la última etiqueta, y los runs manuales (`workflow_dispatch`) publican siempre
+de inmediato. Para instalar esa versión exacta:
 
 ```powershell
 $tag = "v1.0.1"  # sustitúyelo por la versión que quieras instalar

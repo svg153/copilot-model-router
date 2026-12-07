@@ -296,6 +296,40 @@ de dependencias quedan intactas) para que el lock nunca se quede atrás de
 (`model-router/test/release-integrity/lock-sync.test.mjs`) falla la suite ante
 cualquier deriva.
 
+**Release window / Ventana de releases (issue #636):**
+
+EN: automatic releases are batched per merge window. Before bumping, the
+workflow checks how old the previous release is (`gh api .../releases/latest`);
+if it is younger than `RELEASE_WINDOW_HOURS` (default: 24), the push-triggered
+run publishes nothing — no bump, no tag, no release — and the next push after
+the window releases everything merged since the last tag in a single release.
+Manual `workflow_dispatch` runs always publish immediately (window bypassed).
+The check is fail-open: if the previous release cannot be resolved, the run
+releases as before, so an API hiccup never silently stalls releases. The bump,
+tagging, rollback and integrity gates are byte-identical to the pre-#636 flow
+when a release does run; monotonic versioning is untouched. Release notes use
+`gh release create --generate-notes`, which aggregates every merged PR since
+the previous release — with the window, one release's notes now group the whole
+window's PRs. The policy decision (batching window over per-merge releases) is
+documented in issue #636 and the PR.
+
+ES: las releases automáticas se agrupan por ventana de merge. Antes de subirla
+versión, el workflow comprueba la antigüedad de la release anterior (`gh api
+.../releases/latest`); si tiene menos de `RELEASE_WINDOW_HOURS` (por defecto:
+24 h), el run disparado por push no publica nada — sin bump, sin tag, sin
+release — y el primer push posterior a la ventana publica todo lo mergeado
+desde la última etiqueta en una sola release. Los runs manuales
+(`workflow_dispatch`) publican siempre de inmediato (ventana omitida). La
+comprobación es fail-open: si no se puede resolver la release anterior, el run
+publica como antes, de modo que un fallo de la API nunca detiene las releases
+en silencio. El bump, el tagging, el rollback y los gates de integridad son
+idénticos al flujo anterior a #636 cuando sí hay release; el versionado
+monotónico queda intacto. Las notas usan `gh release create --generate-notes`,
+que agrega todos los PRs mergeados desde la release anterior — con la ventana,
+las notas de una release agrupan ahora todos los PRs de esa ventana. La
+decisión (ventana de agrupación frente a releases por merge) está documentada
+en la issue #636 y en el PR.
+
 ## 8. GitHub Actions pinning policy / Política de pin de GitHub Actions
 
 EN: every `uses:` directive in `.github/workflows/*.yml` must pin the action

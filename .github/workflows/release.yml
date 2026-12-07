@@ -13,6 +13,14 @@
 # so no push can retrigger a release. The [skip ci]
 # marker in those messages is belt and braces for pathless workflows (test.yml).
 # The release-trigger policy is documented in docs/testing-ci.md section 7.
+#
+# Release window (issue #636): automatic releases are batched per merge window.
+# A push to main only publishes a release when the previous release is at least
+# RELEASE_WINDOW_HOURS old; otherwise the run records the decision and exits
+# without bumping, tagging or publishing (monotonic versioning untouched — the
+# next push after the window releases everything merged since the last tag, and
+# `--generate-notes` then aggregates all those PRs in one release). Manual
+# `workflow_dispatch` runs always publish immediately, bypassing the window.
 name: Release
 
 on:
@@ -25,6 +33,12 @@ on:
 
 permissions:
   contents: write
+
+env:
+  # Issue #636: minimum age (in hours) of the previous release before an
+  # automatic (push-triggered) release may publish. Caps releases at roughly
+  # one per window while keeping the bump/tag flow byte-identical when it runs.
+  RELEASE_WINDOW_HOURS: "24"
 
 concurrency:
   group: release
@@ -50,7 +64,42 @@ jobs:
           # than the one it was tested under (package.json engines: >=22).
           node-version: "22"
 
+      - name: Check release window (issue #636)
+        id: window
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Issue #636: batch automatic releases per merge window. Releases per
+          # individual merge created too much noise (three releases in ~50 min
+          # during a factory round); at most one release per RELEASE_WINDOW_HOURS
+          # window. Manual dispatch always publishes immediately.
+          # Fail-open by design: if the previous release cannot be resolved (no
+          # releases yet, API hiccup), release as before — skipping would be the
+          # riskier default because the artifact would go stale silently.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "release_now=true" >> "$GITHUB_OUTPUT"
+            echo "Manual workflow_dispatch — releasing immediately (window bypassed)"
+            exit 0
+          fi
+          LAST=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .published_at 2>/dev/null || true)
+          if [ -z "$LAST" ]; then
+            echo "release_now=true" >> "$GITHUB_OUTPUT"
+            echo "No previous release found — releasing now"
+            exit 0
+          fi
+          NOW=$(date +%s)
+          LAST_TS=$(date -d "$LAST" +%s)
+          AGE_H=$(( (NOW - LAST_TS) / 3600 ))
+          if [ "$AGE_H" -lt "$RELEASE_WINDOW_HOURS" ]; then
+            echo "release_now=false" >> "$GITHUB_OUTPUT"
+            echo "Previous release is ${AGE_H}h old (< ${RELEASE_WINDOW_HOURS}h window) — batched into the current window; the first push after the window will release everything merged since"
+          else
+            echo "release_now=true" >> "$GITHUB_OUTPUT"
+            echo "Previous release is ${AGE_H}h old — window elapsed, releasing"
+          fi
+
       - name: Validate and commit version bump (bounded retry)
+        if: ${{ steps.window.outputs.release_now == 'true' }}
         # Another commit landing on main between checkout and push would be
         # rejected as non-fast-forward and the release would silently never
         # publish (the concurrency group only serializes release runs, and a
@@ -127,6 +176,7 @@ jobs:
           exit 1
 
       - name: Package the extension zip
+        if: ${{ steps.window.outputs.release_now == 'true' }}
         # Layout matches what a released install needs: extract anywhere and
         # run ./install.ps1 (it installs ./model-router and reports the version
         # from ./package.json).
@@ -140,6 +190,7 @@ jobs:
           zip -qr "../model-router-v${NEXT}.zip" model-router install.ps1 package.json
 
       - name: Publish the GitHub release
+        if: ${{ steps.window.outputs.release_now == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEXT: ${{ steps.bump.outputs.version }}
@@ -147,8 +198,12 @@ jobs:
           gh release create "v${NEXT}" "model-router-v${NEXT}.zip" \
             --title "model-router v${NEXT}" \
             --generate-notes
+          # Issue #636: --generate-notes lists every merged PR since the previous
+          # release; because the window batches merges, this is now one aggregated
+          # window's notes instead of one note per merge. Nothing else to change.
 
-      - name: Update CHANGELOG.md on main
+            - name: Update CHANGELOG.md on main
+        if: ${{ steps.window.outputs.release_now == 'true' }}
         # Issue #161: keep CHANGELOG.md in the tree in sync with the published
         # release notes. Same bounded-retry shape as the bump step: main may
         # advance between push and here, so each attempt resets to the fresh

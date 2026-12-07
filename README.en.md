@@ -223,9 +223,12 @@ Copy the `model-router/` folder into `%USERPROFILE%\.copilot\extensions\`
 
 ### Releases
 
-Every merge to `main` that touches `model-router/` automatically publishes a `vX.Y.Z`
-release (workflow `release.yml`): it bumps the version in `package.json`, tags the commit
-and attaches a zip with `model-router/`, `install.ps1` and `package.json`. To install that
+Merges to `main` that touch `model-router/` automatically publish `vX.Y.Z`
+releases (workflow `release.yml`): it bumps the version in `package.json`, tags the commit
+and attaches a zip with `model-router/`, `install.ps1` and `package.json`. Since issue
+#636 releases are batched per merge window: at most one release per 24 h window
+(`RELEASE_WINDOW_HOURS`); the first push after the window publishes everything merged since
+the last tag, and manual `workflow_dispatch` runs always release immediately. To install that
 exact version:
 
 ```powershell
