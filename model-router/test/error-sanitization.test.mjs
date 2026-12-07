@@ -216,7 +216,9 @@ test("POST /routing with a stale baseRevision keeps its controlled 412", async (
     });
     assert.equal(res.status, 412);
     assert.equal(body.conflict, true);
-    assert.equal(body.error, "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).");
+    // Issue #537: cross-process detection is reliable now (withRoutingLock);
+    // the message must not claim it is best-effort anymore.
+    assert.equal(body.error, "Otra escritura guardó cambios antes que tú; recarga y reintenta.");
 });
 
 test("POST /routers/apply for an unknown router keeps its controlled 400", async () => {

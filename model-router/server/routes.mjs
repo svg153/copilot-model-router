@@ -245,8 +245,12 @@ export function createRequestHandler(ctx) {
                     if (baseRevision) {
                         const current = await routingRevision();
                         if (current !== baseRevision) {
+                            // Issue #537: the withRoutingLock window (#523/#534) makes
+                            // this verdict reliable cross-process, so the message drops
+                            // the old "best-effort" caveat and asks the client to
+                            // reload and retry. No internals, same HTTP contract.
                             sendJson(res, 412, {
-                                error: "Otra escritura guardó cambios antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).",
+                                error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
                                 conflict: true,
                                 routing: await loadRouting(),
                                 revision: current,
