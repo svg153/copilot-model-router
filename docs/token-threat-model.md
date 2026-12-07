@@ -134,12 +134,12 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   acceso al DOM y, por tanto, a `BOOT.routerToken`; contra eso el token no protege.
   La mitigación real contra XSS es la CSP (que limita el origen de los scripts) y
   el saneado de datos, no el token. El texto de los errores se pinta con
-  `textContent`, nunca con `innerHTML` (`model-router/renderer/client-routers.mjs:18`).
+  `textContent`, nunca con `innerHTML` (`model-router/renderer/client-routers-core.mjs:18`).
 - EN: If an attacker achieved script execution inside the canvas, they already have
   the DOM and therefore `BOOT.routerToken`; the token does nothing against that. The
   actual XSS mitigations are the CSP (which restricts script origins) and data
   sanitization, not the token. Error text is painted with `textContent`, never with
-  `innerHTML` (`model-router/renderer/client-routers.mjs:18`).
+  `innerHTML` (`model-router/renderer/client-routers-core.mjs:18`).
 
 ### 4.5 CSP without `'unsafe-inline'` (issue #464)
 
@@ -148,7 +148,7 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   sobre el HTML renderizado (`computeInlineHashes()` en `model-router/renderer/index.mjs`,
   aplicado en `model-router/server/routes.mjs`), equivalentes a un nonce pero sin
   estado por petición. Los atributos `style=""` inline se migraron a clases CSS
-  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` en `styles.mjs`), porque los
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` en `styles-constants-2.mjs`), porque los
   hashes solo cubren bloques `<script>`/`<style>`, no atributos de estilo. Un
   script inyectado sin hash exacto queda bloqueado por la CSP.
 - EN: The canvas CSP no longer uses `'unsafe-inline'` in `script-src`/`style-src`.
@@ -156,7 +156,7 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   the rendered HTML (`computeInlineHashes()` in `model-router/renderer/index.mjs`,
   applied in `model-router/server/routes.mjs`), equivalent to a nonce but without
   per-request state. Inline `style=""` attributes were migrated to CSS classes
-  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` in `styles.mjs`), because
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` in `styles-constants-2.mjs`), because
   hashes only cover `<script>`/`<style>` blocks, not style attributes. An injected
   script without an exact hash is blocked by the CSP.
 
@@ -309,7 +309,7 @@ instead of silent.
 - **Poisoned data cannot cross into the control plane.** The snapshot is display and
   matching data: it never grants write access. Mutations still require
   `X-Router-Token` (§3), and the renderer paints text with `textContent`, never with
-  `innerHTML` (`model-router/renderer/client-routers.mjs:18`, §4.4). The realistic
+  `innerHTML` (`model-router/renderer/client-routers-core.mjs:18`, §4.4). The realistic
   blast radius of a fully merged, fully "verified" malicious snapshot is wrong or
   misleading columns in the canvas — and a human routing decision made on those
   wrong facts — not code execution or an unauthorized `routing.json` write.

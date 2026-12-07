@@ -45,6 +45,7 @@ export const GOLDENS = [
     { file: "client-core.js", module: "model-router/renderer/client-core.mjs", export: "CLIENT_CORE" },
     { file: "client-routing.js", module: "model-router/renderer/client-routing.mjs", export: "CLIENT_ROUTING" },
     { file: "client-routers.js", module: "model-router/renderer/client-routers.mjs", export: "CLIENT_ROUTERS" },
+    { file: "client-routers-core.js", module: "model-router/renderer/client-routers-core.mjs", export: "CLIENT_ROUTERS_CORE" },
     { file: "client-catalog.js", module: "model-router/renderer/client-catalog.mjs", export: "CLIENT_CATALOG" },
     { file: "client-bench.js", module: "model-router/renderer/client-bench.mjs", export: "CLIENT_BENCH" },
     { file: "client-scene.js", module: "model-router/renderer/client-scene.mjs", export: "CLIENT_SCENE" },
