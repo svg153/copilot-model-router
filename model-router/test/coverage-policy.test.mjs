@@ -31,6 +31,9 @@ import {
     evaluateCoverageFloors,
     pinHealingFailureHint,
     PIN_HEALING_PROBE,
+    computeMargins,
+    lowMarginWarnings,
+    LOW_MARGIN_PT,
 } from "../../scripts/check-coverage.mjs";
 import { removeTempDir } from "./suite-helpers.mjs";
 
@@ -131,6 +134,39 @@ test("evaluateCoverageFloors blocks a regression and passes the #429 measurement
     assert.ok(!isPlausibleMeasurement({ lines: 101, branches: 86, functions: 85 }),
         "a percentage above 100 is an implausible reading");
     assert.ok(!isPlausibleMeasurement(null));
+});
+
+// ---- #633: margin surfacing and the <2pt low-margin warning --------------
+
+test("#633 computeMargins reports measured-minus-floor per metric, signs included", () => {
+    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, THRESHOLDS);
+    // Float subtraction noise (~1e-14): compare the printed 2-decimal values.
+    assert.equal(margins.lines.toFixed(2), "2.28");
+    assert.equal(margins.branches.toFixed(2), "1.98"); // the #619 post-raise margin that motivated #633
+    assert.equal(margins.functions.toFixed(2), "2.74");
+    // Negative margins (a violation reading) must stay negative, not clamp to 0.
+    const neg = computeMargins({ lines: 89.5, branches: 85, functions: 84 }, THRESHOLDS);
+    assert.equal(neg.lines, -0.5);
+    assert.equal(neg.branches, 0);
+});
+
+test("#633 lowMarginWarnings flags every metric under the 2pt cushion and only those", () => {
+    assert.equal(LOW_MARGIN_PT, 2, "the round-20 cushion rule is 2pt");
+    // The #619 post-raise Node 26 readings: branches 86.98 - 85 = +1.98pt is
+    // under the cushion; lines/functions clear it.
+    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, THRESHOLDS);
+    const warnings = lowMarginWarnings(margins);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /branches/);
+    assert.match(warnings[0], /1\.98/);
+    assert.match(warnings[0], /2/);
+    assert.match(warnings[0], /round-20/);
+    // Exactly 2pt is NOT a warning (the rule is "under 2pt").
+    const exact = lowMarginWarnings(computeMargins({ lines: 92, branches: 87, functions: 86 }, THRESHOLDS));
+    assert.equal(exact.length, 0);
+    // A healthy reading produces no warnings; a non-finite margin never does.
+    assert.deepEqual(lowMarginWarnings({ lines: 5, branches: 5, functions: 5 }), []);
+    assert.deepEqual(lowMarginWarnings({ lines: NaN, branches: 5, functions: 5 }), []);
 });
 
 test("pinHealingFailureHint names the #458/#469 class only for pin-test failures", () => {

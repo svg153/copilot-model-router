@@ -236,6 +236,9 @@ jobs:
           node-version: "26"
 
       - name: Coverage regression gate on Node 26 (#414, promoted by #429)
+        # #633: the script now prints the measured margin per metric in the log
+        # and appends it (plus any low-margin < 2pt warning) to the Step Summary
+        # via $GITHUB_STEP_SUMMARY, which GitHub Actions sets for every step.
         shell: bash
         run: node scripts/check-coverage.mjs
 

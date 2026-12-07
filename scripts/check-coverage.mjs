@@ -33,6 +33,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { appendFileSync } from "node:fs";
 
 /** Documented coverage floors (percent). Measured 95.32 / 90.43 / 92.42 on
  *  Node 22 and 90.67 / 86.93 / 85.28 on Node 26 (2026-12, #403); the floors
@@ -153,6 +154,42 @@ export function pinHealingFailureHint(nodeVersion, output) {
   ].join(" ");
 }
 
+/**
+ * #633: the measured margin (measured - floor, in points) per metric.
+ * Pure function so tests can check the arithmetic without launching the
+ * suite; `main` prints it in the gate log and feeds it to the Step Summary.
+ */
+export function computeMargins(measured, floors) {
+  const margins = {};
+  for (const metric of ["lines", "branches", "functions"]) {
+    margins[metric] = measured[metric] - floors[metric];
+  }
+  return margins;
+}
+
+/**
+ * #633: metrics whose margin is below the 2pt cushion, as human-readable
+ * warning strings (round-20 decision rule: a blocking coverage gate needs a
+ * >=2pt margin so a different Node minor cannot flap it red). Non-blocking:
+ * the gate only fails on floor violations, but a sub-2pt margin is surfaced
+ * as a warning so the flaky-gate noise of #633 (~+1.98pt branches on Node 26)
+ * is visible before it becomes a red build.
+ */
+export const LOW_MARGIN_PT = 2;
+export function lowMarginWarnings(margins) {
+  const warnings = [];
+  for (const metric of ["lines", "branches", "functions"]) {
+    const margin = margins?.[metric];
+    if (Number.isFinite(margin) && margin < LOW_MARGIN_PT) {
+      warnings.push(
+        `${metric} margin +${margin.toFixed(2)}pt < ${LOW_MARGIN_PT}pt cushion ` +
+        "(round-20 rule: a thin margin on one Node minor can flap the gate red)",
+      );
+    }
+  }
+  return warnings;
+}
+
 /** #469: runs the pin-healing probe alone on this runtime (no coverage
  *  instrumentation), so a test-runner anomaly is attributed accurately. */
 function runPinHealingPreflight(cwd) {
@@ -239,13 +276,35 @@ async function main() {
     console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/testing-ci.md section 4)`);
     // #414: print the margin over the floors per metric so drift on a different
     // Node major (e.g. the informational Node 26 leg) is visible in the log.
-    const marginPts = (metric) => {
-      const delta = measured[metric] - floors[metric];
-      return `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
-    };
+    // #633: the same margins are computed by computeMargins (pure, tested) and
+    // also written to the GitHub Step Summary so the margin is visible without
+    // digging through logs.
+    const margins = computeMargins(measured, floors);
+    const marginPts = (metric) => `${margins[metric] >= 0 ? "+" : ""}${margins[metric].toFixed(2)}`;
     console.log(
       `check-coverage: margins (measured - floor, pts) lines ${marginPts("lines")} / branches ${marginPts("branches")} / functions ${marginPts("functions")}`,
     );
+    // #633: warn (never block) when any margin is under the 2pt cushion.
+    const lowWarnings = lowMarginWarnings(margins);
+    for (const warning of lowWarnings) console.log(`check-coverage: WARNING: ${warning}`);
+    // #633: Step Summary input — append the margins and any low-margin warning
+    // to $GITHUB_STEP_SUMMARY when running inside GitHub Actions.
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const summaryLines = [
+        "### Coverage gate margins (#633)",
+        "",
+        `| metric | measured | floor | margin (pts) |`,
+        `| --- | --- | --- | --- |`,
+        `| lines | ${measured.lines}% | ${floors.lines}% | ${marginPts("lines")} |`,
+        `| branches | ${measured.branches}% | ${floors.branches}% | ${marginPts("branches")} |`,
+        `| functions | ${measured.functions}% | ${floors.functions}% | ${marginPts("functions")} |`,
+        "",
+      ];
+      if (lowWarnings.length > 0) {
+        summaryLines.push(`> **⚠ Low margin (< ${LOW_MARGIN_PT}pt):** ${lowWarnings.join("; ")}.`, "");
+      }
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryLines.join("\n") + "\n");
+    }
     if (violations.length > 0) {
       console.error(`check-coverage: COVERAGE REGRESSION: ${violations.join("; ")}.`);
       console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/testing-ci.md.");
