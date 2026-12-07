@@ -1,5 +1,5 @@
 // HTTP routing for the loopback server: the request handler that dispatches
-// every GET/POST endpoint to its response (health/index, routing save/reset/
+// every GET/POST endpoint to its response (index, routing save/reset/
 // undo, routers save/delete/undo/apply, catalog, data, defaults, vendor) and
 // delegates the SSE /events stream to sse.mjs. It receives all live state and
 // injected dependencies through a context object built by the entry point, so
