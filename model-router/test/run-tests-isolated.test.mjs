@@ -224,3 +224,4 @@ test('exits 1 with "No test files found." when the target has no test files', ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
