@@ -17,7 +17,11 @@ import { finaliseRenameJournal, listRenameJournals } from "./rename-journal.mjs"
 import { withRoutersLock } from "./routers-lock.mjs";
 import { invalidateUndoDepthCache } from "./undo-stack.mjs";
 
-/** Resolves every interrupted rename. Call only while holding the routers lock. */
+/**
+ * Resolves every interrupted rename. Call only while holding the routers lock.
+ *
+ * @returns {Promise<void>}
+ */
 export async function reconcileRoutersUnlocked() {
     for (const entry of await listRenameJournals()) {
         await finaliseRenameJournal(entry);
@@ -44,6 +48,8 @@ export async function reconcileRoutersUnlocked() {
  * crash is converged before the canvas can read it; a test simulating a restart
  * calls it the same way. It takes the same lock as the mutations, so calling it
  * concurrently with a mutation is safe.
+ *
+ * @returns {Promise<{ routers: import("../routing/types.mjs").RouterDoc[]; revision: string }>}
  */
 export async function reconcileRouters() {
     await withRoutersLock(reconcileRoutersUnlocked);

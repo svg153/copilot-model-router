@@ -8,6 +8,8 @@ export const COPILOT_HOME = env.COPILOT_HOME;
 /**
  * Price tiers the runtime reports for GitHub-hosted models. Tiers are relative
  * token cost, not absolute prices, which is what matters for routing.
+ *
+ * @type {import("./types.mjs").PriceTier[]}
  */
 export const PRICE_TIERS = ["low", "medium", "high", "very_high"];
 
@@ -41,6 +43,9 @@ export const DEFAULT_PROVIDER_LABELS = {
         : {}),
 };
 
+/**
+ * @type {import("./types.mjs").EffortLevel[]}
+ */
 export const EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
 
 /**
@@ -49,10 +54,16 @@ export const EFFORT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
  * "required" refuses an explicit model override, so a caller cannot escalate a
  * subagent to a premium model. "preferred" is advisory: the pin is the default
  * but an explicit model wins. Absent means the runtime default applies.
+ *
+ * @type {import("./types.mjs").ModelPolicy[]}
  */
 export const MODEL_POLICIES = ["required", "preferred"];
 
-/** Built-in subagent types this extension pins a model for. */
+/**
+ * Built-in subagent types this extension pins a model for.
+ *
+ * @type {string[]}
+ */
 export const BUILTIN_SUBAGENT_TYPES = [
     "explore",
     "task",
@@ -62,4 +73,7 @@ export const BUILTIN_SUBAGENT_TYPES = [
     "security-review",
 ];
 
+/**
+ * @type {import("./types.mjs").WorkflowRole[]}
+ */
 export const WORKFLOW_ROLES = ["orchestrate", "plan", "execute", "verify"];

@@ -8,6 +8,9 @@
  * Never put secrets, filesystem paths or third-party SDK text in one.
  */
 export class ClientError extends Error {
+    /**
+     * @param {string} message - safe-to-echo user-facing text (no paths or secrets).
+     */
     constructor(message) {
         super(message);
         this.name = "ClientError";

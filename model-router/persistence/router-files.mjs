@@ -12,8 +12,14 @@ import { join } from "node:path";
 import { detectedCatalog, modelsFromCatalog, normalizeRouterDoc, parseRouting } from "../routing-core.mjs";
 import { ROUTERS_DIR } from "./paths.mjs";
 
-/** Reads every *.json in a directory into { filename: content }, skipping unreadable files. */
+/**
+ * Reads every *.json in a directory into { filename: content }, skipping unreadable files.
+ *
+ * @param {string} dir
+ * @returns {Promise<import("../routing/types.mjs").RouterFiles>}
+ */
 export async function readRouterFiles(dir) {
+    /** @type {import("../routing/types.mjs").RouterFiles} */
     const out = {};
     let entries;
     try {
@@ -35,6 +41,8 @@ export async function readRouterFiles(dir) {
  * Valid router definitions, sorted by filename. Structurally invalid files are
  * skipped rather than breaking the whole tab; model ids are kept as written
  * (strictModels off) so catalog drift cannot hide a router the user saved.
+ *
+ * @returns {Promise<import("../routing/types.mjs").RouterDoc[]>}
  */
 export async function loadRouters() {
     const catalog = await detectedCatalog();
@@ -50,7 +58,12 @@ export async function loadRouters() {
     return out;
 }
 
-/** Content fingerprint of a set of router files (sorted filename + content). */
+/**
+ * Content fingerprint of a set of router files (sorted filename + content).
+ *
+ * @param {import("../routing/types.mjs").RouterFiles} files
+ * @returns {string} a 16-hex fingerprint, or "absent" for an empty set.
+ */
 export function fingerprintFiles(files) {
     const names = Object.keys(files);
     if (!names.length) return "absent";
@@ -66,6 +79,8 @@ export function fingerprintFiles(files) {
  * Content fingerprint of the whole routers directory (sorted filename +
  * content), so one revision covers every router the way routingRevision
  * covers routing.json. "absent" is the normal first-run state.
+ *
+ * @returns {Promise<string>}
  */
 export async function routersRevision() {
     return fingerprintFiles(await readRouterFiles(ROUTERS_DIR));

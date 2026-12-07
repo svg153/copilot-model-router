@@ -11,6 +11,9 @@ import { DEFAULT_PROVIDER_LABELS, EXPENSIVE_TIERS } from "./constants.mjs";
  * providerLabels (the Catalog tab's provider-label editor prefills it).
  * An empty/missing id still gets the "BYOK · " prefix, which is what the
  * catalog/renderer uses to recognize a generated fallback (issue #83).
+ *
+ * @param {string | null | undefined} providerId
+ * @returns {string}
  */
 export function fallbackProviderLabel(providerId) {
     const id = String(providerId ?? "").trim();
@@ -26,6 +29,8 @@ export function fallbackProviderLabel(providerId) {
  * The catalog is fetched live from the session (see normalizeCatalog). This is
  * only what the canvas shows when that call fails — a session without auth, or
  * an older runtime — so the panel still renders something useful.
+ *
+ * @type {import("./types.mjs").CatalogModel[]}
  */
 export const FALLBACK_MODELS = [
     { id: "claude-opus-5.5", label: "Claude Opus 5.5", tier: "high" },
@@ -33,6 +38,10 @@ export const FALLBACK_MODELS = [
     { id: "gpt-5.4-mini", label: "GPT-5.4 mini", tier: "low" },
 ];
 
+/**
+ * @param {Record<string, string>} [providerLabels]
+ * @returns {import("./types.mjs").CatalogProvider[]}
+ */
 export function buildFallbackCatalog(providerLabels = DEFAULT_PROVIDER_LABELS) {
     const groups = new Map();
     for (const model of FALLBACK_MODELS) {
@@ -66,6 +75,11 @@ export function buildFallbackCatalog(providerLabels = DEFAULT_PROVIDER_LABELS) {
  * `enrichment` is the public snapshot loaded by enrichment.mjs. It only fills
  * gaps the runtime leaves — notably the vendor and per-token price of a BYOK
  * model — so passing null simply yields the runtime's own view.
+ *
+ * @param {{ list?: any[]; modelPriceCategories?: any[]; providers?: any[] } | null | undefined} modelList - the runtime's session.rpc.model.list payload.
+ * @param {Record<string, string>} [providerLabels] - provider id → display label overrides.
+ * @param {{ index?: Record<string, any> } | null} [enrichment] - the enrichment snapshot (or null for the runtime-only view).
+ * @returns {import("./types.mjs").CatalogProvider[]}
  */
 export function normalizeCatalog(modelList, providerLabels = DEFAULT_PROVIDER_LABELS, enrichment = null) {
     const entries = Array.isArray(modelList?.list) ? modelList.list : [];
@@ -136,12 +150,22 @@ export function normalizeCatalog(modelList, providerLabels = DEFAULT_PROVIDER_LA
     return providers;
 }
 
-/** Flattens a catalog (the shape `normalizeCatalog` returns) into its model entries. */
+/**
+ * Flattens a catalog (the shape `normalizeCatalog` returns) into its model entries.
+ *
+ * @param {import("./types.mjs").CatalogProvider[]} catalog
+ * @returns {import("./types.mjs").CatalogModel[]}
+ */
 export function modelsFromCatalog(catalog) {
     return (Array.isArray(catalog) ? catalog : []).flatMap((group) => group?.models ?? []);
 }
 
-/** Model ids the policy should steer bulk work away from. */
+/**
+ * Model ids the policy should steer bulk work away from.
+ *
+ * @param {import("./types.mjs").CatalogProvider[]} catalog
+ * @returns {import("./types.mjs").ModelId[]}
+ */
 export function expensiveModelIds(catalog) {
     return catalog
         .flatMap((group) => group.models)

@@ -1,3 +1,8 @@
+// @ts-nocheck
+// Issue #499: checkJs is deliberately scoped to routing/ and persistence/; this
+// legacy module is pulled in transitively via catalog.mjs but stays untyped
+// until a later issue widens the scope.
+//
 // Public model metadata (vendor, price, benchmarks, speed) joined onto the
 // session's live catalog.
 //

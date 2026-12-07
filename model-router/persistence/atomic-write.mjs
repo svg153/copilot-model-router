@@ -30,8 +30,15 @@ import { readFlag, isTestEnv } from "../routing/env.mjs";
 // still cannot arm a failure outside the test runner, because NODE_ENV is
 // never "test" in a production runtime. The test script in package.json sets
 // NODE_ENV=test cross-platform via scripts/run-tests.mjs.
+/**
+ * The armed one-shot injection (#180/#310), or null while the seam is disarmed.
+ * @type {{ fsName: string; pathIncludes: string | ((path: string) => boolean); fired: boolean; code?: string; message?: string } | null}
+ */
 let fsFail = null;
 
+/**
+ * @returns {boolean} whether the double-gated injection seam is armed.
+ */
 function fsInjectionEnabled() {
     return readFlag("COPILOT_ROUTER_FS_INJECTION") && isTestEnv();
 }
@@ -49,7 +56,13 @@ function fsInjectionEnabled() {
  *  so every existing 2-arg caller — and the crash-recovery suite's message /
  *  code assertions — is byte-for-byte unchanged.
  *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" AND
-  *  NODE_ENV === "test" (#198 + #462 double gate). */
+  *  NODE_ENV === "test" (#198 + #462 double gate).
+ *
+ * @param {string} fsName - one of "writeFile" | "rename" | "unlink".
+ * @param {string | ((path: string) => boolean)} pathIncludes
+ * @param {{ code?: string; message?: string }} [opts] - #310 errno/message override.
+ * @returns {void}
+ */
 export function injectFsFailure(fsName, pathIncludes, opts) {
     if (!fsInjectionEnabled()) return;
     fsFail = {
@@ -61,14 +74,23 @@ export function injectFsFailure(fsName, pathIncludes, opts) {
     };
 }
 
-/** Disarm a pending injection that never matched, so it cannot leak into a later call.
- *  TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" AND
- *  NODE_ENV === "test" (#198 + #462 double gate). */
+/**
+ * Disarm a pending injection that never matched, so it cannot leak into a later call.
+ * TEST SEAM ONLY: a no-op unless COPILOT_ROUTER_FS_INJECTION === "1" AND
+ * NODE_ENV === "test" (#198 + #462 double gate).
+ *
+ * @returns {void}
+ */
 export function clearInjectedFsFailure() {
     if (!fsInjectionEnabled()) return;
     fsFail = null;
 }
 
+/**
+ * @param {string} fsName
+ * @param {any[]} args - the wrapper call's arguments (args[0] is matched against the arm).
+ * @returns {Promise<never> | undefined} the armed rejection, or undefined to fall through.
+ */
 function maybeFail(fsName, args) {
     if (fsFail && !fsFail.fired && fsFail.fsName === fsName) {
         const target = String(args[0] ?? "");
@@ -79,7 +101,9 @@ function maybeFail(fsName, args) {
             fsFail.fired = true;
             // #310: the armed errno (ENOSPC/EACCES/EPERM/…) when provided, else
             // the original #180 EIO. Either way a caller can branch on `.code`.
-            const err = new Error(fsFail.message ?? `inyección de fallo #180 en ${fsName}`);
+            const err = /** @type {NodeJS.ErrnoException} */ (
+                new Error(fsFail.message ?? `inyección de fallo #180 en ${fsName}`)
+            );
             err.code = fsFail.code ?? "EIO";
             return Promise.reject(err);
         }
@@ -87,9 +111,18 @@ function maybeFail(fsName, args) {
     return undefined;
 }
 
-export const fsWriteFile = (...args) => maybeFail("writeFile", args) ?? writeFile(...args);
-export const fsRename = (...args) => maybeFail("rename", args) ?? rename(...args);
-export const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlink(...args);
+// The cast to a rest-signature keeps the wrappers transparent pass-throughs of
+// the node:fs/promises bindings (whose overloads reject a non-tuple spread) —
+// the seam must not narrow what production callers may pass.
+/** @type {(...args: any[]) => Promise<any>} */
+const writeFileRest = writeFile;
+/** @type {(...args: any[]) => Promise<any>} */
+const renameRest = rename;
+/** @type {(...args: any[]) => Promise<any>} */
+const unlinkRest = unlink;
+export const fsWriteFile = (...args) => maybeFail("writeFile", args) ?? writeFileRest(...args);
+export const fsRename = (...args) => maybeFail("rename", args) ?? renameRest(...args);
+export const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlinkRest(...args);
 
 /**
  * Writes data to `target` atomically via a uniquely named tmp file + rename.
@@ -115,10 +148,18 @@ export const fsUnlink = (...args) => maybeFail("unlink", args) ?? unlink(...args
  */
 let tmpSeq = 0;
 
+/**
+ * @returns {boolean} whether COPILOT_ROUTER_FSYNC=1 arms the fsync path.
+ */
 function fsyncRequested() {
     return readFlag("COPILOT_ROUTER_FSYNC") && isTestEnv();
 }
 
+/**
+ * @param {string} target
+ * @param {string} data
+ * @returns {Promise<void>}
+ */
 export async function writeAtomic(target, data) {
     tmpSeq = (tmpSeq + 1) % 1_000_000;
     const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.${tmpSeq.toString(36)}.tmp`;

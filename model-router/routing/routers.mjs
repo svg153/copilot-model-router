@@ -27,7 +27,12 @@ export const ROUTER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
  */
 export const ROUTER_NAME_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 
-/** Whether `name` is safe to reach join(ROUTERS_DIR, `${name}.json`). */
+/**
+ * Whether `name` is safe to reach join(ROUTERS_DIR, `${name}.json`).
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
 export function isSafeRouterName(name) {
     return ROUTER_NAME_RE.test(name) && !ROUTER_NAME_RESERVED_RE.test(name);
 }
@@ -36,6 +41,9 @@ export function isSafeRouterName(name) {
  * `JSON.parse` rejects a leading UTF-8 BOM, which PowerShell's Set-Content and
  * several editors happily add. Without this, a perfectly good config file looks
  * corrupt and gets replaced by generated defaults on the next save.
+ *
+ * @param {string} raw - the file text (a leading UTF-8 BOM is tolerated).
+ * @returns {any} the parsed JSON value; throws SyntaxError when malformed.
  */
 export function parseRouting(raw) {
     return JSON.parse(String(raw).replace(/^\uFEFF/, ""));
@@ -61,13 +69,19 @@ const ROLE_ROUTE_HINTS = {
  * A role whose route contains any id the live catalog cannot confirm is left
  * unpinned and the ids are reported in `unresolved` — the extension never
  * substitutes a different model for one that does not resolve.
+ *
+ * @param {import("./types.mjs").RouterDoc} router
+ * @param {import("./types.mjs").CatalogProvider[]} [catalog]
+ * @returns {import("./types.mjs").RouterPatchResult}
  */
 export function applyRouterPatch(router, catalog = []) {
     if (!router || typeof router !== "object" || !Array.isArray(router.routes) || !router.routes.length) {
         throw new ClientError("El router no tiene rutas válidas que aplicar.");
     }
     const models = modelsFromCatalog(catalog);
+    /** @type {Record<string, import("./types.mjs").RolePin>} */
     const roles = {};
+    /** @type {Record<string, string>} */
     const matched = {};
     const unresolved = [];
     for (const role of WORKFLOW_ROLES) {
@@ -85,9 +99,10 @@ export function applyRouterPatch(router, catalog = []) {
             unresolved.push(...missing);
             continue;
         }
-        roles[role] = { model: resolved[0], ...(route.effort ? { effort: route.effort } : {}) };
+        roles[role] = { model: /** @type {import("./types.mjs").ModelId} */ (resolved[0]), ...(route.effort ? { effort: route.effort } : {}) };
         matched[role] = route.name;
     }
+    /** @type {import("./types.mjs").RouterDoc} */
     const activeRouter = {
         name: router.name,
         ...(router.displayName ? { displayName: router.displayName } : {}),
@@ -104,7 +119,14 @@ export function applyRouterPatch(router, catalog = []) {
     return { patch: { roles, activeRouter }, unresolved, matched };
 }
 
-/** The prompt the cheap decider model receives to pick one route for a task. */
+/**
+ * The prompt the cheap decider model receives to pick one route for a task.
+ *
+ * @param {import("./types.mjs").RouterDoc | null | undefined} router
+ * @param {string} task
+ * @param {string} [stage]
+ * @returns {string}
+ */
 export function routerDecidePrompt(router, task, stage = "task") {
     const routeLines = (Array.isArray(router?.routes) ? router.routes : [])
         .map((route) => {
@@ -133,6 +155,10 @@ export function routerDecidePrompt(router, task, stage = "task") {
  * around the object and matches route names case-insensitively; anything that
  * does not name a real route returns null, so callers keep their default model
  * instead of guessing.
+ *
+ * @param {unknown} text - the decider's raw answer (string, or any JSON-able value).
+ * @param {import("./types.mjs").RouterDoc | null | undefined} router
+ * @returns {import("./types.mjs").RouteDecision | null}
  */
 export function parseRouteDecision(text, router) {
     if (!router || !Array.isArray(router.routes) || !router.routes.length) return null;

@@ -31,7 +31,8 @@ concurrency:
 jobs:
   lint:
     # Static correction lint (#199): eslint with the JavaScript recommended set
-    # minus formatting (see eslint.config.mjs). One Linux leg is enough — the
+    # minus formatting (see eslint.config.mjs), plus the #499 JSDoc checkJs gate
+    # (npm run typecheck). One Linux leg is enough — the
     # rules are OS-independent — so it runs in parallel with the test matrix and
     # fails fast on dead imports, unused bindings or promise-executor returns.
     runs-on: ubuntu-latest
@@ -43,11 +44,16 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Install devDependencies (eslint only)
+      - name: Install devDependencies (eslint + typescript)
         run: npm ci
 
       - name: npm run lint
         run: npm run lint
+
+      - name: npm run typecheck
+        # #499: tsc --noEmit with checkJs scoped to routing/ and persistence/
+        # (tsconfig.json). Same Linux-only rationale as the lint step.
+        run: npm run typecheck
 
   test:
     runs-on: ${{ matrix.os }}
