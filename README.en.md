@@ -506,6 +506,7 @@ The README is a quickstart overview. The detail lives in modular documents under
 | `docs/repo-hygiene.md` | Repository hygiene: the branch cleanup policy and scripts (`scripts/prune-branches.mjs` and `scripts/cleanup-task-branches.mjs`) (issues #459 and #531). |
 | `docs/testing-ci.md` | Every test, lint, golden and end-to-end gate, locally and in CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | The `models-enriched.json` weight decision: measured metrics, the heaviest fields and revisit triggers (issue #468). |
+| `docs/troubleshooting.md` | Operations runbook: 412 lock conflicts, startup-perf-gate failures, npm audit retry in CI and SSE connection debugging (issue #573). |
 
 ## Notes
 

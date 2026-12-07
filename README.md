@@ -734,6 +734,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 | `docs/repo-hygiene.md` | Higiene del repositorio: política y scripts de limpieza de ramas (`scripts/prune-branches.mjs` y `scripts/cleanup-task-branches.mjs`) (issues #459 y #531). |
 | `docs/testing-ci.md` | Todos los gates de pruebas, lint, goldens y end-to-end, en local y en CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | Decisión de peso de `models-enriched.json`: métricas medidas, campos que más bytes cuestan y disparadores de revisión (issue #468). |
+| `docs/troubleshooting.md` | Manual de operaciones: conflictos de lock 412, fallos del startup-perf-gate, reintentos de npm audit en CI y depuración de conexiones SSE (issue #573). |
 
 ## Notas
 
