@@ -8,6 +8,17 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.152] - 2026-12-07
+
+- refactor: dividir styles.mjs y client-scene.mjs con split verbatim (#476, #480)
+- fix: undo/apply-router error handling y race condition 500-post-persist (#481)
+- security: CSP fail-closed, remove unsafe-inline fallback (#484)
+- security: mover token SSE del query param al header Authorization (#477)
+- test: golden masters para catalog filter, no-CORS enforcement, ClientError propagation (#482, #483, #485)
+- refactor: rename styles-constants-2 a styles-modals (#486)
+- docs: architecture.md refresh post-split (#487)
+- ci: endurecer puerta de cobertura y fijar NODE_ENV=test (#479, #488)
+- fix: lint errors y aislamiento de tests (#491, #493)
 ## [1.0.151] - 2026-12-07
 
 - No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.150...v1.0.151).
