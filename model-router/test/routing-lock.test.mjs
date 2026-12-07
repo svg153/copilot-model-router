@@ -172,7 +172,43 @@ test("stale lock (dead PID) is recovered without deadlock", async () => {
     assert.equal(exists, null, "lock file should be cleaned up after release");
 });
 
-// ---- (iii) single-process no-regression ------------------------------------
+// ---- (iv) release must not unlink a lock it cannot attribute (issue #540) ---
+// If the lock file was replaced mid-hold (TTL reaped our hold and another
+// writer re-granted it, or content became unparseable), release() must NOT
+// unlink it: the new holder's lock would be destroyed (TOCTOU). The stale
+// reaper cleans it up instead.
+test("release does not unlink a lock replaced mid-hold", async () => {
+    await unlink(ROUTING_LOCK_FILE).catch(() => {});
+
+    const foreignPid = 999_999_999; // almost certainly not alive; irrelevant here
+    await withRoutingLock(async () => {
+        // Simulate another process re-granting the lock while we still hold it.
+        await writeFile(ROUTING_LOCK_FILE, JSON.stringify({ pid: foreignPid, createdAt: Date.now() }));
+    }, { timeoutMs: 3000 });
+
+    const exists = await readFile(ROUTING_LOCK_FILE, "utf8").catch(() => null);
+    assert.notEqual(exists, null, "the replaced lock must survive our release");
+    assert.equal(JSON.parse(exists).pid, foreignPid, "the replaced lock content must be untouched");
+
+    await unlink(ROUTING_LOCK_FILE).catch(() => {});
+});
+
+test("release does not unlink an unparseable lock mid-hold", async () => {
+    await unlink(ROUTING_LOCK_FILE).catch(() => {});
+
+    await withRoutingLock(async () => {
+        // Corrupted/partial content: ownership cannot be attributed, so release
+        // must leave the file alone (a concurrent writer may own it).
+        await writeFile(ROUTING_LOCK_FILE, "{ not json");
+    }, { timeoutMs: 3000 });
+
+    const exists = await readFile(ROUTING_LOCK_FILE, "utf8").catch(() => null);
+    assert.equal(exists, "{ not json", "unparseable lock must survive our release");
+
+    await unlink(ROUTING_LOCK_FILE).catch(() => {});
+});
+
+// ---- (v) single-process no-regression ---------------------------------------
 // A normal single-process save still works: the lock is acquired and released
 // without error, and the routing.json is updated.
 test("single-process save works without regression", async () => {

@@ -141,18 +141,24 @@ async function acquire(lockFile, { timeoutMs, pollMs, staleMs }) {
  * @returns {Promise<void>}
  */
 async function release(lockFile) {
+    let raw;
     try {
-        const raw = await readFile(lockFile, "utf8");
-        let owner = null;
-        try {
-            owner = JSON.parse(raw).pid;
-        } catch {
-            /* unreadable/partial: treat as ours and clean it up */
-        }
-        if (owner === null || owner === process.pid) await unlink(lockFile).catch(() => {});
+        raw = await readFile(lockFile, "utf8");
     } catch {
-        /* already gone */
+        return; /* already gone */
     }
+    let owner = null;
+    try {
+        owner = JSON.parse(raw).pid;
+    } catch {
+        /* unreadable/partial: cannot attribute ownership */
+    }
+    // Only unlink when the lock positively names this process (issue #540). A
+    // lock we cannot parse is NOT ours to delete: a concurrent writer may have
+    // just re-granted it after a TTL reap, and unlinking here would destroy the
+    // new holder's lock (TOCTOU). The stale reaper (dead-PID probe / TTL) cleans
+    // it up instead — worst case one extra serialised write, never a wedge.
+    if (owner === process.pid) await unlink(lockFile).catch(() => {});
 }
 
 /**
