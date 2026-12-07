@@ -11,12 +11,11 @@
 
 import assert from "node:assert/strict";
 import http from "node:http";
-import { ROUTER } from "./helpers.mjs";
 
 export async function run(ctx) {
-    const { harness, routing, home, artifacts, appliedPins } = ctx;
+    const { harness } = ctx;
     const { get, post, check, report, assertNoPathLeak } = harness;
-    const { base, token } = ctx;
+    const { base } = ctx;
 
     // ---- flow 16: read paths + guards ------------------------------------------
 
