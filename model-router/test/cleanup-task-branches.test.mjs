@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -273,12 +273,27 @@ function remoteBranchExists(name, cwd) {
     }
 }
 
-// git prints worktree paths with forward slashes on every platform; normalize
-// both sides before comparing so the assertions work on Windows too.
+// git's `worktree list` output formats paths its own way; on Windows CI
+// runners the slash direction and drive-letter casing have been observed to
+// differ from the fixture paths. Normalize both sides before comparing:
+// resolved real path (expands 8.3 short names), forward slashes, lowercase.
 const toSlashes = (p) => String(p).replaceAll("\\", "/");
 
-function worktreeList(cwd) {
-    return git(["worktree", "list"], cwd);
+function normPath(p) {
+    let s = String(p);
+    try {
+        s = realpathSync.native(s);
+    } catch {
+        // keep the raw string when the path cannot be resolved
+    }
+    return toSlashes(s).toLowerCase();
+}
+
+function worktreePaths(cwd) {
+    return git(["worktree", "list", "--porcelain"], cwd)
+        .split("\n")
+        .filter((line) => line.startsWith("worktree "))
+        .map((line) => normPath(line.slice("worktree ".length).trim()));
 }
 
 const quietLog = () => {};
@@ -292,8 +307,8 @@ test("fixture dry-run: no borra nada y sale 0", async () => {
         assert.ok(branchExists("task/merged", fx.work));
         assert.ok(branchExists("task/unmerged", fx.work));
         assert.ok(remoteBranchExists("task/merged", fx.work));
-        assert.ok(worktreeList(fx.work).includes(toSlashes(fx.wtMerged)));
-        assert.ok(worktreeList(fx.work).includes(toSlashes(fx.wtCurrent)));
+        assert.ok(worktreePaths(fx.work).includes(normPath(fx.wtMerged)));
+        assert.ok(worktreePaths(fx.work).includes(normPath(fx.wtCurrent)));
         assert.ok(existsSync(fx.wtMerged));
     } finally {
         rmSync(fx.base, { recursive: true, force: true });
@@ -310,7 +325,7 @@ test("fixture --apply: borra solo lo obsoleto (worktree, ramas local y remotas)"
         assert.equal(branchExists("task/merged", fx.work), false);
         assert.equal(remoteBranchExists("task/merged", fx.work), false);
         // Its worktree gone.
-        assert.equal(worktreeList(fx.work).includes(toSlashes(fx.wtMerged)), false);
+        assert.equal(worktreePaths(fx.work).includes(normPath(fx.wtMerged)), false);
         assert.equal(existsSync(fx.wtMerged), false);
 
         // Unmerged branch kept (local + remote + no worktree involved).
@@ -321,7 +336,7 @@ test("fixture --apply: borra solo lo obsoleto (worktree, ramas local y remotas)"
         // from (main), so it is obsolete too: worktree removed, branch gone.
         assert.equal(branchExists("task/current", fx.work), false);
         assert.equal(remoteBranchExists("task/current", fx.work), false);
-        assert.equal(worktreeList(fx.work).includes(toSlashes(fx.wtCurrent)), false);
+        assert.equal(worktreePaths(fx.work).includes(normPath(fx.wtCurrent)), false);
         assert.equal(existsSync(fx.wtCurrent), false);
 
         // main untouched.
