@@ -493,7 +493,7 @@ The README is a quickstart overview. The detail lives in modular documents under
 | `docs/configuration.md` | Configuration deep dive: permanent pins without the extension, Auto, external providers and fallback chains (issue #337). |
 | `docs/server-internals.md` | Server internals: per-request idle timeout (issue #278) and the round-14 module layout (issue #337). |
 | `docs/sdk-contract.md` | Copilot SDK contract: which surfaces of `@github/copilot-sdk/extension` the contract tests pin and how CI fails on drift (issue #501). |
-| `docs/repo-hygiene.md` | Repository hygiene: the branch pruning policy and script (`scripts/prune-branches.mjs`) (issue #459). |
+| `docs/repo-hygiene.md` | Repository hygiene: the branch cleanup policy and scripts (`scripts/prune-branches.mjs` and `scripts/cleanup-task-branches.mjs`) (issues #459 and #531). |
 | `docs/testing-ci.md` | Every test, lint, golden and end-to-end gate, locally and in CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | The `models-enriched.json` weight decision: measured metrics, the heaviest fields and revisit triggers (issue #468). |
 

@@ -714,7 +714,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 | `docs/configuration.md` | Configuración en detalle: fijación permanente sin la extensión, Auto, proveedores externos y cadenas de fallback (issue #337). |
 | `docs/server-internals.md` | Interior del servidor: timeout de inactividad por petición (issue #278) y la estructura modular de la ronda 14 (issue #337). |
 | `docs/sdk-contract.md` | Contrato del SDK de Copilot: qué superficies de `@github/copilot-sdk/extension` fijan los contract tests y cómo falla CI ante un drift (issue #501). |
-| `docs/repo-hygiene.md` | Higiene del repositorio: política y script de poda de ramas (`scripts/prune-branches.mjs`) (issue #459). |
+| `docs/repo-hygiene.md` | Higiene del repositorio: política y scripts de limpieza de ramas (`scripts/prune-branches.mjs` y `scripts/cleanup-task-branches.mjs`) (issues #459 y #531). |
 | `docs/testing-ci.md` | Todos los gates de pruebas, lint, goldens y end-to-end, en local y en CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | Decisión de peso de `models-enriched.json`: métricas medidas, campos que más bytes cuestan y disparadores de revisión (issue #468). |
 
