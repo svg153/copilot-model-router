@@ -71,9 +71,12 @@ test("GET / (canvas html with the embedded token) is no-store", async () => {
 
 test("SSE /events replies with Cache-Control: no-store", async () => {
     const controller = new AbortController();
-    // Issue #197: the stream is token-gated; the token goes as a query param
-    // because EventSource cannot attach custom headers.
-    const res = await fetch(`${base()}events?token=${entry.token}`, { signal: controller.signal });
+    // Issue #467: the stream is token-gated via the Authorization header —
+    // the fetch-based client can attach it (EventSource could not).
+    const res = await fetch(`${base()}events`, {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${entry.token}` },
+    });
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
     assert.equal(res.headers.get("cache-control"), "no-store");

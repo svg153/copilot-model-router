@@ -108,9 +108,10 @@ test("broadcastRouting drops a client whose write throws and still delivers to h
 
 test("destroying an SSE client socket does not crash the server and unregisters it", async () => {
     const connected = await new Promise((resolve, reject) => {
-        // Issue #197: /events is token-gated, so the socket under test must
-        // authenticate (as a query param) to reach the registered-stream state.
-        const req = http.get(`${entry.url}events?token=${entry.token}`, (res) => {
+        // Issue #467: /events is token-gated, so the socket under test must
+        // authenticate via the Authorization header to reach the
+        // registered-stream state.
+        const req = http.get(`${entry.url}events`, { headers: { Authorization: `Bearer ${entry.token}` } }, (res) => {
             res.once("data", () => resolve({ req, res }));
         });
         req.on("error", reject);

@@ -66,10 +66,11 @@ The token is required on exactly two families of requests:
    (`model-router/server.mjs:395-396`). This covers writes to `routing.json` and
    to `routers/` — save, delete, undo, apply (`model-router/server.mjs:525-535`)
    and reset/undo of the config (`model-router/server.mjs:589-590`).
-2. **The `GET /events` SSE stream.** `EventSource` cannot send custom headers, so
-   the canvas passes the same value as a `?token=…` query param and the server
-   validates it **before** any connection slot is counted
-   (`model-router/server.mjs:400-413`, issue #197).
+2. **The `GET /events` SSE stream.** Since issue #467 the canvas sends the same
+   value in an `Authorization: Bearer …` header — its fetch-based SSE reader can
+   set headers, while the old `EventSource` client could not (which is why #197
+   had to use a `?token=…` query param). The server validates it **before** any
+   connection slot is counted (issue #197).
 
 Both checks reuse `tokenMatches`, a **constant-time comparison**: the candidate
 and the expected value are SHA-256 hashed first (so `timingSafeEqual` never throws
@@ -190,7 +191,8 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   credenciales citada por un error no acaba en el registro
   (`model-router/server.mjs:197-224`). El lado cliente lo envía como header
   `X-Router-Token` en los `POST` (`model-router/renderer/client-actions.mjs:16`) y
-  como `?token=` en `sseUrl()` (`model-router/renderer/client-sse.mjs:23`),
+  como header `Authorization: Bearer` en el stream SSE (desde #467; `sseUrl()`
+  devuelve solo `/events` y el token ya nunca va en la URL),
   leído de `ROUTER_TOKEN = BOOT.routerToken`
   (`model-router/renderer/client-core.mjs:18`).
 - EN: The renderer reads it once from the page's `BOOT` object and keeps it in a
@@ -199,8 +201,9 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   `token=<redacted>` in name, message and stack, so a credentialed URL quoted by an
   error cannot land in the machine-local log (`model-router/server.mjs:197-224`). The
   client sends it as the `X-Router-Token` header on `POST`s
-  (`model-router/renderer/client-actions.mjs:16`) and as `?token=` in `sseUrl()`
-  (`model-router/renderer/client-sse.mjs:23`), sourced from
+  (`model-router/renderer/client-actions.mjs:16`) and as an `Authorization: Bearer`
+  header on the SSE stream (since #467; `sseUrl()` returns just `/events` and the
+  token never rides in the URL), sourced from
   `ROUTER_TOKEN = BOOT.routerToken` (`model-router/renderer/client-core.mjs:18`).
 
 ## 7. Compromised upstream / poisoned data in `refresh-data` / Upstream comprometido y datos envenenados en `refresh-data`

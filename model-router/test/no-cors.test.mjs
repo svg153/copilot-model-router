@@ -96,10 +96,14 @@ test("HTML canvas, SSE and /vendor emit no Access-Control-* headers", async () =
     assertNoCors(html.headers, "GET /");
 
     const controller = new AbortController();
-    // Issue #197: /events is token-gated (EventSource can only pass it as a
-    // query param), so the SSE response class under test is the authenticated
-    // one; the 403 refusal shape is covered in the last test of this file.
-    const sse = await fetch(`${base()}events?token=${entry.token}`, { signal: controller.signal });
+    // Issue #467: /events is token-gated via the Authorization header (the
+    // fetch-based client can attach it; EventSource could not), so the SSE
+    // response class under test is the authenticated one; the 403 refusal
+    // shape is covered in the last test of this file.
+    const sse = await fetch(`${base()}events`, {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${entry.token}` },
+    });
     assert.equal(sse.status, 200);
     assertNoCors(sse.headers, "GET /events");
     controller.abort();

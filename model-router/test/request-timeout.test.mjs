@@ -175,7 +175,8 @@ test("SSE /events stays open past the request idle timeout (exempt)", async () =
         const req = http.get({
             host: "127.0.0.1",
             port: portOf(entry),
-            path: `/events?token=${entry.token}`,
+            path: "/events",
+            headers: { Authorization: `Bearer ${entry.token}` },
         });
         let status = 0;
         let sawFrame = false;

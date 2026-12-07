@@ -1,16 +1,19 @@
 // Issue #163: SSE hardening on /events — connection limit, heartbeat and
 // guaranteed cleanup. Issue #177: the over-limit reply is a clean 503 (NOT an
 // event stream) and the reconnect/backoff policy lives in the client.
-// Issue #197: /events is token-gated (?query param, EventSource has no custom
-// headers) and the gate runs before slot accounting, so unauthenticated
-// processes cannot exhaust the pool; the token never reaches the logs.
+// Issue #197: /events is token-gated and the gate runs before slot
+// accounting, so unauthenticated processes cannot exhaust the pool; the token
+// never reaches the logs. Issue #467 moved the token out of the URL: it now
+// rides in the `Authorization: Bearer …` header (the fetch-based client can
+// send custom headers; EventSource could not), so a correct ?token= query
+// param alone is NOT authentication anymore.
 //
 //   1. At most sseMaxConnections (default 4) live streams: the next one is
-//      refused with 503 (no-store, no CORS headers). Per the EventSource spec a
-//      non-200 status is fatal (source CLOSED, no auto-reconnect), so the server
-//      must NOT pretend the client can be nudged with a `retry:` frame; the
-//      client (client-actions.mjs) owns an exponential backoff (~60s cap, reset
-//      on open) that is verified by the client-side tests below.
+//      refused with 503 (no-store, no CORS headers). A non-200 is fatal to the
+//      fetch-based client (it never parses the body), so the server must NOT
+//      pretend the client can be nudged with a `retry:` frame; the client
+//      (client-actions.mjs) owns an exponential backoff (~60s cap, reset on
+//      open) that is verified by the client-side tests below.
 //   2. req.on("close") frees the slot: connect 4, close 1, a new client gets in.
 //   3. Heartbeat comment frames (": ping") are emitted on the configured
 //      interval, and every exit path clears the interval: closing all streams
@@ -88,14 +91,16 @@ function serverDeps(overrides = {}) {
 // Open an SSE stream via raw http (fetch keeps keep-alive sockets pooled,
 // which could serialize our concurrent connections). Resolves once response
 // headers arrive; frames accumulate on `stream.chunks`.
-// Issue #197: /events is token-gated, so the default path carries the
-// per-instance token as a query param (what EventSource can actually send).
-// Pass { path } to probe the unauthenticated / wrong-token variants.
+// Issue #467: /events is token-gated via the Authorization header, so the
+// default request carries `Bearer <token>` there. Pass { path } / { auth } to
+// probe the unauthenticated / wrong-token / legacy-query-param variants.
 function openStream(entry, opts = {}) {
     return new Promise((resolve, reject) => {
         const { port } = new URL(entry.url);
-        const path = opts.path ?? `/events?token=${entry.token}`;
-        const req = http.request({ host: "127.0.0.1", port, path, method: "GET" }, (res) => {
+        const path = opts.path ?? "/events";
+        const auth = opts.auth === undefined ? `Bearer ${entry.token}` : opts.auth;
+        const headers = auth ? { Authorization: auth } : {};
+        const req = http.request({ host: "127.0.0.1", port, path, method: "GET", headers }, (res) => {
             const stream = { req, res, chunks: [], status: res.statusCode, headers: res.headers };
             res.setEncoding("utf8");
             res.on("data", (c) => stream.chunks.push(c));
@@ -291,20 +296,21 @@ test("dead-but-not-yet-closed clients are pruned by the heartbeat write failure"
     }
 });
 
-// --- Issue #197: /events is token-gated, and the gate runs before slots ------
+// --- Issue #197 + #467: /events is token-gated, gate runs before slots --------
 // Any loopback process could previously park `sseMaxConnections` idle GET
-// /events streams and leave the real canvas on a permanent 503. The stream now
-// demands the same per-instance token the POST mutations use (as ?token=…
-// because EventSource has no custom headers), and an unauthenticated request
-// is refused WITHOUT touching entry.clients, so the pool can only be filled by
-// a client that already knows the secret.
+// /events streams and leave the real canvas on a permanent 503. The stream
+// demands the same per-instance token the POST mutations use, and (since
+// #467) only via the `Authorization: Bearer …` header — a correct ?token=
+// query param is NOT authentication. An unauthenticated request is refused
+// WITHOUT touching entry.clients, so the pool can only be filled by a client
+// that already knows the secret.
 
 test("issue #197: GET /events without a token is 403 and consumes no SSE slot", async () => {
     const srv = await startServer(serverDeps());
     const heldLocal = [];
     try {
         for (const path of ["/events", "/events?token=", "/events?other=1"]) {
-            const stream = await openStream(srv, { path });
+            const stream = await openStream(srv, { path, auth: null });
             heldLocal.push(stream);
             assert.equal(stream.status, 403, `GET ${path} is refused before admission`);
             assert.equal(stream.headers["cache-control"], "no-store", "#107 no-store contract holds");
@@ -312,13 +318,18 @@ test("issue #197: GET /events without a token is 403 and consumes no SSE slot", 
                 assert.equal(stream.headers[name], undefined, `no CORS header (${name})`);
             }
         }
+        // Issue #467: the legacy query-param transport is dead — even the
+        // CORRECT token in ?token= is refused when the header is missing.
+        const legacy = await openStream(srv, { path: `/events?token=${srv.token}`, auth: null });
+        heldLocal.push(legacy);
+        assert.equal(legacy.status, 403, "a correct ?token= query param no longer authenticates (#467)");
         assert.equal(srv.clients.size, 0, "unauthenticated requests never occupy a slot");
         assert.equal(srv.heartbeats.size, 0, "refusals never leave a heartbeat timer");
 
-        // A legitimate client still gets in, with the token.
+        // A legitimate client still gets in, with the token in the header.
         const authed = await openStream(srv);
         heldLocal.push(authed);
-        assert.equal(authed.status, 200, "the token is what unlocks the stream");
+        assert.equal(authed.status, 200, "the Authorization header is what unlocks the stream");
         assert.ok(await waitFor(() => srv.clients.size === 1), "the authenticated stream took a slot");
     } finally {
         for (const stream of heldLocal.splice(0)) closeStream(stream);
@@ -330,14 +341,14 @@ test("issue #197: a wrong token is refused like a missing one and never echoes t
     const srv = await startServer(serverDeps());
     let stream;
     try {
-        stream = await openStream(srv, { path: "/events?token=deadbeefdeadbeefdeadbeefdeadbeef" });
+        stream = await openStream(srv, { auth: "Bearer deadbeefdeadbeefdeadbeefdeadbeef" });
         assert.equal(stream.status, 403, "a guessed token is rejected");
         assert.equal(srv.clients.size, 0, "a rejected token does not consume a slot");
         const body = stream.chunks.join("");
         await waitFor(() => body.length > 0);
         assert.ok(!stream.chunks.join("").includes(srv.token), "the refusal never carries the instance token");
         // The 403 body is a plain JSON error (not an event stream) so the
-        // canvas-side EventSource treats it as fatal and backs off.
+        // canvas-side fetch client treats it as fatal and backs off.
         assert.doesNotMatch(stream.headers["content-type"] ?? "", /text\/event-stream/);
     } finally {
         if (stream) closeStream(stream);
@@ -352,7 +363,7 @@ test("issue #197: even at the limit, unauthenticated requests get 403 (not 503) 
         for (let i = 0; i < 4; i += 1) live.push(await openStream(srv));
         assert.ok(await waitFor(() => srv.clients.size === 4), `4 authenticated streams live (got ${srv.clients.size})`);
 
-        const anonymous = await openStream(srv, { path: "/events" });
+        const anonymous = await openStream(srv, { path: "/events", auth: null });
         live.push(anonymous);
         assert.equal(anonymous.status, 403, "authentication is checked before admission control");
 
@@ -373,7 +384,7 @@ test("issue #197: the SSE token never reaches the extension log nor the stderr f
     const srv = await startServer(serverDeps());
     let stream;
     try {
-        const anon = await openStream(srv, { path: "/events" });
+        const anon = await openStream(srv, { path: "/events", auth: null });
         closeStream(anon);
         stream = await openStream(srv);
         await waitFor(() => srv.clients.size === 1);
@@ -432,12 +443,14 @@ test("issue #197: the SSE token never reaches the extension log nor the stderr f
 });
 
 
-// A rejected /events client gets a fatal 503 (EventSource goes CLOSED, no
-// auto-reconnect). client-actions.mjs owns an exponential backoff capped at
-// ~60s, reset on a successful open. Two layers of verification:
+// A rejected /events client gets a fatal non-200: the fetch-based client
+// (#467) never opens the body and the backoff takes over. client-actions.mjs
+// owns an exponential backoff capped at ~60s, reset on a successful open. Two
+// layers of verification:
 //   (a) the pure delay function, and
-//   (b) the full connectEvents flow against a mock EventSource: a fatal error
-//       closes the dead source and schedules a growing retry; onopen resets it.
+//   (b) the full connectEvents flow against a mock fetch(): a fatal response
+//       discards the stream and schedules a growing retry; a successful open
+//       resets the counter.
 
 // Slice the Issue #177 block out of the embedded CLIENT_ACTIONS string so we
 // exercise the real shipped code, not a copy.
@@ -446,29 +459,42 @@ const SSE_BLOCK_START = CLIENT_ACTIONS.indexOf("// Issue #177");
 assert.ok(SSE_BLOCK_START >= 0, "the Issue #177 SSE block must be present in CLIENT_ACTIONS");
 const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 
-function makeSseSandbox() {
-    const state = { sources: [], scheduled: [], cleared: [], closedCount: 0, listeners: {} };
-    function EventSourceStub(url) {
-        // readyState: 0 CONNECTING, 1 OPEN, 2 CLOSED (spec constants).
-        this.url = url;
-        this.readyState = 0;
-        this.onopen = null;
-        this._listeners = {};
-        this.closed = false;
-        state.sources.push(this);
+// Issue #467: fetch() replaced EventSource, so the mock records one "source"
+// per fetch call with accept/refuse/networkError controls and a stream the
+// test can push frames into. The client's promise chain runs on microtasks,
+// so tests `await flush()` before asserting.
+const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function makeSseSandbox(opts = {}) {
+    const state = { sources: [], scheduled: [], cleared: [], listeners: {} };
+    function fetchStub(url, init) {
+        const src = {
+            url,
+            headers: (init && init.headers) || {},
+            signal: init ? init.signal : undefined,
+            settled: false,
+        };
+        src.promise = new Promise((resolve, reject) => {
+            src._resolve = (value) => { src.settled = true; resolve(value); };
+            src._reject = (error) => { src.settled = true; reject(error); };
+        });
+        src.accept = (status = 200) => src._resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            body: new ReadableStream({ start: (controller) => { src.streamController = controller; } }),
+        });
+        src.refuse = (status = 503) => src._resolve({ ok: false, status, body: null });
+        src.networkError = (message = "network down") => src._reject(new Error(message));
+        src.pushFrame = (text) => src.streamController.enqueue(new TextEncoder().encode(text));
+        src.end = () => src.streamController.close();
+        src.failStream = (error = new Error("stream blew up")) => src.streamController.error(error);
+        state.sources.push(src);
+        return src.promise;
     }
-    EventSourceStub.CONNECTING = 0;
-    EventSourceStub.OPEN = 1;
-    EventSourceStub.CLOSED = 2;
-    EventSourceStub.prototype.addEventListener = function (type, fn) {
-        this._listeners[type] = fn;
-    };
-    EventSourceStub.prototype.close = function () {
-        this.closed = true;
-        state.closedCount += 1;
-    };
     const sandbox = {
-        EventSource: EventSourceStub,
+        fetch: fetchStub,
+        AbortController,
+        TextDecoder,
         setTimeout: (fn, ms) => {
             const id = state.scheduled.length + 1;
             state.scheduled.push({ id, fn, ms });
@@ -482,9 +508,8 @@ function makeSseSandbox() {
         // Issue #194: connectEvents registra sus handlers de ciclo de vida aqui.
         window: { addEventListener: (type, fn) => { state.listeners[type] = fn; } },
         // Globals the client reads; kept inert for these reconnect tests.
-        // Issue #197: the SSE URL now carries the instance token, which the
-        // client reads from the ROUTER_TOKEN global set by CLIENT_CORE.
-        ROUTER_TOKEN: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        // Issue #467: ROUTER_TOKEN feeds the Authorization header, never the URL.
+        ROUTER_TOKEN: opts.routerToken ?? "a1b2c3d4e5f60718293a4b5c6d7e8f90",
         dirty: false,
         state: null,
         savedRouting: null,
@@ -513,86 +538,94 @@ test("client sseReconnectDelayMs grows exponentially and caps at 60s (#177)", ()
     assert.equal(delay(0), 1000, "non-positive attempts fall back to the first step");
 });
 
-test("a client rejected by the 503 closes the dead source and retries with backoff (#177)", async () => {
+test("a client rejected by the 503 discards the response and retries with backoff (#177/#467)", async () => {
     const { sandbox, state } = makeSseSandbox();
     assert.equal(state.sources.length, 1, "the client opened the first stream on boot");
 
-    // Simulate the fatal rejection: the browser sets CLOSED and fires onerror.
-    function fatalError() {
+    // Simulate the fatal rejection: the fetch promise resolves with !ok, the
+    // client discards it and schedules the backoff, then the timer reopens.
+    async function fatalFailure() {
         const src = state.sources[state.sources.length - 1];
-        src.readyState = sandbox.EventSource.CLOSED;
-        src.onerror();
-        // Drain the one pending timer: run the scheduled reconnect (open).
-        const pending = state.scheduled[state.scheduled.length - 1];
-        pending.fn();
+        src.refuse(503);
+        await flushMicrotasks();
+        assert.ok(src.settled, "the client consumed (discarded) the rejected response");
+        state.scheduled[state.scheduled.length - 1].fn();
+        await flushMicrotasks();
     }
 
-    fatalError();
+    await fatalFailure();
     assert.equal(state.sources.length, 2, "a rejected client reopened (it did not die)");
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 1000, "first backoff is 1s");
 
-    fatalError();
+    await fatalFailure();
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 2000, "second backoff doubles to 2s");
 
-    fatalError();
+    await fatalFailure();
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 4000, "third backoff is 4s");
-
-    // Each errored source was closed by the client (no orphan live socket).
-    assert.ok(state.closedCount >= 3, "every fatal source was closed before retrying");
 });
 
-test("a successful open resets the client backoff (#177)", () => {
+test("a successful open resets the client backoff (#177/#467)", async () => {
     const { sandbox, state } = makeSseSandbox();
-    const src = state.sources[0];
-    // Two fatal errors: attempt climbs to 2 (delays 1000 then 2000).
-    src.readyState = sandbox.EventSource.CLOSED;
-    src.onerror();
-    state.scheduled[state.scheduled.length - 1].fn(); // opens sources[1]
-    const s1 = state.sources[1];
-    s1.readyState = sandbox.EventSource.CLOSED;
-    s1.onerror();
+
+    const refuseAndReopen = async (src, status = 503) => {
+        src.refuse(status);
+        await flushMicrotasks();
+        state.scheduled[state.scheduled.length - 1].fn();
+        await flushMicrotasks();
+    };
+
+    // Two fatal responses: attempt climbs to 2 (delays 1000 then 2000).
+    await refuseAndReopen(state.sources[0]);
+    state.sources[1].refuse(503);
+    await flushMicrotasks();
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 2000, "attempt 2 waits 2s");
     state.scheduled[state.scheduled.length - 1].fn(); // opens sources[2]
+    await flushMicrotasks();
 
-    // A successful open resets the counter, so the next failure is back to 1s.
-    const s2 = state.sources[2];
-    s2.readyState = sandbox.EventSource.OPEN;
-    s2.onopen();
-    s2.readyState = sandbox.EventSource.CLOSED;
-    s2.onerror();
+    // A successful open (200 + live body) resets the counter, so the next
+    // failure is back to 1s.
+    state.sources[2].accept(200);
+    await flushMicrotasks();
+    state.sources[2].end(); // the stream closes: done => fatal failure
+    await flushMicrotasks();
     assert.equal(state.scheduled[state.scheduled.length - 1].ms, 1000, "backoff reset after a successful open");
 });
 
-// --- Issue #197: the client authenticates the stream ------------------------
-// EventSource cannot send headers, so the canvas passes the same token it uses
-// for POSTs as a query param. The server-side gate would lock every legitimate
-// tab out if this ever regressed, so the shipped client code is exercised here.
+// --- Issue #467: the client authenticates the stream ------------------------
+// EventSource could not send headers, so #197 had to put the token in the URL.
+// The fetch-based client sends `Authorization: Bearer …` instead: the secret
+// stays out of logs, proxies and browser history. The server-side gate would
+// lock every legitimate tab out if this ever regressed, so the shipped client
+// code is exercised here.
 
-test("the client opens /events with the instance token as a query param (#197)", () => {
+test("the client opens /events with the instance token in the Authorization header (#467)", async () => {
     const { sandbox, state } = makeSseSandbox();
     const token = sandbox.ROUTER_TOKEN;
     assert.equal(state.sources.length, 1, "the client opened the stream on boot");
+    assert.equal(state.sources[0].url, "/events", "the SSE URL never carries the token (#467)");
     assert.equal(
-        state.sources[0].url,
-        `/events?token=${token}`,
-        "the SSE URL carries the token the client already uses for POSTs"
+        state.sources[0].headers.Authorization,
+        `Bearer ${token}`,
+        "the token rides in the Authorization header the client already uses for POSTs"
     );
 
-    // A reconnect (backoff) must keep authenticating: the URL is rebuilt per open.
-    const src = state.sources[0];
-    src.readyState = sandbox.EventSource.CLOSED;
-    src.onerror();
+    // A reconnect (backoff) must keep authenticating: the header is rebuilt per open.
+    state.sources[0].refuse(503);
+    await flushMicrotasks();
     state.scheduled[state.scheduled.length - 1].fn();
+    await flushMicrotasks();
     assert.equal(state.sources.length, 2, "the rejected client reopened");
-    assert.equal(state.sources[1].url, `/events?token=${token}`, "reconnects keep the token");
+    assert.equal(state.sources[1].headers.Authorization, `Bearer ${token}`, "reconnects keep the token");
+    assert.equal(state.sources[1].url, "/events", "reconnects never put the token in the URL");
 });
 
-test("the client URL-encodes the token so a future secret cannot break the query (#197)", () => {
-    const { sandbox, state } = makeSseSandbox();
-    sandbox.ROUTER_TOKEN = "a b/c?d=e&f";
+test("the token never lands in the URL, even one that would need encoding (#467)", () => {
+    const { sandbox, state } = makeSseSandbox({ routerToken: "a b/c?d=e&f" });
     // sseUrl() is the pure builder the IIFE calls on every open.
-    assert.equal(sandbox.sseUrl(), `/events?token=${encodeURIComponent("a b/c?d=e&f")}`);
-    assert.equal(state.sources.length, 1, "booting with a plain token still opened a stream");
+    assert.equal(sandbox.sseUrl(), "/events", "sseUrl is a constant path");
+    assert.equal(state.sources.length, 1, "booting still opened a stream");
+    assert.equal(state.sources[0].url, "/events", "a secret-shaped token cannot break the URL");
+    assert.equal(state.sources[0].headers.Authorization, "Bearer a b/c?d=e&f", "the raw token goes in the header");
 });
 
 // Issue #194: the page lifecycle handlers must cancel the pending backoff timer.

@@ -15,16 +15,20 @@ import { sendJson, tokenMatches } from "./http.mjs";
 // Issue #197: that admission control was useless while GET /events stayed
 // token-free — any loopback process could occupy all SSE slots and leave the
 // canvas with a permanent 503. The stream now demands the same per-instance
-// token as the POST mutations, carried as a ?token= query param because
-// EventSource cannot send custom headers. Unauthenticated requests are refused
-// BEFORE a slot is taken, so an attacker can no longer exhaust the pool.
+// token as the POST mutations. Issue #467 moved that token out of the URL:
+// it rides in the `Authorization: Bearer …` header instead of a ?token= query
+// param (the canvas reads the stream with fetch() now, which CAN send custom
+// headers), so the secret no longer leaks into access logs, proxies or
+// browser history. Unauthenticated requests are refused BEFORE a slot is
+// taken, so an attacker can no longer exhaust the pool.
 export const SSE_MAX_CONNECTIONS = 4;
 // Comment frames ("heartbeat") keep intermediaries alive; SSE clients ignore
 // lines starting with ':'.
 export const SSE_HEARTBEAT_MS = 20_000;
 // Reconnect hint emitted as an SSE `retry:` frame on a *successfully opened*
-// stream (the browser EventSource honours it): a normal drop (restart, proxy
-// blip) reconnects after a few seconds instead of instantly.
+// stream. Issue #467: the fetch-based canvas client owns its backoff and
+// ignores the hint; a normal drop (restart, proxy blip) reconnects after a few
+// seconds via client-sse.mjs instead of instantly.
 // Issue #177: an over-limit /events reply is now a clean 503, NOT an event
 // stream. Per the EventSource spec any non-200 status is fatal — the source
 // goes CLOSED, the body is never parsed and there is no automatic reconnect —
@@ -62,30 +66,45 @@ export function broadcastRouting(entry, routing, revision, routersUndos) {
     }
 }
 
+// Issue #467: the per-instance token arrives as `Authorization: Bearer <token>`
+// (the fetch-based canvas client can send custom headers, EventSource could
+// not — that is why #197 had to use ?token=). Anything that is not a Bearer
+// scheme yields null, and tokenMatches(null, …) never matches, so a missing
+// or malformed header is refused exactly like a wrong one.
+export function bearerToken(headers) {
+    const value = headers?.authorization;
+    if (typeof value !== "string") return null;
+    const match = /^Bearer[ \t]+(\S+)$/i.exec(value.trim());
+    return match ? match[1] : null;
+}
+
 /**
  * Handles a GET /events request (the caller has already confirmed method,
  * path and the Host guard, and left the per-request idle timer for this
- * long-lived stream). Owns the #197 token gate, the #163 slot admission and
- * heartbeat, and the reconnect hint. Answers 403/503 or opens the stream; the
- * request is fully handled either way, so the caller returns immediately.
+ * long-lived stream). Owns the #197/#467 token gate (Authorization header),
+ * the #163 slot admission and heartbeat, and the reconnect hint. Answers
+ * 403/503 or opens the stream; the request is fully handled either way, so
+ * the caller returns immediately.
  */
-export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatMs, sseRetryMs }) {
+export function connect(entry, req, res, { sseMaxConnections, sseHeartbeatMs, sseRetryMs }) {
     // Issue #278: SSE streams are long-lived by design; they were left
     // out of the request idle timer above, but disarm any socket timeout
     // defensively so this branch never inherits one.
     req.setTimeout(0);
-    // Issue #197: SSE admission is gated on the same per-instance token
-    // the POST mutations use. EventSource cannot send custom headers, so
-    // the canvas passes it as ?token=… (client-sse.mjs); the compare
-    // reuses tokenMatches, i.e. the same constant-time hashing as the
-    // header check. This runs BEFORE the slot bookkeeping below, so an
-    // unauthenticated connection can never occupy one of the
-    // sseMaxConnections streams: without the gate any loopback process
-    // could park 4 idle sockets and leave the canvas on a permanent 503
-    // (worse still with the ~60s client backoff of #177). A non-200 is
-    // fatal to EventSource, which is fine here: a legitimate canvas
-    // always knows the token, and the client backoff covers restarts.
-    if (!tokenMatches(url.searchParams.get("token"), entry.token)) {
+    // Issue #197 + #467: SSE admission is gated on the same per-instance
+    // token the POST mutations use, carried as `Authorization: Bearer …`
+    // (client-sse.mjs opens the stream with fetch(), so it can send the
+    // header). The compare reuses tokenMatches, i.e. the same constant-time
+    // hashing as the X-Router-Token check. A legacy ?token= query param is
+    // deliberately NOT read: the secret must stay out of URLs. This runs
+    // BEFORE the slot bookkeeping below, so an unauthenticated connection
+    // can never occupy one of the sseMaxConnections streams: without the
+    // gate any loopback process could park 4 idle sockets and leave the
+    // canvas on a permanent 503 (worse still with the ~60s client backoff
+    // of #177). The fetch-based client treats a non-200 as fatal and owns
+    // the retry backoff, which is fine here: a legitimate canvas always
+    // knows the token, and the backoff covers restarts.
+    if (!tokenMatches(bearerToken(req.headers), entry.token)) {
         sendJson(res, 403, { error: "missing or invalid token" });
         return;
     }
@@ -93,9 +112,9 @@ export function connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatM
     // registry (broadcastRouting prunes dead entries on write failure),
     // so its size is the authoritative concurrent-connection count.
     if (entry.clients.size >= sseMaxConnections) {
-        // Issue #163 (1) + #177: admission control. A non-200 status is
-        // fatal to EventSource (the source goes CLOSED, the body is not
-        // parsed, no auto-reconnect), so this MUST NOT be an event
+        // Issue #163 (1) + #177: admission control. A non-200 status means the
+        // stream never opened (fatal to the fetch-based client too: no body to
+        // parse, no auto-reconnect), so this MUST NOT be an event
         // stream and MUST NOT carry a `retry:` hint: the client owns
         // the backoff (client-sse.mjs, exponential, ~60s cap). The
         // reply is a plain 503 with no-store and no CORS headers, and

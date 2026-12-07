@@ -39,7 +39,8 @@ Beyond the unit suite, `npm run e2e` boots the **real** loopback server on an
 ephemeral `127.0.0.1` port with a throwaway `COPILOT_HOME` and drives the full
 flows over HTTP: router save, config save, router apply (model pins), undo, the
 412 optimistic-concurrency conflict, the 400 ClientError contract, the token
-guard (`403` without `X-Router-Token`, and — since #197 — `403` on `GET /events?token=`
+guard (`403` without `X-Router-Token`, and — since #197, header transport since
+#467 — `403` on `GET /events` without a valid `Authorization: Bearer` header)
 whose anonymous requests also never consume an SSE slot), a sanitized `GET /catalog`, and the
 canvas HTML (`BOOT.routerToken` plus all ten `client-*.mjs` modules embedded).
 It prints `ok N/N` and exits non-zero on any failure, never touches your real
@@ -79,7 +80,7 @@ Tras un cambio intencional y revisado del renderer, los pines dorados se regener
 
 Los tests que dependen de timers reales (timeouts, inactividad, drips, debounce) deben seguir la política de presupuestos de timing de la sección 6.
 
-Además de la suite unitaria, `npm run e2e` arranca el **servidor real** en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` desechable y recorre los flujos completos por HTTP: guardado de router, guardado de configuración, aplicar router (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el contrato 400 de `ClientError`, el guardián de token (`403` sin `X-Router-Token` y — desde #197 — `403` en `GET /events?token=`, cuyas peticiones anónimas tampoco consumen plaza SSE), un `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los diez módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto de cero si algo falla, nunca toca tus archivos reales y nunca registra el token. La limpieza es de lo mejor posible: cerrar el servidor y borrar el home temporal reintentan y avisan, sin fallar; un directorio bloqueado (`EBUSY` en Windows) ya no puede poner roja una tanda que pasa. `node scripts/smoke.mjs` (`npm run smoke`) solo comprueba sintaxis — esta tanda e2e es el gate funcional.
+Además de la suite unitaria, `npm run e2e` arranca el **servidor real** en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` desechable y recorre los flujos completos por HTTP: guardado de router, guardado de configuración, aplicar router (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el contrato 400 de `ClientError`, el guardián de token (`403` sin `X-Router-Token` y — desde #197, con transporte por header desde #467 — `403` en `GET /events` sin un header `Authorization: Bearer` válido, cuyas peticiones anónimas tampoco consumen plaza SSE), un `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los diez módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto de cero si algo falla, nunca toca tus archivos reales y nunca registra el token. La limpieza es de lo mejor posible: cerrar el servidor y borrar el home temporal reintentan y avisan, sin fallar; un directorio bloqueado (`EBUSY` en Windows) ya no puede poner roja una tanda que pasa. `node scripts/smoke.mjs` (`npm run smoke`) solo comprueba sintaxis — esta tanda e2e es el gate funcional.
 
 Desde la issue #430 la suite se divide por dominio bajo `scripts/e2e/` y
 `scripts/e2e.mjs` queda como orquestador de entrada, de modo que `npm run e2e`

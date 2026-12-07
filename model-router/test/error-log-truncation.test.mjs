@@ -61,10 +61,12 @@ test("URLs and prose are not mistaken for paths", () => {
     );
 });
 
-// Issue #197: the SSE token has to travel as a ?token= query param (EventSource
+// Issue #197: the SSE token used to travel as a ?token= query param (EventSource
 // cannot send headers), so a request URL quoted by a failure — fetch/URL errors
 // embed the href they were given — would otherwise copy the per-instance secret
-// into the machine-local log. Redaction keeps the shape, never the value.
+// into the machine-local log. #467 moved the token to the Authorization header,
+// but the redaction stays: old logs and stray probes may still quote ?token=.
+// Redaction keeps the shape, never the value.
 const SSE_SECRET = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 
 test("?token= query params are redacted from every log line (#197)", () => {

@@ -144,10 +144,10 @@ server) garantiza que no exista ciclo de importación.
 - `broadcastRouting(entry, routing, revision, routersUndos)` — writes an
   `event: routing` frame to every live client; a write that throws drops just the
   dead socket and keeps pushing to the rest.
-- `connect(entry, req, res, url, opts)` — the `GET /events` handler: token gate
-  (**403** if the `?token=` is missing/invalid), slot admission (**503** once the
-  4 connections are used), then opens the `text/event-stream` with a `retry:` hint
-  and a periodic `: ping` heartbeat.
+- `connect(entry, req, res, opts)` — the `GET /events` handler: token gate
+  (**403** if the `Authorization: Bearer` header is missing/invalid, #467), slot
+  admission (**503** once the 4 connections are used), then opens the
+  `text/event-stream` with a `retry:` hint and a periodic `: ping` heartbeat.
 - Defaults: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
   `SSE_RETRY_MS = 3000`.
 - Imports only `./http.mjs` (never routes or persistence), so there is no cycle.
@@ -155,8 +155,9 @@ server) garantiza que no exista ciclo de importación.
 - `broadcastRouting(entry, routing, revision, routersUndos)` — escribe un frame
   `event: routing` a cada cliente vivo; un write que lanza elimina solo el socket
   muerto y sigue difundiendo al resto.
-- `connect(entry, req, res, url, opts)` — el manejador de `GET /events`: guardián
-  de token (**403** si falta `?token=` o es inválido), admisión por plazas
+- `connect(entry, req, res, opts)` — el manejador de `GET /events`: guardián
+  de token (**403** si falta el header `Authorization: Bearer` o es inválido, #467),
+  admisión por plazas
   (**503** una vez usadas las 4 conexiones) y luego abre el
   `text/event-stream` con una pista `retry:` y un heartbeat `: ping` periódico.
 - Valores por defecto: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
@@ -285,7 +286,8 @@ difusión SSE) degrada a un **200 con la revisión nueva** más un `warning` y u
 2. The canvas loads `GET /`; `routes.mjs` renders the HTML with `BOOT.routerToken`
    embedded.
 3. The renderer (`client-*.mjs`) reads state with the GETs and applies changes
-   with POSTs echoing `X-Router-Token` (and `?token=` for `EventSource`).
+   with POSTs echoing `X-Router-Token` (and `Authorization: Bearer` on the SSE
+   stream, #467).
 4. A mutation persists via `routing.mjs`, then `persistence.notifyAfterPersist`
    pushes subagent settings and calls `sse.broadcastRouting`, so the other open
    tabs receive an `event: routing` frame and stay in sync.
@@ -295,7 +297,7 @@ difusión SSE) degrada a un **200 con la revisión nueva** más un `warning` y u
 2. El canvas carga `GET /`; `routes.mjs` renderiza el HTML con `BOOT.routerToken`
    incrustado.
 3. El renderer (`client-*.mjs`) lee el estado con los GET y aplica cambios con POST
-   haciendo eco de `X-Router-Token` (y `?token=` para `EventSource`).
+   haciendo eco de `X-Router-Token` (y `Authorization: Bearer` en el stream SSE, #467).
 4. Una mutación persiste vía `routing.mjs`, y después `persistence.notifyAfterPersist`
    empuja los ajustes de subagente y llama a `sse.broadcastRouting`, de modo que
    las otras pestañas abiertas reciben un frame `event: routing` y se mantienen
@@ -335,9 +337,10 @@ idéntica en ambos idiomas: `npm test`, `npm run smoke`, `npm run e2e`,
   Reload the canvas to fetch a fresh `BOOT.routerToken`. / Token obsoleto (el
   servidor se reinició). Recarga el canvas para obtener un `BOOT.routerToken`
   nuevo.
-- **403 on `GET /events`** — the `?token=` query is missing or wrong (issue #197);
-  it is checked before any slot is consumed. / Falta o es equivocado el query
-  `?token=` (issue #197); se comprueba antes de consumir plaza.
+- **403 on `GET /events`** — the `Authorization: Bearer` header is missing or wrong
+  (issue #197; header transport since #467); it is checked before any slot is
+  consumed. / Falta o es equivocado el header `Authorization: Bearer`
+  (issue #197; transporte por header desde #467); se comprueba antes de consumir plaza.
 - **503 `SSE connection limit reached`** — all 4 slots are busy. Close stale canvas
   tabs; the client backs off exponentially (~60 s cap) and reconnects. / Las 4
   plazas están ocupadas. Cierra pestañas del canvas obsoletas; el cliente hace
