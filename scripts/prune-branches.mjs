@@ -308,7 +308,7 @@ export function formatReport({ remoteCandidates, localCandidates, skipped, dryRu
     const totalLocal = localCandidates.length + skipped.filter((s) => !s.name.startsWith("origin/")).length;
 
     logFn(`Ramas remotas analizadas: ${totalRemote}`);
-    logFn(`Ramas locales analizadas: ${localCandidates.length + skipped.filter((s) => !s.name.startsWith("origin/")).length}`);
+    logFn(`Ramas locales analizadas: ${totalLocal}`);
     logFn("");
 
     logFn(`📦 Candidatas a BORRAR (${remoteCandidates.length + localCandidates.length}):`);

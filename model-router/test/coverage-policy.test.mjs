@@ -8,12 +8,31 @@
 // this test checks the artifacts never drift apart (floors mismatch, a job
 // silently re-added with continue-on-error, a matrix/engine change sneaking
 // in "alongside" the promotion, or the decision data being removed).
+//
+// #469 extends this guard to the gate's own logic: the Node 22 pin-healing
+// fragility that blocked #458 (a top-level after() hook running before the
+// file's tests and emptying the catalog loader) must stay covered — the
+// reproduced case is exercised behaviorally below, and the parsing / floor /
+// diagnostic helpers of scripts/check-coverage.mjs are unit-tested so a
+// malformed summary or an unrelated failure can never pass or be
+// misattributed.
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import {
+    THRESHOLDS,
+    parseCoverageSummary,
+    isPlausibleMeasurement,
+    evaluateCoverageFloors,
+    pinHealingFailureHint,
+    PIN_HEALING_PROBE,
+} from "../../scripts/check-coverage.mjs";
+import { removeTempDir } from "./suite-helpers.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -79,4 +98,99 @@ test("#429 did not change the matrix or engines (#429)", async () => {
         "the general matrix must stay [\"22\", \"24\"] (#429 forbids changing it)");
     const pkg = JSON.parse(await read("package.json"));
     assert.equal(pkg.engines.node, ">=22", "engines must stay >=22 (#429 forbids changing it)");
+});
+
+// ---- #469: the gate logic itself -----------------------------------------
+
+test("the #469 mitigation keeps the documented floors and parses both summary formats", () => {
+    assert.deepEqual(THRESHOLDS, { lines: 88, branches: 84, functions: 82 },
+        "the #469 mitigation must not relax the documented floors");
+    // TAP style ("#" prefix, Node 20/22) and spec style ("ℹ" prefix, newer).
+    const tap = "# all files                     |  95.32 |    90.43 |   92.42 |";
+    const spec = "ℹ all files                     |  90.52 |    86.14 |   85.71 |";
+    assert.deepEqual(parseCoverageSummary(tap), { lines: 95.32, branches: 90.43, functions: 92.42 });
+    assert.deepEqual(parseCoverageSummary(spec), { lines: 90.52, branches: 86.14, functions: 85.71 });
+    assert.equal(parseCoverageSummary("no summary line here"), null,
+        "a missing summary must be reported, never guessed");
+});
+
+test("evaluateCoverageFloors blocks a regression and passes the #429 measurements", () => {
+    // The 3-run Node 26 measurement documented in section 4 passes with margin.
+    assert.deepEqual(
+        evaluateCoverageFloors({ lines: 90.52, branches: 86.14, functions: 85.71 }, THRESHOLDS),
+        [],
+    );
+    const violations = evaluateCoverageFloors({ lines: 87.99, branches: 84, functions: 82 }, THRESHOLDS);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0], /lines 87\.99% < floor 88%/);
+    // #469: a NaN or out-of-range reading must not pass silently
+    // (NaN < floor is false, so an unchecked comparison reports success).
+    assert.ok(isPlausibleMeasurement({ lines: 90, branches: 86, functions: 85 }));
+    assert.ok(!isPlausibleMeasurement({ lines: NaN, branches: 86, functions: 85 }),
+        "NaN must never be plausible");
+    assert.ok(!isPlausibleMeasurement({ lines: 101, branches: 86, functions: 85 }),
+        "a percentage above 100 is an implausible reading");
+    assert.ok(!isPlausibleMeasurement(null));
+});
+
+test("pinHealingFailureHint names the #458/#469 class only for pin-test failures", () => {
+    const failing = [
+        "# Subtest: pin healing via saveRouting",
+        "not ok 5 - loadRouting keeps an unconfirmable pin, warns once, and dedupes",
+        "not ok 7 - saveRouting accepts a valid pin and heals the bare id on write",
+    ].join("\n");
+    const hint = pinHealingFailureHint("v22.22.2", failing);
+    assert.ok(hint, "a pin-healing failure must produce the #458/#469 diagnosis");
+    assert.match(hint, /#458/);
+    assert.match(hint, /#469/);
+    assert.match(hint, /after\(\)/, "the hint must explain the hook-ordering anomaly");
+    assert.match(hint, /setDefaultCatalogLoader/);
+    assert.match(hint, /beforeEach/, "the hint must point at the #458 isolation fix");
+    // Unrelated failures get no hint — the diagnosis must stay specific.
+    assert.equal(pinHealingFailureHint("v22.22.2", "not ok 12 - server SSE broadcast"), null);
+    assert.equal(pinHealingFailureHint("v26.10.0", ""), null);
+});
+
+test("the reproduced #469 case: a disarmed catalog turns pin healing into a no-op (#458 anomaly)", async () => {
+    // The #458 anomaly, reproduced deterministically without depending on the
+    // Node version's hook ordering: whatever empties the catalog loader before
+    // the persistence tests runs (an early after() hook on Node 22, or any
+    // other disarming path), healing and validation must degrade to no-ops —
+    // that is the fragility the coverage gate inherited — and the #458 fix
+    // pattern (re-arming the loader per test) must restore healing.
+    // COPILOT_HOME is captured at module load, so the sandbox home must be set
+    // BEFORE the dynamic import of anything under test.
+    const home = await mkdtemp(join(tmpdir(), "model-router-469-"));
+    process.env.COPILOT_HOME = home;
+    const artifacts = join(home, "extensions", "model-router", "artifacts");
+    await mkdir(artifacts, { recursive: true });
+    const { setDefaultCatalogLoader, saveRouting, ROUTING_FILE } = await import("../routing.mjs");
+    const CATALOG = [{ models: [{ id: "nanbuilders/qwen3.8-flash" }] }];
+    try {
+        await writeFile(ROUTING_FILE, `${JSON.stringify({ version: 1, roles: {} })}\n`);
+        // Anomaly state: setDefaultCatalogLoader(null) ran before the tests.
+        setDefaultCatalogLoader(null);
+        const unhealed = await saveRouting({ roles: { execute: { model: "qwen3.8-flash" } } });
+        assert.equal(unhealed.roles.execute.model, "qwen3.8-flash",
+            "with an empty catalog the bare id stays bare — the reproduced fragility");
+        // Mitigation pattern (#458): beforeEach re-arms the loader per test.
+        setDefaultCatalogLoader(async () => CATALOG);
+        const healed = await saveRouting({ roles: { execute: { model: "qwen3.8-flash" } } });
+        assert.equal(healed.roles.execute.model, "nanbuilders/qwen3.8-flash",
+            "re-arming the loader (describe + beforeEach) restores healing");
+    } finally {
+        setDefaultCatalogLoader(null);
+        await removeTempDir(home);
+    }
+});
+
+test("the preflight probe points at the file whose tests reproduce the anomaly (#469)", async () => {
+    assert.equal(PIN_HEALING_PROBE, "model-router/test/pin-validation.test.mjs");
+    const probe = await read(PIN_HEALING_PROBE);
+    // The #458 isolation pattern must stay in the probed file: persistence
+    // tests wrapped in describe() with a beforeEach that re-arms the loader.
+    assert.match(probe, /describe\("pin healing via saveRouting"/,
+        "the probe file must keep the #458 describe isolation");
+    assert.match(probe, /beforeEach\(\(\) => setDefaultCatalogLoader/,
+        "the probe file must re-arm the catalog loader before each test (#458)");
 });
