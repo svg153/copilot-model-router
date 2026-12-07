@@ -32,8 +32,10 @@ export async function run(ctx) {
             });
             assert.equal(wrong.status, 403, "a wrong token is rejected too");
 
-            // Issue #197: the SSE endpoint is token-gated as well, and an anonymous
-            // stream request must never occupy one of the 4 slots.
+            // Issue #197/#467: the SSE endpoint is token-gated as well, and an
+            // anonymous stream request must never occupy one of the 4 slots.
+            // Since #467 the token rides in the Authorization header, never in
+            // the URL, so a legacy ?token= probe is refused like an anonymous one.
             const sseNoToken = await fetch(`${base}events`);
             assert.equal(sseNoToken.status, 403, `GET /events without the token: ${sseNoToken.status}`);
             assert.equal(sseNoToken.headers.get("cache-control"), "no-store", "the SSE refusal is no-store");
@@ -41,12 +43,12 @@ export async function run(ctx) {
             assert.ok(!sseBody.includes(token), "the SSE 403 body never echoes the token");
 
             for (let i = 0; i < 6; i++) {
-                const refused = await fetch(`${base}events?token=`);
-                assert.equal(refused.status, 403, `anonymous stream attempt ${i + 1} refused`);
+                const refused = await fetch(`${base}events?token=${token}`);
+                assert.equal(refused.status, 403, `legacy ?token= attempt ${i + 1} refused (#467)`);
                 await refused.body?.cancel?.();
             }
-            const sseAuth = await fetch(`${base}events?token=${token}`);
-            assert.equal(sseAuth.status, 200, "7 anonymous attempts consumed no slots: the real client still opens");
+            const sseAuth = await fetch(`${base}events`, { headers: { Authorization: `Bearer ${token}` } });
+            assert.equal(sseAuth.status, 200, "anonymous attempts consumed no slots: the real client still opens");
             assert.match(sseAuth.headers.get("content-type") || "", /text\/event-stream/, "authenticated stream opens");
             await sseAuth.body?.cancel?.();
 

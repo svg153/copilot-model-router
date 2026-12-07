@@ -1,5 +1,6 @@
 // Issue #376: el banner SSE se sincroniza con el estado real del DOM (#236).
 // Extraído de renderer-flows.test.mjs (líneas 1252–1312).
+// Issue #467: los rechazos del mock ahora son async (refuse + flush).
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -19,10 +20,10 @@ test("sse: un nodo obsoleto con el flag en false se barre al ocultar (#236)", ()
     assert.equal(client.sandbox.sseStaleBannerShown, false);
 });
 
-test("sse: show no duplica nodos y refresca el texto del banner vivo (#236)", () => {
+test("sse: show no duplica nodos y refresca el texto del banner vivo (#236)", async () => {
     const client = mountSseClient();
-    for (let i = 0; i < 4; i += 1) client.fatalRejection();
-    client.armReconnect(); // quinto rechazo => banner visible
+    for (let i = 0; i < 4; i += 1) await client.fatalRejection();
+    await client.armReconnect(); // quinto rechazo => banner visible
     assert.equal(client.hostNode.children.length, 1);
 
     // Alguien corrompio el texto del banner (quedo obsoleto).
@@ -38,10 +39,10 @@ test("sse: show no duplica nodos y refresca el texto del banner vivo (#236)", ()
     assert.equal(client.sandbox.sseStaleBannerShown, true, "el flag se reconcilia con el DOM");
 });
 
-test("sse: si el nodo fue retirado del DOM, show lo vuelve a insertar (#236)", () => {
+test("sse: si el nodo fue retirado del DOM, show lo vuelve a insertar (#236)", async () => {
     const client = mountSseClient();
-    for (let i = 0; i < 4; i += 1) client.fatalRejection();
-    client.armReconnect(); // banner visible, flag en true
+    for (let i = 0; i < 4; i += 1) await client.fatalRejection();
+    await client.armReconnect(); // banner visible, flag en true
     assert.equal(client.hostNode.children.length, 1);
 
     // Otro componente vacio el contenedor del banner sin avisar al cliente.

@@ -109,11 +109,14 @@ export function scrubPaths(text) {
     return String(text ?? "").replace(DRIVE_PATH_RE, "<path>").replace(POSIX_PATH_RE, "<path>");
 }
 
-// Issue #197: the SSE token travels as a query param (?token=…), so a request
-// URL that ends up inside an error message (fetch/URL failures embed the href
-// they were given) would copy the per-instance secret into the machine-local
-// log. Any text headed for the log is redacted: the parameter name stays so
-// the line is still diagnosable, its value never does.
+// Issue #197 (superseded by #467 for transport, kept for redaction): the SSE
+// token used to travel as a query param (?token=…), so a request URL that
+// ended up inside an error message (fetch/URL failures embed the href they
+// were given) would copy the per-instance secret into the machine-local log.
+// #467 moved the live transport to the Authorization header, but old log lines,
+// third-party probes and error text can still carry the parameter — any text
+// headed for the log is redacted: the parameter name stays so the line is
+// still diagnosable, its value never does.
 const TOKEN_QUERY_RE = /([?&]token=)[^&\s"'`,;)\\]*/gi;
 
 /** Replace `?token=<value>` / `&token=<value>` query params with a placeholder. */

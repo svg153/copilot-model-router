@@ -401,19 +401,24 @@ Its protections:
   which has required it since #197 (next bullet), because what is protected there is not the
   confidentiality of a value but the 4 slots of the stream. For the remaining GETs the
   mitigation is `no-store` plus the transport defenses.
-- **SSE stream authentication (issue #197)**: `/events` requires the per-instance token as a
-  `?token=...` query param (`EventSource` cannot send custom headers) and validates it with
-  the same constant-time comparison used for the `X-Router-Token` header on POSTs. The check
-  is the first thing in the handler, **before** any slot accounting: a request with no
-  token, an empty one, or a wrong one gets a clean **403** (no-store, no CORS, not a
-  `text/event-stream`, and its body never echoes what was sent) and **does not consume any
-  of the 4 slots**. Before #197 any loopback process could park 4 idle streams and leave the
-  canvas on a permanent 503, made worse by the ~60 s *backoff* introduced in #177. The
-  renderer (`client-sse.mjs`) builds the URL with `sseUrl()`, i.e.
-  `/events?token=<BOOT.routerToken>`, and keeps it on *backoff* reconnects too. The token is
-  never logged: the server log formatter (`formatErrorForLog` → `redactToken`) replaces
-  `?token=...` and `&token=...` with `token=<redacted>` in the name, message and stack, so a
-  credentialed URL quoted by an error cannot end up in the machine-local log.
+- **SSE stream authentication (issue #197; token transport moved to a header in
+  #467)**: `/events` requires the per-instance token in the `Authorization: Bearer ...`
+  header (it used to ride as a `?token=...` query param because `EventSource` cannot
+  send custom headers; since #467 the client reads the stream with `fetch()` and can
+  send the header) and validates it with the same constant-time comparison used for
+  the `X-Router-Token` header on POSTs. The check is the first thing in the handler,
+  **before** any slot accounting: a request with no header, a non-Bearer scheme, an
+  empty one, or a wrong one gets a clean **403** (no-store, no CORS, not a
+  `text/event-stream`, and its body never echoes what was sent) and **does not consume
+  any of the 4 slots**. Before #197 any loopback process could park 4 idle streams and
+  leave the canvas on a permanent 503, made worse by the ~60 s *backoff* introduced in
+  #177. The renderer (`client-sse.mjs`) opens the stream with `fetch()` against plain
+  `/events` (`sseUrl()` no longer builds the token into the URL) and keeps the
+  `Authorization` header on *backoff* reconnects too. The token is never logged: the
+  server log formatter (`formatErrorForLog` → `redactToken`) replaces `?token=...` and
+  `&token=...` with `token=<redacted>` in the name, message and stack (the redaction
+  stays for old logs and legacy probes), so a credentialed URL quoted by an error
+  cannot end up in the machine-local log.
 - **SSE stream hardening (issue #163, fixed in #177)**: `/events` allows at most **4
   concurrent connections** per server instance; further **authenticated** ones are refused
   with a clean **503** (no-store, no CORS, no credentials) while live clients keep receiving
@@ -436,8 +441,8 @@ Its protections:
   stale, the renderer syncs the status banner with the real DOM (issue #236), preventing
   duplicates or outdated text.
 - **Cancelling the SSE backoff when the page closes (issue #194)**: the #177 backoff left a
-  pending reconnect `setTimeout` (and its live `EventSource`) behind when the panel closed.
-  `connectEvents` now handles `pagehide` and `unload` to clear the pending timer and close
+  pending reconnect `setTimeout` (and its live stream — since #467 an open `fetch`, not an
+  `EventSource`) behind when the panel closed. `connectEvents` now handles `pagehide` and `unload` to clear the pending timer and close
   the source, and flags the page as leaving so a late `onerror` cannot re-arm the backoff.
   Because `pagehide` also fires on bfcache entry, a `pageshow` with `persisted` reopens the
   stream so live updates are not lost. A minor leak, but an avoidable one.

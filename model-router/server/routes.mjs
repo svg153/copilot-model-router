@@ -110,7 +110,7 @@ export function createRequestHandler(ctx) {
         }
 
         if (isSse) {
-            connect(entry, req, res, url, { sseMaxConnections, sseHeartbeatMs, sseRetryMs });
+            connect(entry, req, res, { sseMaxConnections, sseHeartbeatMs, sseRetryMs });
             return;
         }
 

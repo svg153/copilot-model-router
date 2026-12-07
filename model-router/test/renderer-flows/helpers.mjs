@@ -259,12 +259,21 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
  */
 export function mountCoreClient(boot, { uiLang = "es" } = {}) {
     const requests = [];
+    const coreTimers = [];
     const nodes = new Map();
     const body = makeNode("body");
     const htmlAttrs = {};
     const storage = {};
 
     async function fetchImpl(path, init) {
+        // Issue #467: estos tests corren SIN stream SSE en vivo (antes el
+        // sandbox no tenia EventSource y open() salia por el catch). El
+        // fetch real del cliente conectaria al servidor y los broadcasts de
+        // guardado dispararian renderAll, alterando los conteos de renders.
+        // Se responde 403: el cliente arma su backoff (timer inerte) y nada mas.
+        if (String(path).includes("/events")) {
+            return { ok: false, status: 403, body: null };
+        }
         let parsed = null;
         if (init && init.body) {
             try { parsed = JSON.parse(init.body); } catch (_) { parsed = String(init.body); }
@@ -276,6 +285,14 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
     const sandbox = {
         fetch: fetchImpl,
         console,
+        // Issue #467: el cliente SSE es fetch + ReadableStream; necesita estos
+        // globals. El timer de reconexión se registra pero no se dispara: estos
+        // tests no ejercitan el backoff (sse-connection-limit sí, con su propio
+        // sandbox de spies).
+        AbortController,
+        TextDecoder,
+        setTimeout: (fn, ms) => { coreTimers.push({ fn, ms }); return coreTimers.length; },
+        clearTimeout: () => {},
         BOOT: boot,
         UI_LANG: uiLang,
         document: {
@@ -401,40 +418,58 @@ export async function until(condition, message) {
     throw new Error(message || "la condición nunca llegó a ser verdadera");
 }
 
-// --- Issue #194: el timer de reconexión SSE se cancela al cerrar la página ----
+// --- Issue #194/#467: el timer de reconexión SSE se cancela al cerrar la página --
 // El backoff de #177 deja un setTimeout pendiente que sobrevivía al cierre del
 // panel. Se corta el bloque SSE real del string embebido en CLIENT_ACTIONS (no
-// es una copia) y se ejecuta en un `vm` con spies de timers, EventSource y
-// window.addEventListener: así se comprueba que pagehide/unload cancelan el
-// temporizador y cierran la fuente, que la operación es idempotente y que un
-// onerror tardío ya no rearma nada.
+// es una copia) y se ejecuta en un `vm` con spies de timers, un mock de
+// fetch() (Issue #467: EventSource fue reemplazado por fetch + ReadableStream)
+// y window.addEventListener: así se comprueba que pagehide/unload cancelan el
+// temporizador y abortan la apertura viva, que la operación es idempotente y
+// que un rechazo tardío ya no rearma nada.
 const SSE_BLOCK_START = CLIENT_ACTIONS.indexOf("// Issue #177");
 assert.ok(SSE_BLOCK_START >= 0, "el bloque SSE de #177 debe estar en CLIENT_ACTIONS");
 export const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 
+// La cadena de promesas del cliente (fetch.then / reader.read.then) corre en
+// microtasks: los tests hacen await flush() antes de afirmar.
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 export function mountSseClient() {
-    const state = { sources: [], scheduled: [], cleared: [], closedCount: 0, listeners: {} };
+    const state = { sources: [], scheduled: [], cleared: [], listeners: {} };
     // Issue #214: receptáculo del banner y nodos creados por el cliente.
     const hostNode = makeNode("div");
     const createdNodes = [];
-    function EventSourceStub(url) {
-        this.url = url;
-        this.readyState = 0; // CONNECTING
-        this.onopen = null;
-        this.onerror = null;
-        this._listeners = {};
-        this.closed = false;
-        state.sources.push(this);
+    // Issue #467: una "fuente" es una llamada de fetch. accept/refuse/
+    // networkError resuelven la promesa que el cliente consume; pushFrame/
+    // end/failStream alimentan el ReadableStream del body una vez aceptada.
+    function fetchStub(url, init) {
+        const src = {
+            url,
+            headers: (init && init.headers) || {},
+            signal: init ? init.signal : undefined,
+            settled: false,
+        };
+        src.promise = new Promise((resolve, reject) => {
+            src._resolve = (value) => { src.settled = true; resolve(value); };
+            src._reject = (error) => { src.settled = true; reject(error); };
+        });
+        src.accept = (status = 200) => src._resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            body: new ReadableStream({ start: (controller) => { src.streamController = controller; } }),
+        });
+        src.refuse = (status = 503) => src._resolve({ ok: false, status, body: null });
+        src.networkError = (message = "network down") => src._reject(new Error(message));
+        src.pushFrame = (text) => src.streamController.enqueue(new TextEncoder().encode(text));
+        src.end = () => src.streamController.close();
+        src.failStream = (error = new Error("stream blew up")) => src.streamController.error(error);
+        state.sources.push(src);
+        return src.promise;
     }
-    EventSourceStub.CONNECTING = 0;
-    EventSourceStub.OPEN = 1;
-    EventSourceStub.CLOSED = 2;
-    EventSourceStub.prototype.addEventListener = function (type, fn) { this._listeners[type] = fn; };
-    EventSourceStub.prototype.close = function () {
-        if (!this.closed) { this.closed = true; state.closedCount += 1; }
-    };
     const sandbox = {
-        EventSource: EventSourceStub,
+        fetch: fetchStub,
+        AbortController,
+        TextDecoder,
         setTimeout: (fn, ms) => {
             const id = state.scheduled.length + 1;
             state.scheduled.push({ id, fn, ms, cancelled: false });
@@ -449,7 +484,8 @@ export function mountSseClient() {
             addEventListener: (type, fn) => { state.listeners[type] = fn; },
         },
         // Globals que lee el bloque SSE: inertes para estos tests.
-        ROUTER_TOKEN: "test-token", // requerido por sseUrl() desde #197
+        // Issue #467: ROUTER_TOKEN alimenta el header Authorization, no la URL.
+        ROUTER_TOKEN: "test-token",
         dirty: false,
         state: null,
         savedRouting: null,
@@ -501,13 +537,14 @@ export function mountSseClient() {
         assert.ok(typeof state.listeners[type] === "function", `el cliente no registró el handler de ${type}`);
         state.listeners[type](event || {});
     };
-    // Simula el rechazo fatal del servidor (#177): CLOSED + onerror, que arma el
+    // Simula el rechazo fatal del servidor (#177/#467): la promesa de fetch
+    // resuelve con un status no-200, el cliente descarta la respuesta y arma el
     // timer de backoff. Se deja pendiente: así se puede cerrar la página con el
     // temporizador en el aire, que es justo el leak de #194.
-    const armReconnect = () => {
+    const armReconnect = async () => {
         const source = state.sources[state.sources.length - 1];
-        source.readyState = EventSourceStub.CLOSED;
-        source.onerror();
+        source.refuse(503);
+        await flush();
         return source;
     };
     // Ejecuta el timer pendiente (el disparo real del backoff abre la fuente).
@@ -518,10 +555,10 @@ export function mountSseClient() {
         timer.fn();
         return timer;
     };
-    const fatalRejection = () => {
-        const source = armReconnect();
+    const fatalRejection = async () => {
+        const source = await armReconnect();
         drainReconnect();
         return source;
     };
-    return { sandbox, state, EventSource: EventSourceStub, pending, fire, armReconnect, drainReconnect, fatalRejection, hostNode, createdNodes };
+    return { sandbox, state, flush, pending, fire, armReconnect, drainReconnect, fatalRejection, hostNode, createdNodes };
 }

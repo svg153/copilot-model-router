@@ -54,6 +54,12 @@ class FakeRes extends EventEmitter {
 }
 
 class FakeReq extends EventEmitter {
+    // Issue #467: /events authenticates via the Authorization header now; the
+    // fake carries whatever bearer the test wants (null => no header at all).
+    constructor(authorization = null) {
+        super();
+        this.headers = authorization == null ? {} : { authorization };
+    }
     setTimeout() {
         return this;
     }
@@ -109,28 +115,45 @@ test("broadcastRouting drops and destroys a client whose write throws, keeping t
 
 // ================================== connect ==================================
 
-function connectArgs(query = "token=tok", opts = {}) {
+// Issue #467: connect() reads the token from req.headers.authorization
+// (Bearer scheme), not from the URL. The default args carry the good token.
+function connectArgs(authorization = "Bearer tok", opts = {}) {
     const entry = newEntry();
-    const req = new FakeReq();
+    const req = new FakeReq(authorization);
     const res = new FakeRes();
-    const url = new URL(`/events?${query}`, "http://127.0.0.1");
     const options = { sseMaxConnections: 4, sseHeartbeatMs: 20_000, sseRetryMs: SSE_RETRY_MS, ...opts };
-    return { entry, req, res, url, options };
+    return { entry, req, res, options };
 }
 
 test("connect refuses a bad token with 403 and never takes a slot", () => {
-    const { entry, req, res, url, options } = connectArgs("token=nope");
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs("Bearer nope");
+    connect(entry, req, res, options);
     assert.equal(res.statusCode, 403);
     assert.equal(entry.clients.size, 0, "an unauthenticated request cannot occupy a slot");
 });
 
+test("connect refuses a request with no Authorization header at all (#467)", () => {
+    const { entry, req, res, options } = connectArgs(null);
+    connect(entry, req, res, options);
+    assert.equal(res.statusCode, 403);
+    assert.equal(entry.clients.size, 0, "the token gate runs before slot accounting");
+});
+
+test("connect refuses a non-Bearer Authorization scheme (#467)", () => {
+    for (const header of ["Basic tok", "Bearer", "Bearer  tok2", "tok", "bearer-tok"]) {
+        const { entry, req, res, options } = connectArgs(header);
+        connect(entry, req, res, options);
+        assert.equal(res.statusCode, 403, `refused: ${JSON.stringify(header)}`);
+        assert.equal(entry.clients.size, 0);
+    }
+});
+
 test("connect returns a plain 503 when the connection limit is reached", () => {
-    const { entry, req, res, url, options } = connectArgs();
+    const { entry, req, res, options } = connectArgs();
     entry.clients.add({});
     entry.clients.add({});
     options.sseMaxConnections = 2;
-    connect(entry, req, res, url, options);
+    connect(entry, req, res, options);
     assert.equal(res.statusCode, 503);
     assert.equal(res.headers["Cache-Control"], "no-store");
     assert.match(res.frames.join(""), /SSE connection limit reached \(2\)/);
@@ -138,8 +161,8 @@ test("connect returns a plain 503 when the connection limit is reached", () => {
 });
 
 test("connect opens the stream, emits the retry hint and registers the client + heartbeat", () => {
-    const { entry, req, res, url, options } = connectArgs();
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs();
+    connect(entry, req, res, options);
     assert.equal(res.statusCode, 200);
     assert.equal(res.headers["Content-Type"], "text/event-stream");
     assert.equal(res.headers["Connection"], "keep-alive");
@@ -151,8 +174,8 @@ test("connect opens the stream, emits the retry hint and registers the client + 
 });
 
 test("closing the request frees the slot and clears the heartbeat", () => {
-    const { entry, req, res, url, options } = connectArgs();
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs();
+    connect(entry, req, res, options);
     assert.equal(entry.clients.size, 1);
     req.emit("close");
     assert.equal(entry.clients.size, 0, "the slot is released on close");
@@ -160,16 +183,16 @@ test("closing the request frees the slot and clears the heartbeat", () => {
 });
 
 test("a response error (async broken pipe) also drops the client without throwing", () => {
-    const { entry, req, res, url, options } = connectArgs();
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs();
+    connect(entry, req, res, options);
     res.emit("error", new Error("ECONNRESET"));
     assert.equal(entry.clients.size, 0);
     assert.equal(entry.heartbeats.size, 0);
 });
 
 test("heartbeat writes a ping while alive and self-drops once the socket is ended", async () => {
-    const { entry, req, res, url, options } = connectArgs("token=tok", { sseHeartbeatMs: 5 });
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs("Bearer tok", { sseHeartbeatMs: 5 });
+    connect(entry, req, res, options);
     const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
     const before = res.frames.length;
     await sleep(30); // let a few heartbeat ticks run against the live socket
@@ -185,8 +208,8 @@ test("heartbeat writes a ping while alive and self-drops once the socket is ende
 // A request-side network error (reset before 'close' would fire) must drop the
 // client and clear the heartbeat: this path had no listener at all before #360.
 test("a request error drops the client and clears the heartbeat", () => {
-    const { entry, req, res, url, options } = connectArgs();
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs();
+    connect(entry, req, res, options);
     assert.equal(entry.heartbeats.size, 1);
     req.emit("error", new Error("ECONNRESET"));
     assert.equal(entry.clients.size, 0, "the slot is released on a request-side error");
@@ -197,8 +220,8 @@ test("a request error drops the client and clears the heartbeat", () => {
 // ordering on a reset socket: req error, req close, res close/error) must not
 // throw and must leave nothing registered.
 test("repeated exit events are idempotent and leave no slot or timer behind", () => {
-    const { entry, req, res, url, options } = connectArgs();
-    connect(entry, req, res, url, options);
+    const { entry, req, res, options } = connectArgs();
+    connect(entry, req, res, options);
     req.emit("error", new Error("ECONNRESET"));
     req.emit("close");
     res.emit("error", new Error("EPIPE"));
@@ -212,7 +235,7 @@ test("repeated exit events are idempotent and leave no slot or timer behind", ()
 // slot, clear the interval, and rethrow so the caller still answers its generic
 // 500. Asserted with real timers: no interval created during connect survives.
 test("a throw during stream setup leaves no heartbeat timer running", () => {
-    const { entry, req, res, url, options } = connectArgs();
+    const { entry, req, res, options } = connectArgs();
     const live = new Set();
     const realSet = globalThis.setInterval;
     const realClear = globalThis.clearInterval;
@@ -229,7 +252,7 @@ test("a throw during stream setup leaves no heartbeat timer running", () => {
         throw new Error("write after end");
     };
     try {
-        assert.throws(() => connect(entry, req, res, url, options), /write after end/);
+        assert.throws(() => connect(entry, req, res, options), /write after end/);
         assert.equal(entry.clients.size, 0, "the failed connect frees its slot");
         assert.equal(entry.heartbeats.size, 0, "the failed connect registers no heartbeat");
         assert.equal(live.size, 0, "no interval created by connect is still running");

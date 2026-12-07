@@ -514,35 +514,43 @@ Sus protecciones:
   excepción: `/events`, que sí lo exige desde #197 (ver el siguiente punto), porque
   allí lo que se protege no es la confidencialidad de un dato sino las 4 plazas del
   stream. La mitigación del resto de GET es `no-store` más las defensas de transporte.
-- **Autenticación del stream SSE (issue #197)**: `/events` exige el token por
-  instancia como query param `?token=...` (`EventSource` no puede enviar headers
-  custom) y lo valida con la misma comparación *timing-safe* que usa el header
-  `X-Router-Token` de los POST. La comprobación es lo primero del handler, **antes**
-  de contabilizar conexiones: una petición sin token, con token vacío o equivocado
-  recibe un **403** limpio (con `no-store`, sin CORS, no es `text/event-stream` y su
-  cuerpo no devuelve el valor recibido) y **no consume ninguna de las 4 plazas**.
-  Antes de #197 cualquier proceso loopback podía abrir 4 streams inactivos y dejar el
-  canvas con un 503 permanente, agravado por el *backoff* de ~60 s introducido en
-  #177. El renderer (`client-sse.mjs`) compone la URL con `sseUrl()`, es decir
-  `/events?token=<BOOT.routerToken>`, y lo conserva también en las reconexiones con
-  *backoff*. El token nunca se registra: el formateador de logs del servidor
+- **Autenticación del stream SSE (issue #197, transporte movido a header en #467)**:
+  `/events` exige el token por instancia en el header `Authorization: Bearer ...`
+  (antes viajaba como query param `?token=...` porque `EventSource` no puede enviar
+  headers custom; desde #467 el cliente lee el stream con `fetch()` y ya puede
+  mandar el header) y lo valida con la misma comparación *timing-safe* que usa el
+  header `X-Router-Token` de los POST. La comprobación es lo primero del handler,
+  **antes** de contabilizar conexiones: una petición sin header, con esquema no-Bearer
+  o con token vacío o equivocado recibe un **403** limpio (con `no-store`, sin CORS,
+  no es `text/event-stream` y su cuerpo no devuelve el valor recibido) y **no consume
+  ninguna de las 4 plazas**. Antes de #197 cualquier proceso loopback podía abrir 4
+  streams inactivos y dejar el canvas con un 503 permanente, agravado por el *backoff*
+  de ~60 s introducido en #177. El renderer (`client-sse.mjs`) abre el stream con
+  `fetch()` contra `/events` a secas (`sseUrl()` ya no compone el token en la URL) y
+  conserva el header `Authorization` también en las reconexiones con *backoff*. El
+  token nunca se registra: el formateador de logs del servidor
   (`formatErrorForLog` → `redactToken`) sustituye `?token=...` y `&token=...` por
-  `token=<redacted>` en nombre, mensaje y stack, de modo que una URL con credenciales
-  citada por un error no acaba en el log local.
-  EN: SSE stream authentication (issue #197). `/events` requires the per-instance
-  token as a `?token=...` query param (`EventSource` cannot send custom headers) and
-  validates it with the same constant-time comparison used for the `X-Router-Token`
-  header on POSTs. The check is the first thing in the handler, **before** any slot
-  accounting: a request with no token, an empty one, or a wrong one gets a clean
-  **403** (no-store, no CORS, not a `text/event-stream`, and its body never echoes
-  what was sent) and **does not consume any of the 4 slots**. Before #197 any loopback
-  process could park 4 idle streams and leave the canvas on a permanent 503, made
-  worse by the ~60 s *backoff* introduced in #177. The renderer (`client-sse.mjs`)
-  builds the URL with `sseUrl()`, i.e. `/events?token=<BOOT.routerToken>`, and keeps it
-  on *backoff* reconnects too. The token is never logged: the server log formatter
-  (`formatErrorForLog` → `redactToken`) replaces `?token=...` and `&token=...` with
-  `token=<redacted>` in the name, message and stack, so a credentialed URL quoted by an
-  error cannot end up in the machine-local log.
+  `token=<redacted>` en nombre, mensaje y stack (la redacción se mantiene para logs
+  viejos y sondas heredadas), de modo que una URL con credenciales citada por un
+  error no acaba en el log local.
+  EN: SSE stream authentication (issue #197; token transport moved to a header in
+  #467). `/events` requires the per-instance token in the `Authorization: Bearer ...`
+  header (it used to ride as a `?token=...` query param because `EventSource` cannot
+  send custom headers; since #467 the client reads the stream with `fetch()` and can
+  send the header) and validates it with the same constant-time comparison used for
+  the `X-Router-Token` header on POSTs. The check is the first thing in the handler,
+  **before** any slot accounting: a request with no header, a non-Bearer scheme, an
+  empty one, or a wrong one gets a clean **403** (no-store, no CORS, not a
+  `text/event-stream`, and its body never echoes what was sent) and **does not
+  consume any of the 4 slots**. Before #197 any loopback process could park 4 idle
+  streams and leave the canvas on a permanent 503, made worse by the ~60 s *backoff*
+  introduced in #177. The renderer (`client-sse.mjs`) opens the stream with
+  `fetch()` against plain `/events` (`sseUrl()` no longer builds the token into the
+  URL) and keeps the `Authorization` header on *backoff* reconnects too. The token is
+  never logged: the server log formatter (`formatErrorForLog` → `redactToken`)
+  replaces `?token=...` and `&token=...` with `token=<redacted>` in the name,
+  message and stack (the redaction stays for old logs and legacy probes), so a
+  credentialed URL quoted by an error cannot end up in the machine-local log.
 - **Endurecimiento del stream SSE (issue #163, corregido en #177)**: `/events`
   admite como máximo **4 conexiones simultáneas** por instancia del servidor; la
   quinta y siguientes **autenticadas** se rechazan con un **503** limpio (con
@@ -593,7 +601,8 @@ Sus protecciones:
   (issue #236), preventing duplicates or outdated text.
 - **Cancelación del backoff SSE al cerrar la página (issue #194)**: el backoff de
   #177 dejaba un `setTimeout` de reconexión en el aire cuando se cerraba el panel,
-  con su `EventSource` viva asociada. `connectEvents` ahora registra handlers de
+  con su stream vivo asociado (hoy, tras #467, un `fetch` abierto en vez de
+  `EventSource`). `connectEvents` ahora registra handlers de
   `pagehide` y `unload` que cancelan el timer pendiente y cierran la fuente, y
   marcan el cierre para que un `onerror` tardío no rearma nada. Como `pagehide`
   también dispara al entrar en el bfcache, un `pageshow` con `persisted` reabre el
@@ -645,8 +654,9 @@ ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
 en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` temporal y recorre de
 extremo a extremo por HTTP: guardar router, guardar configuración, aplicar router
 (fijación de modelos), deshacer, el conflicto 412 de concurrencia optimista, el
-`ClientError` 400, el guardián de token (`403` sin `X-Router-Token` y, desde #197,
-`403` también en `GET /events?token=` sin consumir plazas SSE), un
+`ClientError` 400, el guardián de token (`403` sin `X-Router-Token` y, desde #467,
+`403` también en `GET /events` sin el header `Authorization: Bearer` válido,
+sin consumir plazas SSE), un
 `GET /catalog` saneado y el HTML del canvas (`BOOT.routerToken` más los ocho
 módulos `client-*.mjs` incrustados). Imprime `ok N/N` y sale con código distinto
 de cero si algo falla; nunca toca tus archivos reales ni registra el token.

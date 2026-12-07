@@ -182,7 +182,8 @@ test("GET /vendor rejects traversal and reports unbundled files as 404", async (
 
 test("GET /events delegates to the SSE stream and opens it for a valid token", async () => {
     const { ctx, entry } = baseCtx();
-    const res = await invoke(ctx, { url: `/events?token=${entry.token}` });
+    // Issue #467: the token rides in the Authorization header, not the query.
+    const res = await invoke(ctx, { url: "/events", headers: { authorization: `Bearer ${entry.token}` } });
     assert.equal(res.statusCode, 200);
     assert.equal(res.headers["Content-Type"], "text/event-stream");
     assert.equal(res.headers["Cache-Control"], "no-store");
