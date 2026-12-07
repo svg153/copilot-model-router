@@ -1,10 +1,9 @@
 // Shared constants and configuration values for the routing domain.
 // Issue #445: extracted from routing-core.mjs to reduce monolith size.
 
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { env } from "./env.mjs";
 
-export const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
+export const COPILOT_HOME = env.COPILOT_HOME;
 
 /**
  * Price tiers the runtime reports for GitHub-hosted models. Tiers are relative
@@ -24,9 +23,8 @@ export const EXPENSIVE_TIERS = new Set(["high", "very_high"]);
  *   setx MODEL_ROUTER_PROVIDER_ID "<id>"
  *   setx MODEL_ROUTER_PROVIDER_LABEL "<display name>"
  */
-export const EXTERNAL_PROVIDER_ID =
-    process.env.MODEL_ROUTER_PROVIDER_ID || "";
-export const EXTERNAL_PROVIDER_LABEL = process.env.MODEL_ROUTER_PROVIDER_LABEL || "";
+export const EXTERNAL_PROVIDER_ID = env.MODEL_ROUTER_PROVIDER_ID;
+export const EXTERNAL_PROVIDER_LABEL = env.MODEL_ROUTER_PROVIDER_LABEL;
 
 /**
  * Display labels for model providers, keyed by provider id.

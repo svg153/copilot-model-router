@@ -9,6 +9,8 @@
 import { readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
+import { readEnv } from "../routing/env.mjs";
+
 import { ROUTERS_DIR } from "./paths.mjs";
 
 /**
@@ -55,7 +57,7 @@ const TMP_GC_MIN_AGE_MS = 1_000;
 const TMP_GC_FUTURE_SKEW_MS = 5_000;
 
 function tmpMaxAgeMs() {
-    const raw = Number(process.env.COPILOT_ROUTER_TMP_GC_MS);
+    const raw = Number(readEnv("COPILOT_ROUTER_TMP_GC_MS"));
     const configured = Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_TMP_MAX_AGE_MS;
     return Math.max(configured, TMP_GC_MIN_AGE_MS);
 }

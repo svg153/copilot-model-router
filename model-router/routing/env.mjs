@@ -1,0 +1,70 @@
+// Centralized environment-variable schema, defaults, and validation.
+// Issue #495: this is the ONLY module in the runtime that reads process.env.
+// Every other module goes through readEnv / readFlag / isTestEnv below, so the
+// whole configuration surface (names, defaults, criticality) lives in one table.
+
+import { join } from "node:path";
+import { homedir } from "node:os";
+
+/**
+ * One entry per environment variable the runtime understands.
+ *  - default: explicit value used when the variable is unset or empty.
+ *  - critical: when true and the variable is missing, warn once on stdout.
+ *  - eager: snapshotted into the `env` object below via lazy getters;
+ *    consumers (constants.mjs) resolve them once at their own import time.
+ *    Everything else is read per call so tests and the parent process can
+ *    flip flags between boots.
+ */
+export const ENV_SCHEMA = {
+    COPILOT_HOME: { default: () => join(homedir(), ".copilot"), eager: true },
+    // Without it the out-of-box cheap-routing default has no provider (defaults.mjs).
+    MODEL_ROUTER_PROVIDER_ID: { default: () => "", eager: true, critical: true },
+    MODEL_ROUTER_PROVIDER_LABEL: { default: () => "", eager: true },
+    MODEL_ROUTER_DEBUG_STACK: { default: () => "0" },
+    COPILOT_ROUTER_PROFILE_STARTUP: { default: () => "0" },
+    COPILOT_ROUTER_FSYNC: { default: () => "0" },
+    COPILOT_ROUTER_FS_INJECTION: { default: () => "0" },
+    COPILOT_ROUTER_TMP_GC_MS: { default: () => "120000" },
+    NODE_ENV: { default: () => "" },
+};
+
+const warned = new Set();
+
+function warnIfMissing(name) {
+    if (warned.has(name)) return;
+    warned.add(name);
+    process.stdout.write(
+        `[model-router] warning: ${name} is not set; using default "${ENV_SCHEMA[name].default()}".\n`
+    );
+}
+
+/** Value of `name`, or its schema default when unset or empty. Unknown names pass through. */
+export function readEnv(name) {
+    const raw = process.env[name];
+    const entry = ENV_SCHEMA[name];
+    if (entry && (raw === undefined || raw === "")) {
+        if (entry.critical) warnIfMissing(name);
+        return entry.default();
+    }
+    return raw ?? "";
+}
+
+/** True only when the variable is exactly "1" (read per call, never cached). */
+export function readFlag(name) {
+    return readEnv(name) === "1";
+}
+
+/** True when NODE_ENV === "test" — the second gate of the test-only seams (#462). */
+export function isTestEnv() {
+    return readEnv("NODE_ENV") === "test";
+}
+
+/** Values, resolved on first access (lazy getters). Consumers snapshot at
+ * import time (e.g. `const COPILOT_HOME = env.COPILOT_HOME`), so tests
+ * that mutate `process.env` before the dynamic import still see updated
+ * values — see issue #495. */
+export const env = {
+    get COPILOT_HOME() { return readEnv("COPILOT_HOME"); },
+    get MODEL_ROUTER_PROVIDER_ID() { return readEnv("MODEL_ROUTER_PROVIDER_ID"); },
+    get MODEL_ROUTER_PROVIDER_LABEL() { return readEnv("MODEL_ROUTER_PROVIDER_LABEL"); },
+};

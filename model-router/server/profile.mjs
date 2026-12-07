@@ -14,6 +14,8 @@
 
 import { performance } from "node:perf_hooks";
 
+import { readFlag } from "../routing/env.mjs";
+
 /** Environment flag that turns startup profiling on (exact value "1"). */
 export const PROFILE_FLAG = "COPILOT_ROUTER_PROFILE_STARTUP";
 
@@ -24,7 +26,7 @@ const MODULE_LOADED_AT = performance.now();
 
 /** True when COPILOT_ROUTER_PROFILE_STARTUP=1 is currently set. */
 export function profileStartupEnabled() {
-    return process.env[PROFILE_FLAG] === "1";
+    return readFlag(PROFILE_FLAG);
 }
 
 /**
