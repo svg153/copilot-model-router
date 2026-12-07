@@ -178,7 +178,7 @@ jobs:
         # also runs a preflight probe of the pin-validation tests alone first,
         # so the Node 22 hook-ordering anomaly that blocked #458 is diagnosed
         # up front instead of hiding inside a full-suite failure; the floors
-        # (88/84/82) are unchanged (#469).
+        # (90/84/84) are unchanged (#469).
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         shell: bash
         run: npm run test:coverage:check
@@ -218,7 +218,7 @@ jobs:
     # visible degradation warning. Issue #429 (2026-12-06) measured it in
     # 3 CI runs (workflow_dispatch, refs dispatch-429-a/b/c) plus 3 local
     # runs: lines 90.52-90.56 / branches 86.14-86.33 / functions 85.71 —
-    # every metric stably above the documented floors (88/84/82) with zero
+    # every metric stably above the documented floors (90/84/84) with zero
     # variance. Per the issue's decision rule a stably above-floor runtime
     # joins the gate: this job (docs/testing-ci.md section 4, policy marker)
     # now runs scripts/check-coverage.mjs on the newest major, renamed from

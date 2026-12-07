@@ -16,7 +16,7 @@
 // before the persistence tests ran and pin healing became a no-op. The
 // coverage gate inherited that fragility — the suite failure surfaced as an
 // opaque "the test suite itself failed" and the gate went red for a reason
-// unrelated to coverage. Mitigations (the floors 88/84/82 are NOT relaxed):
+// unrelated to coverage. Mitigations (the floors 90/84/84 are NOT relaxed):
 //   1. a pin-healing preflight probe runs the persistence tests alone before
 //      the coverage run, so this failure class is caught early with an
 //      accurate diagnosis instead of a confusing suite-level one;
