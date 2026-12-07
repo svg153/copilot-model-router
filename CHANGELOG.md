@@ -10,6 +10,7 @@ release, so its entries mirror the published release notes.
 
 ## [1.0.149] - 2026-12-07
 
+- **BREAKING**: security: Token SSE migrado de query param (?token=) a Authorization: Bearer header; el query param legacy `?token=` deliberadamente NO se lee y ahora responde 403 ([#477](https://github.com/svg153/copilot-model-router/pull/477))
 - docs: decidir y documentar la estrategia de peso de models-enriched.json ([#478](https://github.com/svg153/copilot-model-router/pull/478))
 
 ## [1.0.148] - 2026-12-07
