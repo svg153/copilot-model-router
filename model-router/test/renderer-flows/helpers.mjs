@@ -432,7 +432,7 @@ export const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 
 // La cadena de promesas del cliente (fetch.then / reader.read.then) corre en
 // microtasks: los tests hacen await flush() antes de afirmar.
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const flush = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 
 export function mountSseClient() {
     const state = { sources: [], scheduled: [], cleared: [], listeners: {} };

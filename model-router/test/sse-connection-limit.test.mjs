@@ -463,7 +463,7 @@ const SSE_CLIENT_CODE = CLIENT_ACTIONS.slice(SSE_BLOCK_START);
 // per fetch call with accept/refuse/networkError controls and a stream the
 // test can push frames into. The client's promise chain runs on microtasks,
 // so tests `await flush()` before asserting.
-const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+const flushMicrotasks = () => new Promise((resolve) => { setTimeout(resolve, 0); });
 
 function makeSseSandbox(opts = {}) {
     const state = { sources: [], scheduled: [], cleared: [], listeners: {} };
@@ -539,7 +539,7 @@ test("client sseReconnectDelayMs grows exponentially and caps at 60s (#177)", ()
 });
 
 test("a client rejected by the 503 discards the response and retries with backoff (#177/#467)", async () => {
-    const { sandbox, state } = makeSseSandbox();
+    const { state } = makeSseSandbox();
     assert.equal(state.sources.length, 1, "the client opened the first stream on boot");
 
     // Simulate the fatal rejection: the fetch promise resolves with !ok, the
@@ -565,7 +565,7 @@ test("a client rejected by the 503 discards the response and retries with backof
 });
 
 test("a successful open resets the client backoff (#177/#467)", async () => {
-    const { sandbox, state } = makeSseSandbox();
+    const { state } = makeSseSandbox();
 
     const refuseAndReopen = async (src, status = 503) => {
         src.refuse(status);

@@ -20,22 +20,16 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Only the symbols this orchestrator actually uses are imported here; the
+// rest are re-exported below via export-from (issue #482), which
+// needs no local binding.
 import {
     buildIndex,
-    lookupBench,
-    lookupModel,
     readJson,
     readSnapshotFile,
     sha256Hex,
 } from "./enrichment-parsers.mjs";
 
-import {
-    applyEnrichment,
-    benchmarkRows,
-    inferVendor,
-} from "./enrichment-scoring.mjs";
-
-import { inferVendor as inferVendorShared } from "./vendor-hints.mjs";
 import { normalizeKey } from "./normalize.mjs";
 
 // Normalization shared by the extension, build-data.mjs and the client.

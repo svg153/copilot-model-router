@@ -33,6 +33,9 @@ const nodeGlobals = {
   clearImmediate: "readonly",
   structuredClone: "readonly",
   queueMicrotask: "readonly",
+  // Streams API: global in Node >= 18. Used by the SSE test stubs
+  // that mock fetch() response bodies (issue #467/#482).
+  ReadableStream: "readonly",
 };
 
 // The active rule set: eslint's JavaScript recommended rules (all of them,
