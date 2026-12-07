@@ -121,17 +121,18 @@ jobs:
         run: npm run goldens:check
 
       - name: Run test suite
-        # Explicit bash shell: on windows-latest the default pwsh would pass the
-        # glob literally to node, and older Node majors do not expand globs in
-        # --test args. Bash (Git Bash on Windows runners) expands it identically
-        # on every OS/Node combination.
+        # Issue #520: run the whole unit tree via scripts/run-tests.mjs
+        # (the same command as `npm test`) instead of the two explicit globs,
+        # so release-integrity/*.test.mjs (#195 suite: cli, drift, manifest,
+        # purity, tags) runs here too instead of only inside the coverage job.
+        # The directory arg is expanded recursively by node --test on every
+        # OS/Node combination — no shell glob involved — so the bash-shell glob
+        # caveat from #462 no longer applies.
         # Issue #481: NODE_ENV=test activates the double-gated fs-injection and
-        # fsync seams in persistence/atomic-write.mjs (same as
-        # scripts/run-tests.mjs:9); without it the 9 seam tests fail in CI.
+        # fsync seams in persistence/atomic-write.mjs; run-tests.mjs injects it
+        # itself (scripts/run-tests.mjs:9), same as `npm test`.
         shell: bash
-        env:
-          NODE_ENV: test
-        run: node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
+        run: node scripts/run-tests.mjs --test model-router/test/
 
       - name: End-to-end server + renderer
         # #128: boots the real loopback server on an ephemeral port with a temp
