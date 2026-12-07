@@ -149,7 +149,7 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   sobre el HTML renderizado (`computeInlineHashes()` en `model-router/renderer/index.mjs`,
   aplicado en `model-router/server/routes.mjs`), equivalentes a un nonce pero sin
   estado por petición. Los atributos `style=""` inline se migraron a clases CSS
-  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` en `styles-constants-2.mjs`), porque los
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` en `styles-modals.mjs`), porque los
   hashes solo cubren bloques `<script>`/`<style>`, no atributos de estilo. Un
   script inyectado sin hash exacto queda bloqueado por la CSP.
 - EN: The canvas CSP no longer uses `'unsafe-inline'` in `script-src`/`style-src`.
@@ -157,7 +157,7 @@ The loopback server listens on `127.0.0.1` on an ephemeral port. The token, the
   the rendered HTML (`computeInlineHashes()` in `model-router/renderer/index.mjs`,
   applied in `model-router/server/routes.mjs`), equivalent to a nonce but without
   per-request state. Inline `style=""` attributes were migrated to CSS classes
-  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` in `styles-constants-2.mjs`), because
+  (`.hidden`, `.mb10`, `.m0`, `.catalog-search-input` in `styles-modals.mjs`), because
   hashes only cover `<script>`/`<style>` blocks, not style attributes. An injected
   script without an exact hash is blocked by the CSP.
 
