@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { after } from "node:test";
+import test, { after, describe, beforeEach } from "node:test";
 
 import { removeTempDir } from "./suite-helpers.mjs";
 
@@ -100,8 +100,6 @@ const CATALOG = [{
 const { loadRouting, saveRouting, setDefaultCatalogLoader, resetInvalidPinWarnings } =
     await import("../routing.mjs");
 
-setDefaultCatalogLoader(async () => CATALOG);
-
 const ROUTING_FILE = join(artifacts, "routing.json");
 
 async function writeRoutingFile(config) {
@@ -120,61 +118,65 @@ async function captureWarnings(fn) {
     }
 }
 
-after(async () => {
-    setDefaultCatalogLoader(null);
-    await removeTempDir(home);
-});
+describe("pin healing via saveRouting", () => {
+    beforeEach(() => setDefaultCatalogLoader(async () => CATALOG));
 
-test("loadRouting keeps an unconfirmable pin, warns once, and dedupes", async () => {
-    await writeRoutingFile({ version: 1, roles: { plan: { model: "modelo-fantasma" } } });
-    resetInvalidPinWarnings();
-    const first = await captureWarnings(async (captured) => {
-        const routing = await loadRouting();
-        assert.equal(routing.roles.plan.model, "modelo-fantasma");
-        return captured;
+    after(async () => {
+        setDefaultCatalogLoader(null);
+        await removeTempDir(home);
     });
-    assert.ok(first.some((message) => message.includes("modelo-fantasma") && message.includes("roles.plan.model")),
-        "the unconfirmable pin must be warned about exactly once");
-    const second = await captureWarnings(async (captured) => {
-        await loadRouting();
-        await loadRouting();
-        return captured;
+
+    test("loadRouting keeps an unconfirmable pin, warns once, and dedupes", async () => {
+        await writeRoutingFile({ version: 1, roles: { plan: { model: "modelo-fantasma" } } });
+        resetInvalidPinWarnings();
+        const first = await captureWarnings(async (captured) => {
+            const routing = await loadRouting();
+            assert.equal(routing.roles.plan.model, "modelo-fantasma");
+            return captured;
+        });
+        assert.ok(first.some((message) => message.includes("modelo-fantasma") && message.includes("roles.plan.model")),
+            "the unconfirmable pin must be warned about exactly once");
+        const second = await captureWarnings(async (captured) => {
+            await loadRouting();
+            await loadRouting();
+            return captured;
+        });
+        assert.ok(!second.some((message) => message.includes("modelo-fantasma")),
+            "the same pin must not warn again on subsequent loads");
     });
-    assert.ok(!second.some((message) => message.includes("modelo-fantasma")),
-        "the same pin must not warn again on subsequent loads");
-});
 
-test("saveRouting refuses a patch whose pin the catalog cannot confirm", async () => {
-    await writeRoutingFile({ version: 1, roles: { plan: { model: "nanbuilders/qwen3.6" } } });
-    const before = await readFile(ROUTING_FILE, "utf8");
-    await assert.rejects(
-        () => saveRouting({ roles: { execute: { model: "modelo-fantasma" } } }),
-        (error) => {
-            assert.ok(error instanceof ClientError);
-            assert.match(error.message, /roles\.execute\.model/);
-            return true;
-        }
-    );
-    const after = await readFile(ROUTING_FILE, "utf8");
-    assert.equal(after, before, "a rejected save must not touch routing.json");
-});
+    test("saveRouting refuses a patch whose pin the catalog cannot confirm", async () => {
+        await writeRoutingFile({ version: 1, roles: { plan: { model: "nanbuilders/qwen3.6" } } });
+        const before = await readFile(ROUTING_FILE, "utf8");
+        await assert.rejects(
+            () => saveRouting({ roles: { execute: { model: "modelo-fantasma" } } }),
+            (error) => {
+                assert.ok(error instanceof ClientError);
+                assert.match(error.message, /roles\.execute\.model/);
+                return true;
+            }
+        );
+        const after = await readFile(ROUTING_FILE, "utf8");
+        assert.equal(after, before, "a rejected save must not touch routing.json");
+    });
 
-test("saveRouting accepts a valid pin and heals the bare id on write", async () => {
-    await writeRoutingFile({ version: 1, roles: { plan: { model: "nanbuilders/qwen3.6" } } });
-    const next = await saveRouting({ roles: { execute: { model: "qwen3.8-flash", effort: "low" } } });
-    assert.equal(next.roles.execute.model, "nanbuilders/qwen3.8-flash");
-    const onDisk = JSON.parse(await readFile(ROUTING_FILE, "utf8"));
-    assert.equal(onDisk.roles.execute.model, "nanbuilders/qwen3.8-flash");
-});
+    test("saveRouting accepts a valid pin and heals the bare id on write", async () => {
+        await writeRoutingFile({ version: 1, roles: { plan: { model: "nanbuilders/qwen3.6" } } });
+        const next = await saveRouting({ roles: { execute: { model: "qwen3.8-flash", effort: "low" } } });
+        assert.equal(next.roles.execute.model, "nanbuilders/qwen3.8-flash");
+        const onDisk = JSON.parse(await readFile(ROUTING_FILE, "utf8"));
+        assert.equal(onDisk.roles.execute.model, "nanbuilders/qwen3.8-flash");
+    });
 
-test("a legacy invalid pin on disk does not block an unrelated save", async () => {
-    await writeRoutingFile({ version: 1, roles: { plan: { model: "modelo-fantasma" } } });
-    resetInvalidPinWarnings();
-    const next = await captureWarnings(async () =>
-        saveRouting({ roles: { verify: { model: "mimo-v2.6-flash" } } }));
-    assert.equal(next.roles.verify.model, "nanbuilders/mimo-v2.6-flash");
-    assert.equal(next.roles.plan.model, "modelo-fantasma", "the legacy pin survives the save");
-    const onDisk = JSON.parse(await readFile(ROUTING_FILE, "utf8"));
-    assert.equal(onDisk.roles.plan.model, "modelo-fantasma");
-    assert.ok(next.roles.verify.model.includes("mimo-v2.6-flash"));
+    test("a legacy invalid pin on disk does not block an unrelated save", async () => {
+        await writeRoutingFile({ version: 1, roles: { plan: { model: "modelo-fantasma" } } });
+        resetInvalidPinWarnings();
+        const next = await captureWarnings(async () =>
+            saveRouting({ roles: { verify: { model: "mimo-v2.6-flash" } } }));
+        assert.equal(next.roles.verify.model, "nanbuilders/mimo-v2.6-flash");
+        assert.equal(next.roles.plan.model, "modelo-fantasma", "the legacy pin survives the save");
+        const onDisk = JSON.parse(await readFile(ROUTING_FILE, "utf8"));
+        assert.equal(onDisk.roles.plan.model, "modelo-fantasma");
+        assert.ok(next.roles.verify.model.includes("mimo-v2.6-flash"));
+    });
 });
