@@ -11,7 +11,10 @@
 ## 1. Commands / Comandos
 
 The routing regression tests run with `npm test`, which delegates to
-`node --test model-router/test/` (the whole directory; see `package.json`).
+`node scripts/run-tests.mjs --test model-router/test/` (the whole directory;
+see `package.json`). The wrapper `scripts/run-tests.mjs` sets `NODE_ENV=test`
+before spawning the test process — required by the double-gated fs-injection
+and fsync seams (issue #462, section 1b below).
 Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
 a correction-only rule set — the JavaScript recommended rules minus formatting,
 enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
@@ -73,7 +76,7 @@ conflict modal discard local changes, the UI-language toggle (`UI_LANG`,
 on confirm, `baseRevision` protected per #102), catalog/data refresh (fallback vs
 live), and a degraded save followed by an English undo (#120 + #142).
 
-ES: la suite de regresión de enrutado se lanza con `npm test` (`node --test model-router/test/`, todo el directorio; ver `package.json`). El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
+ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
 Tras un cambio intencional y revisado del renderer, los pines dorados se regeneran con `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`, issue #261). Cada módulo `renderer/client-*.mjs` tiene su propio pin `__golden__/client-*.js`, y la suite falla si se añade un módulo cliente sin pin o si `update-goldens.mjs` deja de regenerarlo. Reescribir un golden es siempre un acto deliberado: sin `--yes` (o `UPDATE_GOLDENS=1`) el script sale con 1 y no escribe nada, `npm run goldens:check` solo informa de la deriva, y `.github/workflows/test.yml` ejecuta esa comprobación — así que un `npm test` a secas sigue fallando ante la deriva en lugar de curarla. `npm run regen-golden` sobrevive solo como alias deprecado que reenvía al mismo script con guardas. El flujo completo de ficheros dorados — comandos, gate de CI y pasos de regeneración — vive en [`golden-files.md`](golden-files.md).
 
@@ -91,6 +94,35 @@ compartidos + harness HTTP), `basics.mjs` (flujo 1), `routers.mjs` (flujos 2-4),
 orden original.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se monta en un sandbox `vm` (los mismos globals que ofrece el canvas) y se maneja contra el mismo servidor loopback real. Diez flujos: deshacer sin instantánea previa (400 + razón del servidor), guardar un router nuevo (resincronización de lista y revisión, `originalName` omitido), renombrar mediante guardado (`originalName` enviado y fichero del router viejo jubilado, #146), deshacer de ese renombrado, el marcador de deshacer siguiendo la pila de instantáneas hasta agotarse (#166), borrar, un borrado 412 que adopta la carga de conflicto del servidor, aplicar (ajustes de rol actualizados, `routersRevision` intacta según #102), un aplicar degradado (200 + aviso mostrado como `warn`, #120) y aplicar con cambios sin guardar abriendo el modal de confirmación (#119). Seis más montan `CLIENT_CORE` + `CLIENT_ACTIONS` (#165): guardar configuración (estado, revisión, disco y barra de deshacer sincronizados), un 412 al guardar que adopta la carga del servidor y deja al modal de conflicto descartar cambios locales, el cambio de idioma de la UI (`UI_LANG`, `mr-lang`, texto dinámico traducido), restaurar valores de fábrica (modal de revisión, escritura solo al confirmar, `baseRevision` protegida según #102), refresco de catálogo/datos (fallback contra directo) y un guardado degradado seguido de un deshacer en inglés (#120 + #142).
+
+### Test seams and the double gate (issue #462)
+
+EN: The fault-injection seam (`COPILOT_ROUTER_FS_INJECTION=1`) and the fsync
+seam (`COPILOT_ROUTER_FSYNC=1`) in `model-router/persistence/atomic-write.mjs`
+are gated behind **two** conditions: (1) the explicit env flag
+(`COPILOT_ROUTER_FS_INJECTION === "1"` or `COPILOT_ROUTER_FSYNC === "1"`), and
+(2) `NODE_ENV === "test"`. Both must be true for the seam to activate. In a
+production runtime `NODE_ENV` is never `"test"`, so a user who accidentally sets
+the env var in their shell cannot arm a fault or change the write path. The
+`npm test` script sets `NODE_ENV=test` via `scripts/run-tests.mjs`
+(cross-platform, zero dependencies), so the test suites that rely on the seam
+continue to work. The source-level guards in
+`model-router/test/atomic-write.test.mjs` pin the double gate so a future
+refactor cannot silently drop either condition.
+
+ES: El seam de inyección de fallos (`COPILOT_ROUTER_FS_INJECTION=1`) y el seam
+de fsync (`COPILOT_ROUTER_FSYNC=1`) en `model-router/persistence/atomic-write.mjs`
+están gateados tras **dos** condiciones: (1) la env flag explícita
+(`COPILOT_ROUTER_FS_INJECTION === "1"` o `COPILOT_ROUTER_FSYNC === "1"`), y
+(2) `NODE_ENV === "test"`. Ambas deben ser verdaderas para que el seam se
+active. En un runtime de producción `NODE_ENV` nunca es `"test"`, así que un
+usuario que ponga la env var por accidente en su shell no puede armar un fallo
+ni alterar la ruta de escritura. El script `npm test` fija `NODE_ENV=test`
+mediante `scripts/run-tests.mjs` (cross-platform, cero dependencias), de modo
+que las suites de test que dependen del seam siguen funcionando. Los guards a
+nivel de fuente en `model-router/test/atomic-write.test.mjs` fijan el doble gate
+para que un refactor futuro no pueda eliminar silenciosamente ninguna de las
+dos condiciones.
 
 ## 2. README figure gates / Gates de cifras del README
 
