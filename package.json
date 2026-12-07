@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "smoke": "node scripts/smoke.mjs",
     "check:readme": "node scripts/check-readme.mjs",
@@ -24,6 +25,8 @@
     "e2e:renderer": "node scripts/test-renderer-flows.mjs"
   },
   "devDependencies": {
-    "eslint": "^10.16.0"
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "typescript": "^7.0.2"
   }
 }

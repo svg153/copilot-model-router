@@ -49,10 +49,18 @@ export const LEVEL_META_FILE = ".meta";
 const UNDO_STACK_LIMIT = 10;
 export const LEGACY_LEVEL_ID = 0;
 
+/**
+ * @param {number} id - stack level id (LEGACY_LEVEL_ID maps to the flat backup dir).
+ * @returns {string}
+ */
 function levelDirFor(id) {
     return id === LEGACY_LEVEL_ID ? ROUTERS_BAK_DIR : join(ROUTERS_BAK_DIR, `${LEVEL_PREFIX}${id}`);
 }
 
+/**
+ * @param {string} dir
+ * @returns {Promise<import("../routing/types.mjs").RenameJournal | null>}
+ */
 async function readLevelMarker(dir) {
     try {
         const marker = JSON.parse(await readFile(join(dir, RENAME_MARKER), "utf8"));
@@ -62,6 +70,11 @@ async function readLevelMarker(dir) {
     }
 }
 
+/**
+ * @param {import("../routing/types.mjs").RouterFiles} a
+ * @param {import("../routing/types.mjs").RouterFiles} b
+ * @returns {boolean} true when both hold the same filename → content map.
+ */
 function sameFileSet(a, b) {
     const names = Object.keys(a);
     return names.length === Object.keys(b).length && names.every((name) => b[name] === a[name]);
@@ -77,6 +90,9 @@ function sameFileSet(a, b) {
  * top level when the push was skipped. A rename marker belongs to the mutation
  * that wrote it, so every snapshot clears the root mirror first: a stale marker
  * must never delete a file this snapshot did not create (issue #146).
+ *
+ * @param {string} [kind] - mutation being snapshotted (recorded in .meta).
+ * @returns {Promise<string | null>} the directory the next undo will restore, or null when nothing to record.
  */
 export async function snapshotRouters(kind = "save") {
     await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
@@ -112,7 +128,12 @@ export async function snapshotRouters(kind = "save") {
     return dir;
 }
 
-/** Mirror at the backup root: the marker of the level the next undo will restore. */
+/**
+ * Mirror at the backup root: the marker of the level the next undo will restore.
+ *
+ * @param {import("../routing/types.mjs").UndoLevel[]} levels - the stack, oldest first.
+ * @returns {Promise<void>}
+ */
 export async function writeRootMarkerMirror(levels) {
     const newest = levels[levels.length - 1];
     await unlink(join(ROUTERS_BAK_DIR, RENAME_MARKER)).catch(() => {});
@@ -124,6 +145,10 @@ export async function writeRootMarkerMirror(levels) {
     }
 }
 
+/**
+ * @param {import("../routing/types.mjs").UndoLevel} level
+ * @returns {Promise<void>}
+ */
 export async function dropLevel(level) {
     if (level.legacy) {
         for (const file of Object.keys(await readRouterFiles(ROUTERS_BAK_DIR))) {
@@ -142,6 +167,9 @@ export async function dropLevel(level) {
  * per-file swap against the backup, plus removal of the file a rename created.
  * The caller consumes the level afterwards, so a second undo walks the stack
  * instead of replaying the swap forward.
+ *
+ * @param {import("../routing/types.mjs").UndoLevel} level
+ * @returns {Promise<boolean>} whether anything on disk changed.
  */
 async function restoreLegacyLevel(level) {
     const backup = await readRouterFiles(level.dir);
@@ -149,6 +177,7 @@ async function restoreLegacyLevel(level) {
     for (const file of Object.keys(backup)) {
         const prevRaw = backup[file];
         const target = join(ROUTERS_DIR, file);
+        /** @type {string | null} */
         let curRaw = null;
         try {
             curRaw = await readFile(target, "utf8");
@@ -176,6 +205,9 @@ async function restoreLegacyLevel(level) {
  * Restores one stack level: the routers directory becomes a copy of the snapshot,
  * so files the mutation created disappear and files it changed come back. Returns
  * false when the directory already matched the level.
+ *
+ * @param {import("../routing/types.mjs").UndoLevel} level
+ * @returns {Promise<boolean>} whether anything on disk changed.
  */
 export async function restoreLevel(level) {
     if (level.legacy) return restoreLegacyLevel(level);

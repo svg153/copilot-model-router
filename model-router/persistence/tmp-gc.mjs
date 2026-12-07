@@ -62,7 +62,10 @@ function tmpMaxAgeMs() {
     return Math.max(configured, TMP_GC_MIN_AGE_MS);
 }
 
-/** Parses `${base}.${pid}.${tsBase36}.${seqBase36}.tmp` into { pid, ts } or null. */
+/** Parses `${base}.${pid}.${tsBase36}.${seqBase36}.tmp` into { pid, ts } or null.
+ * @param {string} name
+ * @returns {{ pid: number; ts: number } | null}
+ */
 function parseTmpName(name) {
     if (!name.endsWith(TMP_SUFFIX)) return null;
     const parts = name.slice(0, -TMP_SUFFIX.length).split(".");
@@ -86,6 +89,9 @@ function parseTmpName(name) {
  * uncounted. Call only while holding the routers lock. Defaults to ROUTERS_DIR;
  * the reconcile also runs it over dirname(ROUTING_FILE) to catch routing.json
  * temporaries stranded in ARTIFACT_DIR (#192).
+ *
+ * @param {string} [dir]
+ * @returns {Promise<{ removed: number }>}
  */
 export async function gcOrphanedTmpFiles(dir = ROUTERS_DIR) {
     let entries;
