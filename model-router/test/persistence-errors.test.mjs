@@ -272,7 +272,47 @@ test("writeAtomic sobre directorio inexistente: ENOENT limpio, sin fichero cread
 });
 
 // ---------------------------------------------------------------------------
-// 8) #198 backward-compat: the new errno option stays behind the env gate, so a
+// 8) #639: undoRouting's swap-back of the replaced file into routing.json.bak
+//    goes through writeAtomic (tmp + rename), so a failure mid-.bak-write — the
+//    commit rename of its tmp — leaves the previous backup byte-for-byte intact
+//    instead of a truncated file, and the on-disk state stays consistent: the
+//    live file was already restored, and the untouched backup makes the next
+//    undo a graceful 400 rather than a corrupt-backup error.
+// ---------------------------------------------------------------------------
+test("undoRouting con fallo a mitad del .bak: el backup previo sobrevive íntegro (#639)", async () => {
+    await seed(); // A on disk
+    await retryTransientFs(() => routing.saveRouting({ roles: { plan: { model: "custom/flash" } } })); // A→B, bak=A
+    const bakBefore = await retryTransientFs(() => readFile(routingBakFile, "utf8"));
+
+    // The atomic .bak write uses a unique tmp next to the target; fail its commit
+    // rename. Without the #639 fix (direct writeFile) no tmp/rename exists for
+    // the .bak, the arm never fires, and the assertions below fail.
+    const isBakTmp = (p) => typeof p === "string" && p.startsWith(routingBakFile) && p.endsWith(".tmp");
+    injectFsFailure("rename", isBakTmp, { code: "EACCES" });
+    await assert.rejects(() => routing.undoRouting(), (err) => {
+        assert.equal(err.code, "EACCES", "el errno del rename denegado llega al llamante");
+        return true;
+    });
+    clearInjectedFsFailure();
+
+    const bakAfter = await retryTransientFs(() => readFile(routingBakFile, "utf8"));
+    assert.equal(bakAfter, bakBefore, "el backup previo se preservó byte a byte");
+    assert.doesNotThrow(() => JSON.parse(bakAfter), "el backup sigue siendo JSON válido, no truncado");
+    assert.deepEqual(await tmpLeftovers(artifacts), [], "el finally retiró la tmp del .bak");
+
+    // Restore posterior consistente: el swap ya había restaurado A en el vivo y
+    // el backup intacto también es A, así que el siguiente undo es un 400
+    // controlado («ya está en esa versión»), nunca un backup dañado.
+    assert.equal(await routingModel(), "custom/plan", "el restore del swap había aterrizado antes del fallo");
+    await assert.rejects(() => routing.undoRouting(), (err) => {
+        assert.equal(err.constructor.name, "ClientError");
+        assert.match(err.message, /deshacer|ya está en esa versi/i);
+        return true;
+    });
+});
+
+// ---------------------------------------------------------------------------
+// 9) #198 backward-compat: the new errno option stays behind the env gate, so a
 //    real runtime cannot be poisoned by an armed ENOSPC.
 // ---------------------------------------------------------------------------
 test("sin la env de inyección, un ENOSPC armado es no-op (gate #198 intacto)", async () => {

@@ -347,8 +347,12 @@ export async function undoRouting() {
         throw new ClientError("No hay cambios que deshacer: el enrutado ya está en esa versión.");
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
     await writeAtomic(ROUTING_FILE, prevRaw);
+    // Issue #639: the swap-back of the replaced file into routing.json.bak goes
+    // through writeAtomic (tmp + rename) like every other persistence write, so
+    // a crash mid-copy leaves the previous backup byte-for-byte intact instead
+    // of a truncated file that would corrupt the next undo's restore.
     if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});
-    else await writeFile(ROUTING_BAK_FILE, curRaw, "utf8");
+    else await writeAtomic(ROUTING_BAK_FILE, curRaw);
     return loadRouting();
 }
 
