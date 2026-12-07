@@ -188,15 +188,35 @@ test("el rename no deja coexistencia: el nombre nuevo aparece al desaparecer el 
     await routing.saveRouter(routerDoc("alfa"));
     const prevRaw = await readFile(routerFile("alfa"), "utf8");
     await routing.saveRouter(routerDoc("beta"), { originalName: "alfa" });
-    // Estado final: beta con el contenido nuevo, alfa fuera, journal consumido.
-    assert.deepEqual(await jsonFiles(), ["beta.json"]);
-    assert.deepEqual(await journals(), []);
+    // Comprobaciones de comportamiento observable (no fuente): el swap del rename
+    // deja el estado correcto sin leer rename-journal.mjs (#600).
+    assert.deepEqual(await jsonFiles(), ["beta.json"], "solo el nombre nuevo queda en disco");
+    assert.equal(await exists(routerFile("alfa")), false, "el nombre viejo desapareció: sin coexistencia");
+    assert.deepEqual(await journals(), [], "el journal se consumió tras el rename");
     const betaRaw = await readFile(routerFile("beta"), "utf8");
     assert.notEqual(betaRaw, prevRaw, "el rename mueve el contenido nuevo, no el viejo");
-    // El swap se hizo por la ruta vieja (writeAtomic(alfa)+rename(alfa→beta)): la
-    // secuencia "crear beta, luego borrar alfa" ya no existe en el código (#167).
-    const src = await readFile(new URL("../persistence/rename-journal.mjs", import.meta.url), "utf8");
-    assert.match(src, /await writeAtomic\(fromFile, json\);\s*\n\s*await fsRename\(fromFile, toFile\);/);
+    const betaDoc = JSON.parse(betaRaw);
+    assert.equal(betaDoc.name, "beta", "el destino contiene la identidad nueva, no la vieja");
+    // La API pública refleja el rename: alfa fuera, beta dentro.
+    const names = (await routing.loadRouters()).map((r) => r.name);
+    assert.deepEqual(names, ["beta"]);
+});
+
+test("rename sobre un destino pre-existente: el swap lo sobrescribe atómicamente", async () => {
+    await reset();
+    await routing.saveRouter(routerDoc("alfa"));
+    // Un destino pre-existente con contenido distinto (placeholder "stale").
+    const staleRaw = `${JSON.stringify(routerDoc("beta", { displayName: "stale" }), null, 2)}\n`;
+    await writeFile(routerFile("beta"), staleRaw, "utf8");
+    await routing.saveRouter(routerDoc("beta"), { originalName: "alfa" });
+    // El rename sobrescribe el destino pre-existente con el contenido nuevo.
+    assert.deepEqual(await jsonFiles(), ["beta.json"], "destino sobrescrito, origen retirado");
+    assert.deepEqual(await journals(), [], "journal consumido");
+    const betaDoc = JSON.parse(await readFile(routerFile("beta"), "utf8"));
+    assert.notEqual(betaDoc.displayName, "stale", "el contenido pre-existente fue sobrescrito");
+    assert.equal(betaDoc.name, "beta");
+    const names = (await routing.loadRouters()).map((r) => r.name);
+    assert.deepEqual(names, ["beta"], "sin duplicado alfa/beta tras sobrescribir");
 });
 
 test("rename interrumpido entre staging y move: recovery completa el swap", async () => {
