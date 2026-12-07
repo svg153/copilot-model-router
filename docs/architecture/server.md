@@ -216,6 +216,14 @@ write with **412** (optimistic concurrency, issue #182). Every 412 reply carries
   mutex is still an in-process promise chain, so cross-process detection here
   remains **best-effort**.
 
+`POST /routers/apply` also serializes (issue #637): its routing.json
+read-modify-write runs inside the same `withRoutingLock` cross-process lock as
+`POST /routing`, re-reading the file after the lock is held and merging the
+router patch on top (last-write-wins within the lock), so a concurrent save can
+never silently lose the applied write. Apply never answers **412** — its
+contract is to apply the patch; a lock timeout surfaces as the curated
+`ClientError` 400 like every other writer.
+
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
 conflict to the user (the canvas shows "Conflict: another window saved first." /
@@ -239,6 +247,15 @@ Toda respuesta 412 lleva `Cache-Control: no-store`.
   routers: <lista actual>, revision: <huella actual> }`. El mutex de routers
   sigue siendo una cadena de promesas intra-proceso, así que la detección entre
   procesos aquí continúa siendo **de mejor esfuerzo**.
+
+`POST /routers/apply` también serializa (issue #637): su
+leer-modificar-escribir de routing.json se ejecuta dentro del mismo lock
+entre procesos `withRoutingLock` que `POST /routing`, relee el fichero tras
+tomar el lock y aplica encima el parche del router (last-write-wins dentro del
+lock), así un guardado concurrente nunca pierde en silencio la escritura
+aplicada. Apply nunca responde **412** — su contrato es aplicar el parche; un
+timeout del lock se presenta como el `ClientError` 400 curado, igual que
+cualquier otro writer.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

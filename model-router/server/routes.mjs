@@ -174,7 +174,16 @@ export function createRequestHandler(ctx) {
                     }
                     const catalog = await fetchCatalog({ refresh: true });
                     const { patch, unresolved, matched } = applyRouterPatch(router, catalog?.providers ?? catalog);
-                    const routing = await saveRouting(patch);
+                    // Issue #637 / #523: apply writes routing.json under the same
+                    // cross-process lock as POST /routing, with the read-modify-write
+                    // inside the critical section: saveRouting re-reads routing.json
+                    // once the lock is held and merges the patch on top
+                    // (last-write-wins within the lock), so a concurrent save can no
+                    // longer lose this write silently. The apply contract is
+                    // unchanged — it applies the patch and never answers 412 for
+                    // conflicts; a lock timeout surfaces as the curated ClientError
+                    // 400 like every other writer.
+                    const routing = await withRoutingLock(() => saveRouting(patch));
                     const revision = await routingRevision();
                     // Issue #120: routing.json already changed, so a subagent-settings
                     // or broadcast failure degrades to a 200 carrying the new revision.
