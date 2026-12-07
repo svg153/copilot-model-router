@@ -15,6 +15,7 @@
  * concurrent callers receive the same result. After the promise settles
  * (success or error), the slot is cleared so the next call starts fresh.
  *
+ * @template T
  * @param {(...args: any[]) => Promise<T>} fn — async function to coalesce.
  * @returns {(...args: any[]) => Promise<T>} wrapped function with
  *     single-flight semantics.
