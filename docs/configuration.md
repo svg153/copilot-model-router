@@ -164,13 +164,13 @@ All environment variables the runtime reads are declared in a single schema in
 `model-router/routing/env.mjs` (issue #495) — it is the only module that touches
 `process.env`. Each variable has an explicit default; when a **critical** variable
 is missing, a warning is printed on stdout once per process. The table also lists
-variables used by the build scripts (such as `MODEL_ROUTER_DATA_OUT`).
+variables used by the scripts (such as `MODEL_ROUTER_DATA_OUT` and `E2E_TIMEOUT_MS`).
 
 Todas las variables de entorno que lee el runtime están declaradas en un único
 schema en `model-router/routing/env.mjs` (issue #495): es el único módulo que toca
 `process.env`. Cada variable tiene un default explícito; cuando falta una variable
 **crítica**, se imprime un aviso en stdout una vez por proceso. La tabla incluye
-además las variables usadas por los scripts de build (como `MODEL_ROUTER_DATA_OUT`).
+además las variables usadas por los scripts (como `MODEL_ROUTER_DATA_OUT` y `E2E_TIMEOUT_MS`).
 
 | Variable | Default | Purpose / Propósito |
 | --- | --- | --- |
@@ -184,3 +184,4 @@ además las variables usadas por los scripts de build (como `MODEL_ROUTER_DATA_O
 | `COPILOT_ROUTER_TMP_GC_MS` | `"120000"` | Orphaned-tmp GC threshold in ms (clamped to a 1 s floor). / Umbral del GC de tmp huérfanos en ms (con piso de 1 s). |
 | `NODE_ENV` | *(empty)* | `"test"` is the second gate of the test-only seams. / `"test"` es el segundo candado de los seams de test. |
 | `MODEL_ROUTER_DATA_OUT` | `model-router/data/models-enriched.json` | Output path for the `build-data` script: where the enriched models JSON is written/read (read at `scripts/build-data/context.mjs:29`, constrained to stay inside the repo root at `scripts/build-data.mjs:47`). Use it in tests/e2e to separate the data dir from the real runtime. / Ruta de salida del script `build-data`: dónde se escribe/lee el JSON de modelos enriquecidos (lectura en `scripts/build-data/context.mjs:29`, restringida a la raíz del repo en `scripts/build-data.mjs:47`). Úsala en tests/e2e para separar el data dir del runtime real. |
+| `E2E_TIMEOUT_MS` | `480000` | Wall-clock budget (ms) for `npm run e2e` (default 8 min, issue #584, read in `scripts/e2e.mjs`): on exceed, the run aborts with exit 1 instead of burning the CI job timeout. Invalid values (non-numeric or ≤ 0) fall back to the default with a warning. / Presupuesto de tiempo real (ms) para `npm run e2e` (default 8 min, issue #584, lectura en `scripts/e2e.mjs`): al superarlo, la corrida aborta con exit 1 en vez de consumir el timeout del job de CI. Los valores inválidos (no numéricos o ≤ 0) vuelven al default con un aviso. |
