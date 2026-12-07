@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { after, describe, beforeEach } from "node:test";
+import test, { after, afterEach, describe, beforeEach } from "node:test";
 
 import { removeTempDir } from "./suite-helpers.mjs";
 
@@ -120,6 +120,21 @@ async function captureWarnings(fn) {
 
 describe("pin healing via saveRouting", () => {
     beforeEach(() => setDefaultCatalogLoader(async () => CATALOG));
+
+    // #485: the catalog loader (routing/defaults.mjs) and the invalid-pin
+    // warning dedup set (routing-persistence.mjs) are module-level globals
+    // shared across every test in this process. Without a per-test teardown,
+    // state leaks between tests: a loader left armed by one test, or a
+    // warning already recorded in the dedup set, changes what the next test
+    // observes. On Node 26 under --experimental-test-coverage this surfaces as
+    // an intermittent pin-healing failure that contaminates the coverage run.
+    // Resetting both after every test makes each case fully independent of
+    // ordering, so the suite is deterministic instead of relying on the
+    // loader happening to be re-armed by beforeEach alone.
+    afterEach(() => {
+        setDefaultCatalogLoader(null);
+        resetInvalidPinWarnings();
+    });
 
     after(async () => {
         setDefaultCatalogLoader(null);
