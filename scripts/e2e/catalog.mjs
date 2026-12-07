@@ -18,7 +18,7 @@ export async function run(ctx) {
     // that provider's models and no one else's. This flow pins that partition over
     // HTTP against a two-provider stub.
     report(
-        "10/11 GET /catalog se puede filtrar por proveedor sin fugas entre proveedores",
+        "10/15 GET /catalog se puede filtrar por proveedor sin fugas entre proveedores",
         await check("flow 10", async () => {
             const out = await get("catalog");
             assert.equal(out.res.status, 200, `GET /catalog: ${out.res.status}`);

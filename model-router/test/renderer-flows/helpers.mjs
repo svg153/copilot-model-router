@@ -10,9 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { closeServer, removeTempDir } from "../suite-helpers.mjs";
-import { CLIENT_ROUTERS } from "../../renderer/client-routers.mjs";
-import { CLIENT_CORE } from "../../renderer/client-core.mjs";
-import { CLIENT_ACTIONS } from "../../renderer/client-actions.mjs";
+// Issue #500: imported through the domain barrels instead of individual
+// client-*.mjs modules (same constants, smaller import graph).
+import { CLIENT_ROUTERS, CLIENT_ACTIONS } from "../../renderer/routing-view.mjs";
+import { CLIENT_CORE } from "../../renderer/catalog-view.mjs";
 
 export const stubCatalog = {
     providers: [

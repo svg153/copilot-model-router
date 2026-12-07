@@ -1,0 +1,199 @@
+# Server / Servidor
+
+> Bilingual reference (ES/EN) — server entry point, modules, contract, and troubleshooting.
+> Referencia bilingüe (ES/EN) — punto de entrada del servidor, módulos, contrato y solución de problemas.
+
+Part of [`docs/architecture.md`](../architecture.md).
+
+---
+
+## `model-router/server.mjs` — entry point / punto de entrada
+
+- Mints the per-instance secret: `randomBytes(16).toString("hex")` and stores it
+  in the live registry `entry = { server, url, clients, token, heartbeats,
+  boundPort }`. It reaches the canvas only through the rendered HTML
+  (`BOOT.routerToken`).
+- Arms the anti slow-client limits: `server.requestTimeout = 0` (idle-only
+  semantics live in `routes.mjs`), `headersTimeout` (60 s) and `keepAliveTimeout`
+  (5 s); all overridable through `startServer(deps)` for tests.
+- Runs the startup `reconcile()` hook (rename recovery) before the first routers
+  read is served; a failing reconcile is logged machine-locally, never fatal.
+- Installs the top-level `createServer((req, res) => handle(req, res).catch(...))`
+  that turns any escaping rejection into a sanitized generic **500**.
+- Re-exports the log sanitizers (`debugStacksEnabled`, `formatErrorForLog`,
+  `redactToken`, `scrubPaths`) so existing consumers keep importing them here.
+
+- Cuña el secreto por instancia: `randomBytes(16).toString("hex")` y lo guarda en
+  el registro vivo `entry = { server, url, clients, token, heartbeats,
+  boundPort }`. Solo llega al canvas a través del HTML renderizado
+  (`BOOT.routerToken`).
+- Arma los límites anti *slow-client*: `server.requestTimeout = 0` (la semántica
+  de solo-inactividad vive en `routes.mjs`), `headersTimeout` (60 s) y
+  `keepAliveTimeout` (5 s); todos anulables vía `startServer(deps)` para pruebas.
+- Ejecuta el gancho de arranque `reconcile()` (recuperación de renombrados) antes
+  de servir la primera lectura de routers; un reconcile que falla se registra en
+  el log local, nunca es fatal.
+- Instala el `createServer((req, res) => handle(req, res).catch(...))` de nivel
+  superior que convierte cualquier rechazo que escape en un **500** genérico
+  sanado.
+- Reexporta los saneadores de log (`debugStacksEnabled`, `formatErrorForLog`,
+  `redactToken`, `scrubPaths`) para que los consumidores existentes sigan
+  importándolos desde aquí.
+
+### `model-router/server/http.mjs` — HTTP + error-sanitization primitives
+
+- `sendJson(res, status, payload)` — always sends `Cache-Control: no-store`.
+- `tokenMatches(candidate, expected)` — constant-time compare via SHA-256 hashing.
+- `readBody(req)` — caps the body at `MAX_BODY_BYTES` (256 KiB), throws a
+  `ClientError` on oversize or invalid JSON.
+- Error sanitization: `GENERIC_INTERNAL_ERROR`, `REQUEST_TIMEOUT_ERROR`, the
+  `REQUEST_TIMED_OUT` symbol, `debugStacksEnabled`, `scrubPaths`, `redactToken`,
+  `formatErrorForLog`.
+- Imports only `node:*` and `ClientError` from `../routing.mjs`; it depends on no
+  other `server/*` module, which is what keeps the layer cycle-free.
+
+- `sendJson(res, status, payload)` — siempre envía `Cache-Control: no-store`.
+- `tokenMatches(candidate, expected)` — comparación en tiempo constante tras un
+  hash SHA-256.
+- `readBody(req)` — limita el cuerpo a `MAX_BODY_BYTES` (256 KiB) y lanza un
+  `ClientError` si es demasiado grande o JSON inválido.
+- Saneo de errores: `GENERIC_INTERNAL_ERROR`, `REQUEST_TIMEOUT_ERROR`, el símbolo
+  `REQUEST_TIMED_OUT`, `debugStacksEnabled`, `scrubPaths`, `redactToken`,
+  `formatErrorForLog`.
+- Solo importa `node:*` y `ClientError` desde `../routing.mjs`; no depende de
+  ningún otro módulo de `server/*`, y eso es lo que mantiene el estrato libre de
+  ciclos.
+
+### `model-router/server/sse.mjs` — Server-Sent Events
+
+- `broadcastRouting(entry, routing, revision, routersUndos)` — writes an
+  `event: routing` frame to every live client; a write that throws drops just the
+  dead socket and keeps pushing to the rest.
+- `connect(entry, req, res, opts)` — the `GET /events` handler: token gate
+  (**403** if the `Authorization: Bearer` header is missing/invalid, #467), slot
+  admission (**503** once the 4 connections are used), then opens the
+  `text/event-stream` with a `retry:` hint and a periodic `: ping` heartbeat.
+- Defaults: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
+  `SSE_RETRY_MS = 3000`.
+- Imports only `./http.mjs` (never routes or persistence), so there is no cycle.
+
+- `broadcastRouting(entry, routing, revision, routersUndos)` — escribe un frame
+  `event: routing` a cada cliente vivo; un write que lanza elimina solo el socket
+  muerto y sigue difundiendo al resto.
+- `connect(entry, req, res, opts)` — el manejador de `GET /events`: guardián
+  de token (**403** si falta el header `Authorization: Bearer` o es inválido, #467),
+  admisión por plazas
+  (**503** una vez usadas las 4 conexiones) y luego abre el
+  `text/event-stream` con una pista `retry:` y un heartbeat `: ping` periódico.
+- Valores por defecto: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
+  `SSE_RETRY_MS = 3000`.
+- Solo importa `./http.mjs` (nunca routes ni persistence), así no hay ciclo.
+
+### `model-router/server/persistence.mjs` — post-persistence orchestration
+
+- `createPersistence(ctx)` returns the degradation helpers used by routes after a
+  successful write. Once `routing.json` is on disk, a failure in a follow-up step
+  must not answer 500, so these degrade to a 200 that still carries the fresh
+  revision.
+- `notifyAfterPersist({ endpoint, routing, revision })` — runs
+  `applySubagentSettings` and the SSE broadcast, isolating each; a throw becomes a
+  recorded degradation plus a stable `warningCode` and a bilingual-safe warning
+  (the code drives translation; the Spanish text is the fallback).
+- `broadcastRoutersDepth(undos)` — pushes a routing frame carrying the routers
+  undo-stack depth so other tabs keep their "Deshacer disponible: N" chip in sync
+  (issue #181).
+- `withDegraded(diag)` — merges the runtime degraded events (bounded to the last
+  `DEGRADED_MAX = 25`, sanitized to step + endpoint) into catalog diagnostics.
+- Reads routing state and calls the SSE broadcast, but never the HTTP layer, so it
+  also stays cycle-free.
+
+- `createPersistence(ctx)` devuelve los ayudantes de degradación que usan las
+  rutas tras una escritura correcta. Una vez `routing.json` está en disco, un
+  fallo en un paso posterior no debe responder 500, así que degradan a un 200 que
+  sigue llevando la revisión nueva.
+- `notifyAfterPersist({ endpoint, routing, revision })` — ejecuta
+  `applySubagentSettings` y la difusión SSE, aislándolos; un lanzamiento se
+  convierte en una degradación registrada más un `warningCode` estable y un aviso
+  bilingüe (el código dirige la traducción; el texto en español es el respaldo).
+- `broadcastRoutersDepth(undos)` — empuja un frame de enrutado con la profundidad
+  de la pila de deshacer de routers para que otras pestañas mantengan su chip
+  «Deshacer disponible: N» sincronizado (issue #181).
+- `withDegraded(diag)` — fusiona los eventos de degradación en tiempo de ejecución
+  (limitados a los últimos `DEGRADED_MAX = 25`, saneados a paso + endpoint) en los
+  diagnósticos del catálogo.
+- Lee el estado de enrutado y llama a la difusión SSE, pero nunca a la capa HTTP,
+  por lo que también se mantiene libre de ciclos.
+
+### `model-router/server/routes.mjs` — HTTP handlers / despachador de rutas
+
+- `createRequestHandler(ctx)` returns the async `handle(req, res)` that dispatches
+  every GET/POST to its response and delegates `GET /events` to `sse.mjs`.
+- Enforces the transport guards up front: Host allow-list (403), POST token guard
+  (403), and the idle request timer (408, SSE exempt).
+- Receives all live state and injected dependencies through one context object
+  built by `server.mjs`, so the same handler runs in tests without the Copilot SDK
+  runtime.
+
+- `createRequestHandler(ctx)` devuelve el `handle(req, res)` asincrónico que
+  despacha cada GET/POST a su respuesta y delega `GET /events` a `sse.mjs`.
+- Aplica las guardas de transporte al principio: lista permitida de `Host` (403),
+  guardián de token en POST (403) y el temporizador de inactividad por petición
+  (408, SSE exento).
+- Recibe todo el estado vivo y las dependencias inyectadas mediante un único
+  objeto de contexto construido por `server.mjs`, de modo que el mismo manejador
+  corre en pruebas sin el runtime del SDK de Copilot.
+
+---
+
+## Server contract / Contrato del servidor
+
+Every response is served on loopback with **no CORS** and `Cache-Control:
+no-store` on all dynamic GET/SSE/HTML/JSON-error replies. The single deliberate
+exception is `/vendor/*` (immutable static three.js, no sensitive data), cached 24 h.
+
+Toda respuesta se sirve por loopback **sin CORS** y con `Cache-Control: no-store`
+en todas las respuestas dinámicas GET/SSE/HTML/error JSON. La única excepción
+deliberada es `/vendor/*` (three.js estático inmutable, sin datos sensibles),
+cacheable 24 h.
+
+Guards evaluated in order at the top of `handle` (`server/routes.mjs`):
+
+| Guard | Condition | Reply |
+| --- | --- | --- |
+| Host allow-list | `Host` ≠ `127.0.0.1:<boundPort>` | `403 { error: "unexpected Host" }` |
+| POST token | missing/invalid `X-Router-Token` | `403 { error: "missing or invalid X-Router-Token" }` |
+| Idle timeout | no bytes for 30 s (SSE exempt) | `408 { error: REQUEST_TIMEOUT_ERROR }` |
+
+Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
+
+| Method | Path | Success | Notable errors |
+| --- | --- | --- | --- |
+| GET | `/`, `/index.html` | `200` HTML (embeds `BOOT.routerToken`) | `500` generic |
+| GET | `/routing` | `200 { routing, revision }` | `500` generic |
+| GET | `/defaults` | `200 { routing }` | `500` generic |
+| GET | `/catalog` | `200 { catalog, diagnostics }` | `500` generic |
+| GET | `/data` | `200` benchmarks | `500` generic |
+| GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
+| GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
+| GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
+| POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` conflict, `400` `ClientError`, `500` generic |
+| POST | `/routers/save`, `/routers/delete`, `/routers/undo`, `/routers/apply` | `200` result | `412` conflict, `400` `ClientError`, `500` generic; unknown `/routers/*` → `404` |
+| — | any other path | — | `404 { error: "not found" }` |
+
+Error contract (issues #108/#116/#120): only curated `ClientError` messages reach
+the canvas (validation → 400, revision conflict → 412 with `conflict: true` and
+the current state). An unexpected failure replies with a generic 500 and the
+detail goes only to the machine-local extension log. Once `routing.json` is
+already written, a failure in a *post-persist* step (subagent-settings push or
+SSE broadcast) degrades to a **200 carrying the fresh revision** plus a `warning`
+and a stable `warningCode`, recorded in the diagnostics.
+
+Contrato de errores (issues #108/#116/#120): al canvas solo llegan los mensajes
+`ClientError` curados (validación → 400, conflicto de revisión → 412 con
+`conflict: true` y el estado actual). Un fallo inesperado responde un 500 genérico
+y el detalle va solo al log local de la extensión. Una vez `routing.json` ya está
+escrito, un fallo en un paso *post-persistencia* (empuje de ajustes de subagente o
+difusión SSE) degrada a un **200 con la revisión nueva** más un `warning` y un
+`warningCode` estable, registrado en los diagnósticos.
+
+See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).

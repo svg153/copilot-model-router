@@ -8,6 +8,85 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.164] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.163...v1.0.164).
+
+## [1.0.163] - 2026-12-07
+
+- refactor(scripts): unified structured parser for release notes and changelog ([#552](https://github.com/svg153/copilot-model-router/pull/552))
+- feat(ci): server startup performance gate (#544) ([#553](https://github.com/svg153/copilot-model-router/pull/553))
+
+## [1.0.162] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.161...v1.0.162).
+
+## [1.0.161] - 2026-12-07
+
+- docs: mention cleanup-task-branches.mjs in repo-hygiene README rows (ES/EN) ([#545](https://github.com/svg153/copilot-model-router/pull/545))
+- test(release-integrity): guard lock-sync against missing root packages entry ([#546](https://github.com/svg153/copilot-model-router/pull/546))
+- fix(routing-lock): never unlink a lock release() cannot attribute (TOCTOU) ([#547](https://github.com/svg153/copilot-model-router/pull/547))
+- fix(server): update 412 conflict message after reliable cross-process detection ([#548](https://github.com/svg153/copilot-model-router/pull/548))
+- feat: squash-aware detection for obsolete task/* branches (#536) ([#549](https://github.com/svg153/copilot-model-router/pull/549))
+- ci: add npm audit --audit-level=high supply-chain gate ([#551](https://github.com/svg153/copilot-model-router/pull/551))
+- test(renderer): static XSS-sink guard beyond dot notation ([#550](https://github.com/svg153/copilot-model-router/pull/550))
+
+## [1.0.160] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.159...v1.0.160).
+
+## [1.0.159] - 2026-12-07
+
+- ci: run release-integrity tests in the unit test suite ([#525](https://github.com/svg153/copilot-model-router/pull/525))
+- ESLint: ban innerHTML/outerHTML/insertAdjacentHTML in the renderer (regression guard) ([#527](https://github.com/svg153/copilot-model-router/pull/527))
+- fix(release): keep package-lock.json version in sync with package.json ([#528](https://github.com/svg153/copilot-model-router/pull/528))
+- feat: cleanup script for obsolete task/* branches and worktrees (#518) ([#531](https://github.com/svg153/copilot-model-router/pull/531))
+- Add cross-process file lock for routing.json ([#534](https://github.com/svg153/copilot-model-router/pull/534))
+
+## [1.0.158] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.157...v1.0.158).
+
+## [1.0.157] - 2026-12-07
+
+- test: add npm run test:isolated (one process per test file) ([#532](https://github.com/svg153/copilot-model-router/pull/532))
+- Expand checkJs typecheck scope to model-router/server/ ([#533](https://github.com/svg153/copilot-model-router/pull/533))
+
+## [1.0.156] - 2026-12-07
+
+- docs: sync README ES/EN doc tables post round 13 ([#529](https://github.com/svg153/copilot-model-router/pull/529))
+- Vendor: pin SHA-256 checksums for committed three.js binaries ([#526](https://github.com/svg153/copilot-model-router/pull/526))
+- test(e2e): cover #516 audit gaps — failed-apply undo, empty-catalog pins, invalid bodies, sanitized 500 ([#530](https://github.com/svg153/copilot-model-router/pull/530))
+- test: structural (non-cosmetic) renderer test + documented regen ritual (#524) ([#535](https://github.com/svg153/copilot-model-router/pull/535))
+
+## [1.0.155] - 2026-12-07
+
+- feat: JSDoc @typedef + checkJs for routing/ and persistence/ ([#513](https://github.com/svg153/copilot-model-router/pull/513))
+
+## [1.0.154] - 2026-12-07
+
+- feat: centralizar variables de entorno (Closes #495) ([#507](https://github.com/svg153/copilot-model-router/pull/507))
+- docs: document new Function() pattern (Closes #497) ([#502](https://github.com/svg153/copilot-model-router/pull/502))
+- ci: sleep between retries (Closes #496) ([#503](https://github.com/svg153/copilot-model-router/pull/503))
+- docs: split architecture.md into thematic files (Closes #498) ([#504](https://github.com/svg153/copilot-model-router/pull/504))
+- refactor: consolidate renderer client-* modules (Closes #500) ([#509](https://github.com/svg153/copilot-model-router/pull/509))
+- test: add SDK contract tests ([#510](https://github.com/svg153/copilot-model-router/pull/510))
+
+## [1.0.153] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.151...v1.0.153).
+
+## [1.0.152] - 2026-12-07
+
+- refactor: dividir styles.mjs y client-scene.mjs con split verbatim (#476, #480)
+- fix: undo/apply-router error handling y race condition 500-post-persist (#481)
+- security: CSP fail-closed, remove unsafe-inline fallback (#484)
+- security: mover token SSE del query param al header Authorization (#477)
+- test: golden masters para catalog filter, no-CORS enforcement, ClientError propagation (#482, #483, #485)
+- refactor: rename styles-constants-2 a styles-modals (#486)
+- docs: architecture.md refresh post-split (#487)
+- ci: endurecer puerta de cobertura y fijar NODE_ENV=test (#479, #488)
+- fix: lint errors y aislamiento de tests (#491, #493)
 ## [1.0.151] - 2026-12-07
 
 - No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.150...v1.0.151).

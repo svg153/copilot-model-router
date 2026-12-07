@@ -31,6 +31,16 @@
 //   11. A per-agent model pin (routing.subagents.agents.<type>.model) saved over
 //      HTTP is persisted to disk, handed to the applySubagentSettings hook, and
 //      projected onto the SubagentSettings wire shape the SDK consumes (issue #335).
+//   12. Undo after a FAILED apply: a rejected /routers/apply (400) leaves the undo
+//      stack untouched — the next undo still restores the pre-save state.
+//   13. Pins with an EMPTY catalog: pin validation is a strict no-op without a
+//      catalog, so the save is accepted and every pin is kept verbatim.
+//   14. Invalid request bodies over HTTP: malformed JSON and an unsafe router name
+//      answer curated 400s; an oversized body fails safely (no 500, no write,
+//      server still answering).
+//   15. A sanitized 500: a throwaway server whose catalog dependency throws answers
+//      GET /catalog with the generic #108 body only, logs the detail on the
+//      machine-local channel, and survives the failure.
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -44,6 +54,7 @@
 //   scripts/e2e/persistence.mjs flow 8   (pins survive a server restart)
 //   scripts/e2e/catalog.mjs     flow 10  (provider partition of GET /catalog)
 //   scripts/e2e/subagent.mjs    flow 11  (per-agent pin persisted + projected)
+//   scripts/e2e/gaps.mjs        flows 12-15 (coverage gaps found by the #516 audit)
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
 // secrets are logged: the per-instance token is only ever printed masked. The
@@ -130,6 +141,9 @@ const { run: runCanvas } = await import(e2eUrl("canvas.mjs"));
 const { run: runPersistence } = await import(e2eUrl("persistence.mjs"));
 const { run: runCatalog } = await import(e2eUrl("catalog.mjs"));
 const { run: runSubagent } = await import(e2eUrl("subagent.mjs"));
+// Issue #516: coverage-gap domain, runs last — it temporarily swaps the
+// process-wide catalog loader (flow 13) and boots a second server (flow 15).
+const { run: runGaps } = await import(e2eUrl("gaps.mjs"));
 
 await runBasics(ctx);
 await runRouters(ctx);
@@ -140,6 +154,7 @@ const restartEntry = await runPersistence(ctx);
 await runFlow9(ctx);
 await runCatalog(ctx);
 await runSubagent(ctx);
+await runGaps(ctx);
 
 // ---- teardown ---------------------------------------------------------------
 // Best-effort (issue #143): a Windows EBUSY on the temp home used to reject here
@@ -154,7 +169,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 11;
+const total = 15;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

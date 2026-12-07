@@ -15,6 +15,10 @@ const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
  *
  * Used for canvas patches, where a partial entry (say just `model`) must keep
  * the fields it does not mention.
+ *
+ * @param {import("./types.mjs").SubagentPin} current
+ * @param {Record<string, any> | null | undefined} patch - a null field unsets it.
+ * @returns {import("./types.mjs").SubagentPin}
  */
 function mergeAgentEntry(current, patch) {
     const merged = { ...current };
@@ -34,6 +38,11 @@ function mergeAgentEntry(current, patch) {
  * `replaceAgentEntries` is for merging a *persisted* file over the defaults: an
  * agent the file mentions wins wholesale, so unsetting a field there is not
  * silently refilled by the default for that same agent.
+ *
+ * @param {import("./types.mjs").RoutingConfig} base - the config being patched.
+ * @param {Partial<import("./types.mjs").RoutingConfig> | null | undefined} patch
+ * @param {{ replaceAgentEntries?: boolean }} [opts]
+ * @returns {import("./types.mjs").RoutingConfig} the merged config (a new object; `base` is untouched).
  */
 export function mergeRouting(base, patch, { replaceAgentEntries = false } = {}) {
     if (!patch || typeof patch !== "object") return base;
@@ -98,17 +107,22 @@ export function mergeRouting(base, patch, { replaceAgentEntries = false } = {}) 
 /**
  * Projects the routing config onto the SubagentSettings wire shape.
  * `contextTier: "inherit"` is dropped when absent so the runtime default applies.
+ *
+ * @param {import("./types.mjs").RoutingConfig} routing
+ * @returns {import("./types.mjs").SubagentSettings}
  */
 export function toSubagentSettings(routing) {
+    /** @type {Record<string, import("./types.mjs").SubagentWireEntry>} */
     const agents = {};
     for (const [type, entry] of Object.entries(routing.subagents?.agents ?? {})) {
         if (!entry?.model) continue;
-        const wire = { model: entry.model };
+        const wire = /** @type {import("./types.mjs").SubagentWireEntry} */ ({ model: entry.model });
         if (entry.effortLevel) wire.effortLevel = entry.effortLevel;
         if (entry.contextTier) wire.contextTier = entry.contextTier;
         if (entry.modelPolicy) wire.modelPolicy = entry.modelPolicy;
         agents[type] = wire;
     }
+    /** @type {import("./types.mjs").SubagentSettings} */
     const settings = { agents };
     if (Array.isArray(routing.subagents?.disabledSubagents)) {
         settings.disabledSubagents = routing.subagents.disabledSubagents;

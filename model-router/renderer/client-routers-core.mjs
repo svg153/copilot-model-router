@@ -3,6 +3,11 @@
 // the apply / delete / undo / refresh operations that talk to the
 // loopback server.  client-routers.mjs re-joins this fragment with its
 // list header and editor UI so CLIENT_ROUTERS stays byte-identical.
+//
+// Issue #522: the no-innerHTML discipline used throughout this module (and the
+// rest of the renderer) is enforced by the `no-restricted-syntax` rule for
+// model-router/renderer/** in eslint.config.mjs; see also
+// model-router/test/renderer-no-innerhtml.test.mjs.
 export const CLIENT_ROUTERS_CORE = String.raw`function setRoutersStatus(text, tone) {
   var node = document.getElementById("routersStatus");
   if (!node) return;

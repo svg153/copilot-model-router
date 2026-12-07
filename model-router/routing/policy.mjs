@@ -9,6 +9,9 @@ import { expensiveModelIds } from "./catalog.mjs";
  * routes with `when` criteria, so the agent picks by task shape instead of by
  * habit. Routing only takes effect where a model is chosen — delegation
  * boundaries — and the block says so, so nobody expects mid-turn rerouting.
+ *
+ * @param {import("./types.mjs").RouterDoc | null | undefined} active
+ * @returns {string[]}
  */
 function activeRouterLines(active) {
     if (!active || typeof active !== "object" || !Array.isArray(active.routes) || !active.routes.length) return [];
@@ -37,7 +40,13 @@ function activeRouterLines(active) {
     return lines;
 }
 
-/** Human-readable policy injected into the session so the agent routes deliberately. */
+/**
+ * Human-readable policy injected into the session so the agent routes deliberately.
+ *
+ * @param {import("./types.mjs").RoutingConfig} routing
+ * @param {import("./types.mjs").CatalogProvider[]} [catalog]
+ * @returns {string}
+ */
 export function policyProse(routing, catalog = []) {
     // A non-empty fallback array is a permission to the agent, not an automatic
     // retry the runtime performs; render it as such so prose and config agree.

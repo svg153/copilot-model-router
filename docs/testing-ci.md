@@ -15,6 +15,14 @@ The routing regression tests run with `npm test`, which delegates to
 see `package.json`). The wrapper `scripts/run-tests.mjs` sets `NODE_ENV=test`
 before spawning the test process — required by the double-gated fs-injection
 and fsync seams (issue #462, section 1b below).
+The isolation check runs with `npm run test:isolated`
+(`scripts/run-tests-isolated.mjs`, issue #519): it walks the same
+`model-router/test/` tree and runs every `*.test.mjs` file in its own Node
+process (`node --test <file>` with `NODE_ENV=test`, sequentially), failing
+with a per-file summary if any file does not pass on its own — catching
+cross-test pollution (shared globals, ENV mutation, execution-order
+dependence) that a single shared-process run can hide. It is an on-demand
+diagnostic, not a CI gate; `--fail-fast` stops at the first failure.
 Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
 a correction-only rule set — the JavaScript recommended rules minus formatting,
 enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
@@ -77,7 +85,7 @@ conflict modal discard local changes, the UI-language toggle (`UI_LANG`,
 on confirm, `baseRevision` protected per #102), catalog/data refresh (fallback vs
 live), and a degraded save followed by an English undo (#120 + #142).
 
-ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
+ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). La comprobación de aislamiento se lanza con `npm run test:isolated` (`scripts/run-tests-isolated.mjs`, issue #519): recorre el mismo árbol `model-router/test/` y ejecuta cada fichero `*.test.mjs` en su propio proceso Node (`node --test <fichero>` con `NODE_ENV=test`, secuencialmente), fallando con un resumen por fichero si alguno no pasa por sí solo — para detectar contaminación entre tests (estado global compartido, mutación de ENV, dependencia del orden de ejecución) que una corrida en un único proceso compartido puede ocultar. Es un diagnóstico bajo demanda, no un gate de CI; `--fail-fast` detiene la corrida en el primer fallo. El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
 Tras un cambio intencional y revisado del renderer, los pines dorados se regeneran con `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`, issue #261). Cada módulo `renderer/client-*.mjs` tiene su propio pin `__golden__/client-*.js`, y la suite falla si se añade un módulo cliente sin pin o si `update-goldens.mjs` deja de regenerarlo. Reescribir un golden es siempre un acto deliberado: sin `--yes` (o `UPDATE_GOLDENS=1`) el script sale con 1 y no escribe nada, `npm run goldens:check` solo informa de la deriva, y `.github/workflows/test.yml` ejecuta esa comprobación — así que un `npm test` a secas sigue fallando ante la deriva en lugar de curarla. `npm run regen-golden` sobrevive solo como alias deprecado que reenvía al mismo script con guardas. El flujo completo de ficheros dorados — comandos, gate de CI y pasos de regeneración — vive en [`golden-files.md`](golden-files.md).
 
@@ -125,6 +133,31 @@ nivel de fuente en `model-router/test/atomic-write.test.mjs` fijan el doble gate
 para que un refactor futuro no pueda eliminar silenciosamente ninguna de las
 dos condiciones.
 
+### Prohibited pattern: `new Function()` / Patrón prohibido: `new Function()` (issue #497)
+
+EN: `new Function()` is **forbidden in production code**. It is `eval` in
+disguise: it defeats CSP, hides dependencies from static analysis and review,
+and makes shipped behavior unauditable. The only sanctioned use in this repo is
+inside test files that need to execute actually-shipped code with fixed
+inputs — e.g. `model-router/test/degraded-warning-i18n.test.mjs` evaluates the
+real `degradedWarningText` with a pinned `UI_LANG` to verify its bilingual
+output. That occurrence carries an explicit ⛔ comment marking it test-only.
+If production code needs dynamic dispatch, use an explicit function map /
+switch, never string-to-code evaluation. A PR that introduces `new Function()`
+outside `model-router/test/` must be rejected in review.
+
+ES: `new Function()` está **prohibido en código de producción**. Es `eval`
+disfrazado: rompe la CSP, oculta dependencias al análisis estático y al review,
+y hace que el comportamiento publicado sea inauditable. El único uso sancionado
+en este repo es dentro de ficheros de test que necesitan ejecutar código real
+distribuido con entradas fijas — p. ej.
+`model-router/test/degraded-warning-i18n.test.mjs` evalúa el auténtico
+`degradedWarningText` con un `UI_LANG` fijo para verificar su salida bilingüe.
+Esa ocurrencia lleva un comentario explícito ⛔ marcándola como test-only. Si el
+código de producción necesita dispatch dinámico, usa un mapa de funciones o un
+switch explícito, nunca evaluación de strings como código. Un PR que introduzca
+`new Function()` fuera de `model-router/test/` debe rechazarse en review.
+
 ## 2. README figure gates / Gates de cifras del README
 
 Both READMEs are machine-checked, so documentation cannot drift from the shipped data:
@@ -141,9 +174,9 @@ Los dos README se comprueban automáticamente, así que la documentación no pue
 
 ## 3. What CI runs / Qué ejecuta CI
 
-`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
+`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). A dedicated `startup-perf-gate` job runs the server startup performance gate `npm run profile:startup:gate` (issue #544, section 10 below): worst-of-3 cold boots must stay under the documented budget or the build fails. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
 
-`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
+`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `startup-perf-gate` ejecuta el gate de performance de arranque del servidor `npm run profile:startup:gate` (issue #544, sección 10 más abajo): la peor de 3 corridas de cold boot debe quedarse bajo el presupuesto documentado o el build falla. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
 
 ## 4. Test coverage (regression gate) / Cobertura de tests (gate de no-regresión)
 
@@ -236,9 +269,14 @@ the product surface, issue #427), and can also be started manually via
 release: `docs/**`, `.github/workflows/**`, the READMEs, `CHANGELOG.md` and
 `.software-factory/**` are all outside the trigger paths. The recursion guard
 holds after the paths were widened: the automatic version-bump commit touches
-only `package.json` at the repo root and the CHANGELOG commit only
-`CHANGELOG.md`, neither under a trigger path — and both commit messages carry
-`[skip ci]` as belt and braces for workflows without path filters.
+only `package.json` and `package-lock.json` at the repo root and the CHANGELOG
+commit only `CHANGELOG.md`, none under a trigger path — and both commit
+messages carry `[skip ci]` as belt and braces for workflows without path
+filters. Since issue #515 the bump step also rewrites the two version fields
+in `package-lock.json` (dependency resolutions untouched) so the lock never
+lags behind `package.json`; a repo-only test
+(`model-router/test/release-integrity/lock-sync.test.mjs`) fails the suite on
+any drift.
 
 ES: `.github/workflows/release.yml` se ejecuta en cada push a `main` cuyo diff
 toca `model-router/**` (la extensión publicada) o `scripts/**` (los scripts
@@ -248,10 +286,15 @@ vía `workflow_dispatch`. Todo lo demás **no** dispara release de forma
 deliberada: `docs/**`, `.github/workflows/**`, los README, `CHANGELOG.md` y
 `.software-factory/**` quedan fuera de los paths de disparo. El guard de
 recursión sigue intacto tras ampliar los paths: el commit automático de bump
-de versión solo toca `package.json` en la raíz del repo y el commit del
-CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de disparo — y ambos
-mensajes llevan `[skip ci]` como doble garantía para los workflows sin
-filtro de paths.
+de versión solo toca `package.json` y `package-lock.json` en la raíz del repo
+y el commit del CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de
+disparo — y ambos mensajes llevan `[skip ci]` como doble garantía para los
+workflows sin filtro de paths. Desde la issue #515 el paso de bump también
+reescribe los dos campos de versión de `package-lock.json` (las resoluciones
+de dependencias quedan intactas) para que el lock nunca se quede atrás de
+`package.json`; un test repo-only
+(`model-router/test/release-integrity/lock-sync.test.mjs`) falla la suite ante
+cualquier deriva.
 
 ## 8. GitHub Actions pinning policy / Política de pin de GitHub Actions
 
@@ -279,3 +322,147 @@ actualizados automáticamente. La política la aplica el guard de no-regresión
 algún `uses:` carece de SHA de 40 hex o cuando su pin SHA no lleva el
 comentario `# vX.Y.Z`. Al actualizar una action, sustituye el SHA y el
 comentario en el mismo commit para que el diff siga siendo revisable.
+
+## 9. Dependency audit policy (supply-chain gate) / Política de auditoría de dependencias (gate de cadena de suministro)
+
+EN: every push and PR runs `npm run audit`
+(`npm audit --audit-level=high`, issue #542) as a step in the `lint` job of
+`.github/workflows/test.yml`. **What is blocked:** any dependency-tree
+vulnerability with severity **high** or **critical** fails the gate (npm exits
+non-zero); low/moderate findings are reported in the log but do not block. The
+step uses no secrets: `npm audit` reads `package-lock.json` and queries only
+the public npm advisory database. Local equivalent: `npm run audit` after
+`npm ci`. **Temporary allowlist for transitive dependencies:** `npm audit`
+has no per-package ignore list, so an exception is never silent. To request
+one, open an issue titled `audit exception: <advisory id> — <package>`
+documenting the advisory URL, the package path that pulls it in (transitive),
+why no fix/override is available yet, an owner and an expiry date. While the
+issue is open, the only sanctioned relief is a reviewed PR that changes the CI
+step to `npm audit --audit-level=critical` **and** updates this section to
+record the exception, the issue link and the expiry. Forbidden shortcuts:
+`continue-on-error`, `|| true`, or removing the step without an issue. When a
+fix lands, bump the dependency (or add an `overrides` entry), restore
+`--audit-level=high` and close the exception issue. The gate is machine-checked
+by `model-router/test/audit-gate-policy.test.mjs`: it fails `npm test` if the
+workflow step, the `audit` script or the documented threshold drift apart.
+Verifying the gate fails on a vulnerable dependency (local fixture): in a
+throwaway clone add a devDependency with a known high advisory (e.g.
+`npm i semver@7.5.1` — GHSA-c2qf-rxjj-qqgw, ReDoS), run
+`npm run audit`, confirm exit code 1, then revert.
+
+ES: cada push y PR ejecuta `npm run audit`
+(`npm audit --audit-level=high`, issue #542) como step del job `lint` de
+`.github/workflows/test.yml`. **Qué se bloquea:** cualquier vulnerabilidad del
+árbol de dependencias de severidad **high** o **critical** hace fallar el gate
+(npm sale con código no cero); los hallazgos low/moderate se reportan en el log
+pero no bloquean. El step no usa secretos: `npm audit` lee
+`package-lock.json` y solo consulta la base de datos pública de advisories de
+npm. Equivalente local: `npm run audit` tras `npm ci`. **Allowlist temporal
+para dependencias transitivas:** `npm audit` no tiene lista de ignores por
+paquete, así que una excepción nunca es silenciosa. Para pedirla, abre una
+issue titulada `audit exception: <id del advisory> — <paquete>` documentando la
+URL del advisory, la ruta del paquete que la arrastra (transitiva), por qué aún
+no hay fix/override disponible, un responsable y una fecha de expiración.
+Mientras la issue esté abierta, el único alivio sancionado es un PR revisado
+que cambie el step de CI a `npm audit --audit-level=critical` **y** actualice
+esta sección para registrar la excepción, el enlace a la issue y la expiración.
+Atajos prohibidos: `continue-on-error`, `|| true` o eliminar el step sin una
+issue. Cuando llegue un fix, sube la dependencia (o añade una entrada
+`overrides`), restaura `--audit-level=high` y cierra la issue de excepción. El
+gate está machine-checked por `model-router/test/audit-gate-policy.test.mjs`:
+falla `npm test` si el step del workflow, el script `audit` o el umbral
+documentado divergen. Verificar localmente que el gate falla con una dep
+vulnerable (fixture): en un clon desechable añade una devDependency con un
+advisory high conocido (p. ej. `npm i semver@7.5.1` — GHSA-c2qf-rxjj-qqgw), ejecuta
+`npm run audit`, confirma exit code 1 y revierte.
+
+> **Policy marker (#542)**: the audit gate is **blocking** (`npm run audit` =
+> `npm audit --audit-level=high`, no `continue-on-error`); threshold is
+> **high**. This line is machine-checked against
+> `.github/workflows/test.yml` and `package.json` by
+> `model-router/test/audit-gate-policy.test.mjs` — update them together.
+
+## 10. Server startup performance gate / Gate de performance de arranque del servidor
+
+EN: a dedicated `startup-perf-gate` job in `.github/workflows/test.yml` runs
+`npm run profile:startup:gate` (`node scripts/profile-server-startup.mjs
+--gate`, issue #544) on every push and PR. The script boots the real loopback
+server in a child process (throwaway `COPILOT_HOME`, stub catalog) 3 times,
+measures **process start → listening** for each cold boot and fails when the
+**worst** measurement exceeds the budget — worst-of-N keeps the gate honest
+about tail latency instead of averaging a spike away. **Threshold: 2000 ms**
+(`GATE_BUDGET_MS` in the script, overridable per run with `--budget-ms M`).
+
+**Calibration data (3 runs, 2026-12-07, dev box, Node v26.10.0, Windows):**
+process start → listening measured **75.6 / 68.1 / 80.9 ms** (worst 80.9 ms).
+The #309 profiler stages on the same boots: import graph ≈ 55 ms, `listening`
+stage total 14.5–15.1 ms, first `GET /routing` after listen 17.1–18.2 ms. The
+2000 ms budget is ≈ 25× the worst calibrated reading, deliberately loose:
+shared CI runners can be several times slower on cold `node:*` imports (the
+same anti-flakiness reasoning as the 5000 ms ceiling in
+`model-router/test/server-startup-profile.test.mjs` and the timing-budget
+policy of section 6). The gate still catches the regression class it exists
+for: a heavy module added to the boot graph, a blocking call introduced in a
+boot stage, or an event-loop stall before `listen()`.
+
+**How to update the threshold:** re-run `node scripts/profile-server-startup.mjs
+--gate --runs 5` on the target runner class, take the worst reading, and set
+the new budget at ≥ 3× it with headroom for slower CI hardware; update
+`GATE_BUDGET_MS` in `scripts/profile-server-startup.mjs`, the calibration
+numbers above and this paragraph in the same PR. A deliberate loosening never
+needs an issue; a budget **below** the calibrated worst reading must be
+justified with fresh multi-run data in the PR.
+
+Verifying the gate fails on an artificial regression (local): run
+`node scripts/profile-server-startup.mjs --gate --budget-ms 1 --runs 1` and
+confirm exit code 1 with a `FAIL` verdict, then rerun without `--budget-ms`
+and confirm exit code 0. `model-router/test/startup-perf-gate-policy.test.mjs`
+machine-checks that the workflow job, the npm script and this section stay in
+sync and that an artificially tiny budget actually fails the gate.
+
+ES: un job dedicado `startup-perf-gate` en `.github/workflows/test.yml` ejecuta
+`npm run profile:startup:gate` (`node scripts/profile-server-startup.mjs
+--gate`, issue #544) en cada push y PR. El script arranca el servidor
+loopback real en un proceso hijo (`COPILOT_HOME` desechable, catálogo stub) 3
+veces, mide **inicio del proceso → listening** en cada cold boot y falla cuando
+la **peor** medida supera el presupuesto — worst-of-N mantiene el gate honesto
+sobre la latencia de cola en vez de promediar un pico. **Umbral: 2000 ms**
+(`GATE_BUDGET_MS` en el script, override por corrida con `--budget-ms M`).
+
+**Datos de calibración (3 corridas, 2026-12-07, dev box, Node v26.10.0,
+Windows):** inicio del proceso → listening midió **75.6 / 68.1 / 80.9 ms**
+(peor 80.9 ms). Las etapas del profiler de #309 en los mismos boots: grafo de
+imports ≈ 55 ms, etapa `listening` total 14.5–15.1 ms, primer `GET /routing`
+tras listen 17.1–18.2 ms. El presupuesto de 2000 ms es ≈ 25× la peor lectura
+calibrada, deliberadamente holgado: los runners compartidos de CI pueden ser
+varias veces más lentos en imports fríos de `node:*` (la misma razonabilidad
+anti-flakiness del techo de 5000 ms en
+`model-router/test/server-startup-profile.test.mjs` y la política de
+presupuestos de timing de la sección 6). El gate sigue capturando la clase de
+regresión para la que existe: un módulo pesado añadido al grafo de arranque,
+una llamada bloqueante introducida en una etapa de boot o un stall del event
+loop antes de `listen()`.
+
+**Cómo actualizar el umbral:** vuelve a ejecutar
+`node scripts/profile-server-startup.mjs --gate --runs 5` en la clase de
+runner objetivo, toma la peor lectura y fija el nuevo presupuesto en ≥ 3× ella
+con margen para hardware de CI más lento; actualiza `GATE_BUDGET_MS` en
+`scripts/profile-server-startup.mjs`, las cifras de calibración de arriba y
+este párrafo en el mismo PR. Un relajamiento deliberado nunca necesita issue;
+un presupuesto **por debajo** de la peor lectura calibrada debe justificarse
+con datos frescos de varias corridas en el PR.
+
+Verificar que el gate falla con una regresión artificial (local): ejecuta
+`node scripts/profile-server-startup.mjs --gate --budget-ms 1 --runs 1` y
+confirma exit code 1 con veredicto `FAIL`, luego reimprime sin `--budget-ms` y
+confirma exit code 0. `model-router/test/startup-perf-gate-policy.test.mjs`
+comprueba machine-checked que el job del workflow, el script npm y esta sección
+se mantienen sincronizados y que un presupuesto artificialmente diminuto hace
+fallar de verdad el gate.
+
+> **Policy marker (#544)**: the startup perf gate is **blocking**
+> (`startup-perf-gate` job, `npm run profile:startup:gate`, no
+> `continue-on-error`); threshold is **2000 ms** (`GATE_BUDGET_MS`). This line
+> is machine-checked against `.github/workflows/test.yml`, `package.json` and
+> `scripts/profile-server-startup.mjs` by
+> `model-router/test/startup-perf-gate-policy.test.mjs` — update them together.

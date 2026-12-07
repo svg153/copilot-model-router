@@ -15,7 +15,7 @@ export async function runFlow5(ctx) {
 
     // ---- flow 5: stale revision -> 412 ClientError, never a 500 -----------------
     report(
-        "5/11 POST with a stale baseRevision -> 412 conflict (no 500, no internals)",
+        "5/15 POST with a stale baseRevision -> 412 conflict (no 500, no internals)",
         await check("flow 5", async () => {
             const stale = await post("routing", { roles: { plan: { model: "custom/flash" } }, baseRevision: "stale00000000000" });
             assert.equal(stale.res.status, 412, `expected 412, got ${stale.res.status}: ${stale.text}`);
@@ -54,7 +54,7 @@ export async function runFlow9(ctx) {
     // it (a second writer), so the stale-revision 412 is proven to be the actual
     // optimistic-concurrency guard rather than a string comparison against garbage.
     report(
-        "9/11 412 precondition sobre /routing y /routers/save con la revisión real obsoleta",
+        "9/15 412 precondition sobre /routing y /routers/save con la revisión real obsoleta",
         await check("flow 9", async () => {
             // Capture the live revisions exactly as the canvas would.
             const rBefore = await get("routing");

@@ -9,6 +9,7 @@ const ROUTED_MODEL_PROVIDER_ID = EXTERNAL_PROVIDER_ID;
 const ROUTED_MODEL_PREFIX = ROUTED_MODEL_PROVIDER_ID ? `${ROUTED_MODEL_PROVIDER_ID}/` : "";
 const CHEAP = `${ROUTED_MODEL_PREFIX}qwen3.8-flash`;
 
+/** @type {import("./types.mjs").RoutingConfig} */
 export const DEFAULT_ROUTING = {
     version: 1,
     // Provider display names, so the canvas can label a BYOK group without this
@@ -41,13 +42,22 @@ export const DEFAULT_ROUTING = {
     },
 };
 
+/** @type {(() => any) | null} */
 let defaultCatalogLoader = null;
 
-/** Lets the extension supply the detected catalog, so first-run defaults can be derived from it. */
+/**
+ * Lets the extension supply the detected catalog, so first-run defaults can be derived from it.
+ *
+ * @param {(() => any) | null | undefined} fn - null disarms the loader.
+ * @returns {void}
+ */
 export function setDefaultCatalogLoader(fn) {
     defaultCatalogLoader = typeof fn === "function" ? fn : null;
 }
 
+/**
+ * @returns {Promise<import("./types.mjs").CatalogProvider[]>} the live catalog, or [] when none is registered or the loader throws.
+ */
 export async function detectedCatalog() {
     if (!defaultCatalogLoader) return [];
     try {
@@ -64,6 +74,9 @@ export async function detectedCatalog() {
  * Falls back to DEFAULT_ROUTING when there is no catalog to choose from.
  *
  * Existing persisted roles are merged separately and are never replaced here.
+ *
+ * @param {import("./types.mjs").CatalogProvider[]} [catalog]
+ * @returns {Object} a {@link import("./types.mjs").RoutingConfig}-shaped document.
  */
 export function defaultRoutingFor(catalog = []) {
     const models = modelsFromCatalog(catalog);

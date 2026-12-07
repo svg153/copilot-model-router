@@ -24,6 +24,8 @@ const diagnostics = await import("../routing-diagnostics.mjs");
 // added by issue #166, reconcileRouters added by issue #167, and gcOrphanedTmpFiles
 // added by issue #179: 49). Every one of
 // them must still be exported by the facade, bound to the module that now owns it.
+// Issue #523 added withRoutingLock + ROUTING_LOCK_FILE (cross-process lock for
+// routing.json) to the persistence-owned exports.
 const EXPECTED_FACADE = {
     // core: catalog, healing, defaults, policy, merge, wire, router logic
     ClientError: core,
@@ -76,6 +78,8 @@ const EXPECTED_FACADE = {
     undoRouters: persistence,
     reconcileRouters: persistence,
     gcOrphanedTmpFiles: persistence,
+    withRoutingLock: persistence,
+    ROUTING_LOCK_FILE: persistence,
     routersUndoDepth: persistence,
     routersUndoStack: persistence,
     // diagnostics

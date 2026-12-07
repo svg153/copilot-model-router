@@ -16,6 +16,10 @@ import { ClientError } from "./errors.mjs";
  * would change who is billed; a bare id is resolved only when exactly one catalog
  * model has it as its basename, since guessing is worse than leaving a visible
  * misconfiguration.
+ *
+ * @param {import("./types.mjs").ModelId} id - the persisted model id to resolve.
+ * @param {import("./types.mjs").CatalogModel[]} models - the live catalog's model list (empty = strict no-op).
+ * @returns {import("./types.mjs").ModelId} the canonical id, or the input unchanged when it cannot be healed.
  */
 export function resolveModelId(id, models) {
     if (typeof id !== "string" || !id) return id;
@@ -32,6 +36,10 @@ export function resolveModelId(id, models) {
  * the model's own `effortOptions` when it declares a non-empty list, otherwise
  * the global allowlist. Used to heal a pinned effort exactly the way a pinned
  * model id is healed, so an effort the model cannot honor never persists.
+ *
+ * @param {import("./types.mjs").ModelId} modelId
+ * @param {import("./types.mjs").CatalogModel[]} models
+ * @returns {string[]} the allowed effort levels for that model.
  */
 function effortOptionsForModel(modelId, models) {
     const model = (Array.isArray(models) ? models : []).find((entry) => entry?.id === modelId);
@@ -47,10 +55,19 @@ function effortOptionsForModel(modelId, models) {
  * and every pinned effort healed against the model it belongs to. An empty
  * catalog makes this a strict no-op, so behavior without a live model list is
  * unchanged. Fallback arrays keep their order and their duplicates.
+ *
+ * @param {Record<string, any>} routing - the config shape described by
+ *   {@link import("./types.mjs").RoutingConfig}; loose here because the function
+ *   deliberately tolerates partial/legacy shapes at runtime.
+ * @param {import("./types.mjs").CatalogModel[]} models
+ * @returns {import("./types.mjs").RoutingConfig} a healed RoutingConfig-shaped object (the input itself when the catalog is empty).
  */
 export function normalizeRoutingModels(routing, models) {
     const list = Array.isArray(models) ? models : [];
-    if (!routing || typeof routing !== "object" || !list.length) return routing;
+    if (!routing || typeof routing !== "object" || !list.length) {
+        // Strict no-op path: the caller's shape is passed through untouched.
+        return /** @type {import("./types.mjs").RoutingConfig} */ (routing);
+    }
 
     const normalizeEntry = (entry) => {
         if (!entry || typeof entry !== "object") return entry;
@@ -84,7 +101,7 @@ export function normalizeRoutingModels(routing, models) {
             ),
         };
     }
-    return next;
+    return /** @type {import("./types.mjs").RoutingConfig} */ (next);
 }
 
 /**
@@ -93,6 +110,10 @@ export function normalizeRoutingModels(routing, models) {
  * live catalog. Returns `{ where, id }` for pins the catalog cannot confirm,
  * using `resolveOrNull` semantics: an empty catalog confirms nothing (no-op),
  * a provider-prefixed id is always accepted, an ambiguous bare id is invalid.
+ *
+ * @param {Record<string, any>} routing
+ * @param {import("./types.mjs").CatalogModel[]} models
+ * @returns {import("./types.mjs").InvalidModelPin[]}
  */
 export function findInvalidModelPins(routing, models) {
     const list = Array.isArray(models) ? models : [];
@@ -127,6 +148,11 @@ export function findInvalidModelPins(routing, models) {
  * Issue #388: refuses a config whose pins the catalog cannot confirm, so a bad
  * id never persists silently — the runtime would otherwise route to a different
  * model than the pin names. The message is shown verbatim by the canvas.
+ *
+ * @param {Record<string, any>} routing
+ * @param {import("./types.mjs").CatalogModel[]} models
+ * @returns {void}
+ * @throws {import("./errors.mjs").ClientError} when any pin cannot be confirmed.
  */
 export function assertValidModelPins(routing, models) {
     const invalid = findInvalidModelPins(routing, models);
@@ -141,6 +167,10 @@ export function assertValidModelPins(routing, models) {
  * An empty catalog is a strict no-op (nothing to check against), and a
  * provider-prefixed id is always accepted because remapping it onto another
  * provider's same-named model would change who is billed.
+ *
+ * @param {import("./types.mjs").ModelId} id
+ * @param {import("./types.mjs").CatalogModel[]} models
+ * @returns {import("./types.mjs").ModelId | null} null when the catalog cannot confirm the id.
  */
 export function resolveOrNull(id, models) {
     if (typeof id !== "string" || !id) return null;

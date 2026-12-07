@@ -23,6 +23,7 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractPrsFromCommits } from "./lib/merge-log.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -300,41 +301,13 @@ export function resolveSinceDate(from, lookup, now = new Date()) {
 }
 
 // ---------------------------------------------------------------------------
-// Issue #442: extracción de PRs desde commits squash-merge (rango compare).
+// Issue #442 / #543: extracción de PRs desde commits squash-merge (rango
+// compare). El parser vive en scripts/lib/merge-log.mjs (parser estructurado
+// único compartido con update-changelog.mjs); aquí solo se reexporta para
+// mantener la superficie pública de este script.
 // ---------------------------------------------------------------------------
 
-// Patrón para extraer el número de PR de un mensaje de squash-merge.
-// GitHub genera mensajes como "título (#NNN)" o "título (#NNN) (#MMM)".
-// Nos quedamos con TODOS los números entre paréntesis al final del mensaje,
-// ya que el squash-merge de un PR incluye tanto el # del PR original como el
-// # del PR de squash si hubo rebase. El último es el PR real en main.
-const SQUASH_PR_RE = /\(#(\d+)\)\s*$/;
-
-/**
- * Extrae números de PR desde una lista de mensajes de commit (squash-merge).
- * Función pura: recibe strings, devuelve números únicos sin duplicados.
- * Omite commits que no terminan en (#N) (chore, docs, etc.).
- *
- * @param {string[]} commitMessages - Lista de mensajes de commit (solo primera línea).
- * @returns {number[]} Números de PR en orden de aparición, sin duplicados.
- */
-export function extractPrsFromCommits(commitMessages) {
-    const nums = [];
-    const seen = new Set();
-    for (const msg of commitMessages ?? []) {
-        // Solo considerar la primera línea del mensaje.
-        const firstLine = String(msg).split("\n")[0];
-        const m = firstLine.match(SQUASH_PR_RE);
-        if (m) {
-            const num = Number(m[1]);
-            if (!seen.has(num)) {
-                seen.add(num);
-                nums.push(num);
-            }
-        }
-    }
-    return nums;
-}
+export { extractPrsFromCommits, parseSquashCommitMessage } from "./lib/merge-log.mjs";
 
 /**
  * Reúne los cambios usando el endpoint compare de GitHub API entre dos tags.

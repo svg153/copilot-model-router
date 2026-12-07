@@ -1,6 +1,6 @@
 {
   "name": "copilot-model-router",
-  "version": "1.0.152",
+  "version": "1.0.164",
   "private": true,
   "description": "Model Router canvas extension + routing policy for GitHub Copilot (zero-dependency ESM).",
   "type": "module",
@@ -8,8 +8,11 @@
     "node": ">=22"
   },
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
+    "audit": "npm audit --audit-level=high",
     "smoke": "node scripts/smoke.mjs",
+    "profile:startup:gate": "node scripts/profile-server-startup.mjs --gate",
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",
@@ -18,12 +21,15 @@
     "goldens:update": "node scripts/update-goldens.mjs",
     "goldens:check": "node scripts/update-goldens.mjs --check",
     "test": "node scripts/run-tests.mjs --test model-router/test/",
+    "test:isolated": "node scripts/run-tests-isolated.mjs",
     "test:coverage": "node scripts/check-coverage-node.mjs && node scripts/run-tests.mjs --test --experimental-test-coverage \"model-router/test/**/*.test.mjs\"",
     "test:coverage:check": "node scripts/check-coverage.mjs",
     "e2e": "node scripts/e2e.mjs",
     "e2e:renderer": "node scripts/test-renderer-flows.mjs"
   },
   "devDependencies": {
-    "eslint": "^10.16.0"
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
+    "typescript": "^7.0.2"
   }
 }

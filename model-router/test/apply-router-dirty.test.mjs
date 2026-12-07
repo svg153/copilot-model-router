@@ -31,7 +31,8 @@ await writeFile(
 
 const { startServer } = await import("../server.mjs");
 const routing = await import("../routing.mjs");
-const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
+// Issue #500: imported through the routing barrel.
+const { CLIENT_ROUTERS } = await import("../renderer/routing-view.mjs");
 
 const stubCatalog = {
     providers: [

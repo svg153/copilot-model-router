@@ -7,9 +7,10 @@
 # are part of the product surface, so they must produce a release too).
 #
 # Recursion guard: this workflow only fires for paths under model-router/** and
-# scripts/**, while the version-bump commit below touches only package.json at
-# the repo root and the CHANGELOG commit only touches CHANGELOG.md — neither is
-# under a trigger path, so neither push can retrigger a release. The [skip ci]
+# scripts/**, while the version-bump commit below touches only package.json and
+# package-lock.json at the repo root and the CHANGELOG commit only touches
+# CHANGELOG.md — none of them is under a trigger path, so no push can
+# retrigger a release. The [skip ci]
 # marker in those messages is belt and braces for pathless workflows (test.yml).
 # The release-trigger policy is documented in docs/testing-ci.md section 7.
 name: Release
@@ -78,7 +79,15 @@ jobs:
             NEXT=$(node scripts/release-version.mjs "$(node -p "require('./package.json').version")")
             export NEXT
             node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.NEXT;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
-            git add package.json
+            # Issue #515: the bump commit must carry package-lock.json too. The
+            # lockfile used to lag behind package.json by several releases because
+            # the bot only rewrote package.json. Update both version fields
+            # directly instead of `npm install --package-lock-only`: the locked
+            # dependency resolutions are already correct and must not be
+            # re-resolved — this stays network-free, deterministic, and touches
+            # only the version fields (same shape as the one-off local fix).
+            node -e "const fs=require('fs');const l=JSON.parse(fs.readFileSync('package-lock.json','utf8'));l.version=process.env.NEXT;l.packages[''].version=process.env.NEXT;fs.writeFileSync('package-lock.json',JSON.stringify(l,null,2)+'\n')"
+            git add package.json package-lock.json
             git commit -m "chore(release): v${NEXT} [skip ci]"
             # Issue #195 atomicity, completed by the v1.0.77 incident: create the
             # annotated tag locally and push it together with the bump commit in
@@ -97,6 +106,13 @@ jobs:
               exit 0
             fi
             echo "Push rejected — main advanced (attempt $attempt/3), retrying"
+            # Issue #496: back off 5s between attempts so a run whose pushes
+            # keep getting rejected does not fire a burst of failed pushes at
+            # origin in a tight loop. Skipped after the final attempt: there is
+            # no next attempt to wait for.
+            if [ "$attempt" -lt 3 ]; then
+              sleep 5
+            fi
             # Drop the local tag before retrying: reset --hard does not remove
             # tags, and the next attempt may compute the same NEXT. Also delete a
             # leftover REMOTE tag for the same version (stale residue from a
@@ -162,6 +178,11 @@ jobs:
               exit 0
             fi
             echo "Push rejected — main advanced (attempt $attempt/3), retrying"
+            # Issue #496: same 5s backoff between attempts as the bump step, so
+            # a CHANGELOG push race does not become a burst of failed pushes.
+            if [ "$attempt" -lt 3 ]; then
+              sleep 5
+            fi
           done
           echo "::error::CHANGELOG update push failed after 3 attempts (release v${NEXT} itself is published)"
           exit 1
@@ -245,6 +266,9 @@ jobs:
               echo "::error::bump-commit rollback push failed after 3 attempts (tag v${NEXT} removed; main still carries the bump)"
               exit 1
             fi
+            # Issue #496: 5s backoff before the next attempt. Attempt 3 exits
+            # above, so this only runs between real retries.
+            sleep 5
           done
           echo "::warning::release v${NEXT} was rolled back (tag deleted, bump commit reverted) because a post-bump step failed; re-run this workflow to retry the release"
 

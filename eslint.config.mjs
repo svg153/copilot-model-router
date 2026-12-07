@@ -166,6 +166,39 @@ export default [
     },
     rules,
   },
+  {
+    // Issue #522: regression guard for the renderer. The renderer builds DOM
+    // with textContent/createElement and never with raw HTML sinks; this entry
+    // keeps `innerHTML`/`outerHTML` assignments and `insertAdjacentHTML` calls
+    // from creeping back into model-router/renderer/**. Best-effort guard:
+    // dot-notation assignments/calls only (bracket notation is out of scope);
+    // model-router/test/renderer-xss-sinks.test.mjs scans the raw sources for
+    // bracket-notation/document.write/createContextualFragment sinks (issue #541).
+    files: ["model-router/renderer/**/*.mjs", "model-router/renderer/**/*.js"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "AssignmentExpression[left.type='MemberExpression'][left.property.name='innerHTML']",
+          message:
+            "Renderer code must not assign innerHTML (issue #522); build DOM with textContent/createElement instead.",
+        },
+        {
+          selector:
+            "AssignmentExpression[left.type='MemberExpression'][left.property.name='outerHTML']",
+          message:
+            "Renderer code must not assign outerHTML (issue #522); build DOM with textContent/createElement instead.",
+        },
+        {
+          selector:
+            "CallExpression[callee.type='MemberExpression'][callee.property.name='insertAdjacentHTML']",
+          message:
+            "Renderer code must not call insertAdjacentHTML (issue #522); build DOM with textContent/createElement instead.",
+        },
+      ],
+    },
+  },
 ];
 
 /*

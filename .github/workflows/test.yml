@@ -31,7 +31,8 @@ concurrency:
 jobs:
   lint:
     # Static correction lint (#199): eslint with the JavaScript recommended set
-    # minus formatting (see eslint.config.mjs). One Linux leg is enough — the
+    # minus formatting (see eslint.config.mjs), plus the #499 JSDoc checkJs gate
+    # (npm run typecheck). One Linux leg is enough — the
     # rules are OS-independent — so it runs in parallel with the test matrix and
     # fails fast on dead imports, unused bindings or promise-executor returns.
     runs-on: ubuntu-latest
@@ -43,11 +44,30 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - name: Install devDependencies (eslint only)
+      - name: Install devDependencies (eslint + typescript)
         run: npm ci
+
+      - name: npm audit supply-chain gate (#542)
+        # Supply-chain: fail the PR when the dependency tree gains a high or
+        # critical vulnerability (docs/testing-ci.md section 9). Linux-only,
+        # like the other gates in this job — the audit result is OS-independent.
+        # No secrets: npm audit reads package-lock.json and queries the public
+        # advisory database only.
+        run: npm run audit
 
       - name: npm run lint
         run: npm run lint
+
+      - name: npm run typecheck
+        # #499: tsc --noEmit with checkJs scoped to routing/ and persistence/
+        # (tsconfig.json). Same Linux-only rationale as the lint step.
+        run: npm run typecheck
+
+      - name: ESLint rule regression test (#522)
+        # renderer-no-innerhtml.test.mjs lints with the real flat config via
+        # the eslint API; the test matrix runs without npm ci (the file skips
+        # itself there), so this is where the guard actually executes.
+        run: node --test model-router/test/renderer-no-innerhtml.test.mjs
 
   test:
     runs-on: ${{ matrix.os }}
@@ -115,17 +135,21 @@ jobs:
         run: npm run goldens:check
 
       - name: Run test suite
-        # Explicit bash shell: on windows-latest the default pwsh would pass the
-        # glob literally to node, and older Node majors do not expand globs in
-        # --test args. Bash (Git Bash on Windows runners) expands it identically
-        # on every OS/Node combination.
+        # Issue #520: run the whole unit tree via scripts/run-tests.mjs
+        # (the same command as `npm test`) instead of the two explicit globs,
+        # so release-integrity/*.test.mjs (#195 suite: cli, drift, manifest,
+        # purity, tags) runs here too instead of only inside the coverage job.
+        # Node-side glob (quoted so bash passes it through; node expands it,
+        # supported since v21): a bare directory arg is NOT expanded by the
+        # Node 22/24 majors of the matrix below — node tries to load the
+        # directory as an entry module and dies with MODULE_NOT_FOUND (it only
+        # works on Node 26+). Same quoted-glob pattern as the `test:coverage`
+        # script, already proven green in the coverage job.
         # Issue #481: NODE_ENV=test activates the double-gated fs-injection and
-        # fsync seams in persistence/atomic-write.mjs (same as
-        # scripts/run-tests.mjs:9); without it the 9 seam tests fail in CI.
+        # fsync seams in persistence/atomic-write.mjs; run-tests.mjs injects it
+        # itself (scripts/run-tests.mjs:9), same as `npm test`.
         shell: bash
-        env:
-          NODE_ENV: test
-        run: node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
+        run: node scripts/run-tests.mjs --test "model-router/test/**/*.test.mjs"
 
       - name: End-to-end server + renderer
         # #128: boots the real loopback server on an ephemeral port with a temp
@@ -157,6 +181,26 @@ jobs:
         # client flows against the same loopback server. Both OS (#160).
         shell: bash
         run: npm run e2e:renderer
+
+  startup-perf-gate:
+    # Issue #544: conservative server-startup performance gate. Boots the real
+    # loopback server in a child process 3 times, takes the worst process-start
+    # -> listening measurement and fails when it exceeds the documented budget
+    # (scripts/profile-server-startup.mjs --gate; threshold + calibration data
+    # in docs/testing-ci.md section 10). The script has zero dependencies, so
+    # no npm install is needed here — checkout + node is the whole setup.
+    # Blocking by design: no continue-on-error (machine-checked by
+    # model-router/test/startup-perf-gate-policy.test.mjs).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Server startup performance gate (#544)
+        run: npm run profile:startup:gate
 
   coverage-node-gate:
     # Coverage regression gate on the newest runtime. History: #414 added the

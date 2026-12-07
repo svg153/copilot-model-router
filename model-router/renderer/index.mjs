@@ -13,14 +13,13 @@
 import { createHash } from "node:crypto";
 import { STYLES } from "./styles.mjs";
 import { BODY } from "./body.mjs";
-import { CLIENT_CORE } from "./client-core.mjs";
-import { CLIENT_ROUTING } from "./client-routing.mjs";
-import { CLIENT_ROUTERS } from "./client-routers.mjs";
-import { CLIENT_CATALOG } from "./client-catalog.mjs";
-import { CLIENT_BENCH } from "./client-bench.mjs";
-import { CLIENT_SCENE } from "./client-scene.mjs";
-import { CLIENT_GUIDE } from "./client-guide.mjs";
-import { CLIENT_ACTIONS } from "./client-actions.mjs";
+// Issue #500: client sections are pulled through the three domain barrels
+// (catalog / routing / scene) instead of eight individual client-*.mjs files.
+// The CLIENT join order below is unchanged, so the rendered document stays
+// byte-identical (golden-pinned).
+import { CLIENT_CORE, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_GUIDE } from "./catalog-view.mjs";
+import { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } from "./routing-view.mjs";
+import { CLIENT_SCENE } from "./scene-view.mjs";
 const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_GUIDE, CLIENT_ACTIONS].join("\n") + "\n";
 
 /** Serialize a value for embedding inside an inline <script> block. */
@@ -41,6 +40,12 @@ export function escapeJsonForScript(value) {
  * @param {string[]} options.effortLevels
  * @param {string[]} options.subagentTypes
  * @param {string[]} options.modelPolicies
+ * @param {Object}  [options.catalogDiagnostics] availability-table diagnostics for the canvas
+ * @param {string}  [options.routerToken]        per-server POST secret echoed back by the canvas
+ * @param {string}  [options.routingRevision]    routing.json fingerprint at page load ("absent" when no file)
+ * @param {Array}   [options.routers]            saved router definitions (issue #68)
+ * @param {string}  [options.routersRevision]    routers directory fingerprint ("absent" when empty)
+ * @param {number}  [options.routersUndos]       remaining undo steps for the routers history (issue #166)
  */
 export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision, routersUndos }) {
     const boot = {

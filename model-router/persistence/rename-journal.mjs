@@ -29,6 +29,9 @@ import { ROUTERS_DIR } from "./paths.mjs";
 export const RENAME_JOURNAL_PREFIX = ".rename-";
 let renameJournalSeq = 0;
 
+/**
+ * @returns {Promise<string[]>} the pending ".rename-*" marker filenames, sorted.
+ */
 export async function listRenameJournals() {
     let entries;
     try {
@@ -51,6 +54,9 @@ export async function listRenameJournals() {
  * so recovery never clobbers a newer truth. Markers carrying unsafe names are
  * stale or tampered artifacts: dropped without touching any router file, the
  * same #162 guard the mutation paths apply.
+ *
+ * @param {string} entry - the marker filename (e.g. ".rename-m1x2ab").
+ * @returns {Promise<void>}
  */
 export async function finaliseRenameJournal(entry) {
     const journalPath = join(ROUTERS_DIR, entry);
@@ -77,6 +83,7 @@ export async function finaliseRenameJournal(entry) {
     }
     const fromFile = join(ROUTERS_DIR, `${from}.json`);
     const toFile = join(ROUTERS_DIR, `${to}.json`);
+    /** @type {string | null} */
     let fromRaw = null;
     try {
         fromRaw = await readFile(fromFile, "utf8");
@@ -127,6 +134,9 @@ export async function finaliseRenameJournal(entry) {
  * once and a mid-operation death leaves a recoverable journal behind. On any
  * in-process failure the staged bytes are rolled back (the client saw an error,
  * so it must see the old state), and the marker is retired either way.
+ *
+ * @param {{ from: string; to: string; json: string }} rename - old name, new name and the staged content.
+ * @returns {Promise<void>}
  */
 export async function commitJournaledRename({ from, to, json }) {
     await mkdir(ROUTERS_DIR, { recursive: true });
@@ -137,6 +147,7 @@ export async function commitJournaledRename({ from, to, json }) {
         ROUTERS_DIR,
         `${RENAME_JOURNAL_PREFIX}${Date.now().toString(36)}${renameJournalSeq.toString(36)}`
     );
+    /** @type {string | null} */
     let previous = null;
     try {
         previous = await readFile(fromFile, "utf8");

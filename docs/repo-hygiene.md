@@ -83,3 +83,60 @@ El script **no se ejecuta automáticamente en CI**. La poda real es un paso manu
 - **Issue #459**: "ci: script de poda de ramas (27 locales / 214 remotas acumuladas)"
 - **Round**: r11 (Software Factory)
 - **Fecha**: 2026-12-07
+
+## Limpieza de worktrees y ramas `task/*` obsoletos (issue #518)
+
+El orquestador de Software Factory crea worktrees y ramas `task/*` por cada
+issue. Cuando el trabajo se mergea, esos artefactos quedan obsoletos. El script
+`scripts/cleanup-task-branches.mjs` los detecta y (opcionalmente) los elimina.
+
+### Criterio de obsolescencia
+
+Una rama `task/*` es obsoleta cuando su contenido ya está en `origin/main`,
+detectado por dos vías (issue #536):
+
+- **Ancestría**: ramas locales con `git branch --merged origin/main`; ramas
+  remotas (`origin/task/*`) cuya punta es ancestro de `origin/main`
+  (`git merge-base --is-ancestor`).
+- **Squash-aware (contención de contenido)**: el repo squash-mergea el 100% de
+  sus PRs, así que los commits de una rama `task/*` nunca son ancestros de
+  main. Una rama cuyo `git cherry origin/main <rama>` no tiene ninguna línea
+  `+` (todos sus parches ya están en main con mismo contenido) cuenta como
+  obsoleta. Aplicado también a ramas remotas. Es fail-safe conservador:
+  cualquier duda (salida vacía o error de git) conserva la rama.
+- Worktrees: obsoletos cuando su rama es una rama `task/*` ya obsoleta por
+  cualquiera de las vías anteriores.
+
+### Protecciones (nunca se toca)
+
+- La rama del worktree actual ni el worktree desde el que se ejecuta el script.
+- El main worktree del repositorio.
+- Worktrees ajenos a este repositorio: solo se parsea la salida de
+  `git worktree list --porcelain` de este repo.
+- Ramas `task/*` no mergeadas (trabajo en curso).
+
+### Uso
+
+```bash
+# Dry-run (por defecto): solo muestra lo que haría
+node scripts/cleanup-task-branches.mjs
+
+# Borrar: git worktree remove → git branch -d → git push origin --delete
+node scripts/cleanup-task-branches.mjs --apply
+
+# Borrados forzados (git branch -D / worktree remove --force)
+node scripts/cleanup-task-branches.mjs --apply --force
+```
+
+Sin `--force` no se ejecuta ningún borrado destructivo forzado. El script sale
+con código 0 también cuando no hay nada que hacer.
+
+### Historial y auditoría
+
+- **Issue #518**: "Script de limpieza de ramas task/* y worktrees obsoletos"
+- **Round**: r14 (Software Factory)
+- **Fecha**: 2026-12-07
+- **Issue #536**: "cleanup-task-branches: detectar ramas squash-merkeadas
+  (no solo ancestría)" — detección squash-aware vía `git cherry`.
+- **Round**: r15 (Software Factory)
+- **Fecha**: 2026-12-07

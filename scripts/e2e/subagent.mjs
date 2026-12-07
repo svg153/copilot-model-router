@@ -29,7 +29,7 @@ export async function run(ctx) {
     // add it, so undo must remove it. custom/strong exists in STUB_CATALOG, so the
     // pin resolves exactly with no model-healing.
     report(
-        "11/11 un pin por subagente se persiste, llega al hook, se proyecta al cable y undo lo revierte",
+        "11/15 un pin por subagente se persiste, llega al hook, se proyecta al cable y undo lo revierte",
         await check("flow 11", async () => {
             const PIN_TYPE = "e2e-pinned-agent";
             const PIN_MODEL = "custom/strong";

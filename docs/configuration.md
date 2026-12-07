@@ -157,3 +157,27 @@ Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). 
   }
 }
 ```
+
+## 5. Environment variables / Variables de entorno
+
+All environment variables the runtime reads are declared in a single schema in
+`model-router/routing/env.mjs` (issue #495) — it is the only module that touches
+`process.env`. Each variable has an explicit default; when a **critical** variable
+is missing, a warning is printed on stdout once per process.
+
+Todas las variables de entorno que lee el runtime están declaradas en un único
+schema en `model-router/routing/env.mjs` (issue #495): es el único módulo que toca
+`process.env`. Cada variable tiene un default explícito; cuando falta una variable
+**crítica**, se imprime un aviso en stdout una vez por proceso.
+
+| Variable | Default | Purpose / Propósito |
+| --- | --- | --- |
+| `COPILOT_HOME` | `~/.copilot` | Root of the Copilot home (artifacts + routers). Critical path for persistence. / Raíz del home de Copilot (artifacts + routers). Ruta crítica para la persistencia. |
+| `MODEL_ROUTER_PROVIDER_ID` | *(empty — warns)* | Provider id used for the out-of-box cheap-routing default. **Critical.** / Id del proveedor usado para el default de enrutado barato. **Crítica.** |
+| `MODEL_ROUTER_PROVIDER_LABEL` | *(empty)* | Visible label for the external provider. / Etiqueta visible del proveedor externo. |
+| `MODEL_ROUTER_DEBUG_STACK` | `"0"` | `1` restores full stack traces in the local error log. / `1` restaura stack traces completos en el log local. |
+| `COPILOT_ROUTER_PROFILE_STARTUP` | `"0"` | `1` enables the startup profiler (stderr output). / `1` activa el profiler de arranque (stderr). |
+| `COPILOT_ROUTER_FSYNC` | `"0"` | `1` fsyncs the tmp before rename (requires `NODE_ENV=test`). / `1` hace fsync del tmp antes del rename (requiere `NODE_ENV=test`). |
+| `COPILOT_ROUTER_FS_INJECTION` | `"0"` | `1` arms the test-only fault-injection seam (requires `NODE_ENV=test`). / `1` activa el seam de inyección de fallos solo para tests (requiere `NODE_ENV=test`). |
+| `COPILOT_ROUTER_TMP_GC_MS` | `"120000"` | Orphaned-tmp GC threshold in ms (clamped to a 1 s floor). / Umbral del GC de tmp huérfanos en ms (con piso de 1 s). |
+| `NODE_ENV` | *(empty)* | `"test"` is the second gate of the test-only seams. / `"test"` es el segundo candado de los seams de test. |

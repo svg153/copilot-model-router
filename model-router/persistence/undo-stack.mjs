@@ -34,7 +34,7 @@ import { ROUTERS_BAK_DIR } from "./paths.mjs";
  * process performs through the module keeps it correct, and reconcile at
  * startup / mutation converges it after external changes.
  */
-let cachedUndoDepth = null;
+let cachedUndoDepth = /** @type {number | null} */ (null);
 let undoDepthScans = 0;
 // Issue #215: mutation epoch. Bumped by every point that clears the cache, i.e.
 // whenever the on-disk stack may have changed. `routersUndoDepth` re-checks it
@@ -63,7 +63,11 @@ let undoScanLoopLimits = { maxIterations: UNDO_SCAN_MAX_ITERATIONS, backoffBaseM
 // re-arms it.
 let undoScanOverflowWarned = false;
 
-/** Test-only seam (#233): reports whether the last overflow logged a warning. */
+/**
+ * Test-only seam (#233): reports whether the last overflow logged a warning.
+ *
+ * @returns {boolean}
+ */
 export function undoScanOverflowLogged() {
     return undoScanOverflowWarned;
 }
@@ -71,6 +75,9 @@ export function undoScanOverflowLogged() {
 /**
  * Test-only seam (#233): override the scan-loop bounds (null restores the
  * production defaults) and re-arm the one-shot overflow warning.
+ *
+ * @param {{ maxIterations?: number | null; backoffBaseMs?: number | null }} [limits]
+ * @returns {void}
  */
 export function setUndoScanLoopLimitsForTests({ maxIterations = null, backoffBaseMs = null } = {}) {
     undoScanLoopLimits = {
@@ -80,12 +87,20 @@ export function setUndoScanLoopLimitsForTests({ maxIterations = null, backoffBas
     undoScanOverflowWarned = false;
 }
 
-/** Force the next `routersUndoDepth` to re-read the stack from disk. */
+/**
+ * Force the next `routersUndoDepth` to re-read the stack from disk.
+ *
+ * @returns {void}
+ */
 export function invalidateUndoDepthCache() {
     cachedUndoDepth = null;
     undoDepthEpoch += 1;
 }
 
+/**
+ * @param {string} dir
+ * @returns {Promise<Record<string, any>>} the parsed .meta, or {} when absent/malformed.
+ */
 async function readLevelMeta(dir) {
     try {
         const meta = JSON.parse(await readFile(join(dir, LEVEL_META_FILE), "utf8"));
@@ -104,6 +119,8 @@ async function readLevelMeta(dir) {
  * and it is the expensive part (readdir + per-level reads). Counting those scans
  * is a test-only seam (see `routersUndoDepth`); production leaves it at 0 unless
  * a test resets/reads it.
+ *
+ * @returns {Promise<import("../routing/types.mjs").UndoLevel[]>}
  */
 async function readLevels() {
     undoDepthScans += 1;
@@ -186,7 +203,11 @@ const delay = (ms) =>
         setTimeout(resolve, ms);
     });
 
-/** How many undos are pending: the depth of the snapshot stack. */
+/**
+ * How many undos are pending: the depth of the snapshot stack.
+ *
+ * @returns {Promise<number>}
+ */
 export async function routersUndoDepth() {
     // Issue #215: the scan is awaited, so a mutation can land while it is in
     // flight and call `invalidateUndoDepthCache`. Pin the epoch before scanning
@@ -213,7 +234,7 @@ export async function routersUndoDepth() {
     // (see UNDO_SCAN_BACKOFF_BASE_MS above; exact derivation in #237/#246).
     if (cachedUndoDepth === null) {
         const { maxIterations, backoffBaseMs } = undoScanLoopLimits;
-        let lastDepth = null;
+        let lastDepth = /** @type {number | null} */ (null);
         for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
             const epochBeforeScan = undoDepthEpoch;
             const depth = (await readLevels()).length;
@@ -246,12 +267,18 @@ export async function routersUndoDepth() {
  * since the last reset and clears both the counter and the cached depth, so a
  * test can measure that repeated routing saves scan `routers.bak` only once.
  * Production code never calls it.
+ *
+ * @returns {{ scans: number; cached: number | null }}
  */
 export function undoDepthScanStats() {
     return { scans: undoDepthScans, cached: cachedUndoDepth };
 }
 
-/** Test-only seam (#196): zero the scan counter and invalidate the depth cache. */
+/**
+ * Test-only seam (#196): zero the scan counter and invalidate the depth cache.
+ *
+ * @returns {void}
+ */
 export function resetUndoDepthStats() {
     undoDepthScans = 0;
     cachedUndoDepth = null;
@@ -266,6 +293,8 @@ export function resetUndoDepthStats() {
 /**
  * Pending undos, newest first, with the metadata every level carries: when it was
  * taken, which mutation it snapshots and the routers revision it restores.
+ *
+ * @returns {Promise<import("../routing/types.mjs").UndoLevelView[]>}
  */
 export async function routersUndoStack() {
     return (await readLevels())

@@ -5,6 +5,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ClientError } from "../routing.mjs";
+import { readFlag } from "../routing/env.mjs";
 
 export const MAX_BODY_BYTES = 256 * 1024;
 
@@ -93,7 +94,7 @@ export function readBody(req) {
  * diagnostics; nothing here ever reaches the HTTP client.
  */
 export function debugStacksEnabled() {
-    return process.env.MODEL_ROUTER_DEBUG_STACK === "1";
+    return readFlag("MODEL_ROUTER_DEBUG_STACK");
 }
 
 // Anchored like the DRIVE_PATH_LEAK guard in test/suite-helpers.mjs: a

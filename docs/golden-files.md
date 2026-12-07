@@ -184,3 +184,68 @@ un flag explícito significa que:
 * un cambio de golden siempre aparece como un diff revisable en un commit, nunca como
   efecto secundario de ejecutar los tests, y
 * CI, que solo ejecuta `--check`, no puede curar en silencio la deriva para pasar.
+
+---
+
+## 5. Structural tests / Tests estructurales (issue #524)
+
+The golden suite is hybrid. Alongside the byte-exact pins, `model-router/test/renderer-structural.test.mjs`
+runs checks that are **not** byte comparisons, so a deliberate cosmetic change to the
+renderer never forces a structural regen — only the byte goldens of section 3 do.
+
+La suite de goldens es híbrida: junto a los pines byte-exactos,
+`model-router/test/renderer-structural.test.mjs` ejecuta comprobaciones que **no** son
+comparaciones de bytes, así que un cambio cosmético deliberado en el renderer nunca
+fuerza una regeneración estructural — solo los goldens byte de la sección 3 lo hacen.
+
+What the structural test verifies (all stable across runs):
+
+* **Section ids**: the rendered canvas keeps the ids of the key sections (`roles`,
+  `subagents`, `routersList`, `catalogTable`, `benchTable`, `scatter`, `scene3d`,
+  `guideDefs`, …) and every `data-tab` nav button has its matching `data-panel`
+  section. The client modules query these ids at runtime; losing one silently empties
+  a whole tab.
+* **CSP sha256 hashes**: the `Content-Security-Policy` header served by `GET /`
+  (built in `model-router/server/routes.mjs`, issues #464/#484) never contains
+  `'unsafe-inline'`, and every `'sha256-…'` fragment in `script-src` / `style-src` is
+  recomputed here from the inline `<script>` / `<style>` blocks of the **served**
+  document, proving the header pins the real bytes.
+
+Qué verifica el test estructural (todo estable entre ejecuciones):
+
+* **Ids de secciones**: el canvas renderizado conserva los ids de las secciones clave
+  (`roles`, `subagents`, `routersList`, `catalogTable`, `benchTable`, `scatter`,
+  `scene3d`, `guideDefs`, …) y cada botón `data-tab` tiene su sección `data-panel`
+  correspondiente. Los módulos cliente consultan estos ids en tiempo de ejecución;
+  perder uno vacía una pestaña entera en silencio.
+* **Hashes sha256 del CSP**: la cabecera `Content-Security-Policy` que sirve `GET /`
+  (generada en `model-router/server/routes.mjs`, issues #464/#484) nunca contiene
+  `'unsafe-inline'`, y cada fragmento `'sha256-…'` de `script-src` / `style-src` se
+  recalcula aquí a partir de los bloques `<script>` / `<style>` en línea del documento
+  **servido**, demostrando que la cabecera fija los bytes reales.
+
+### When a structural test fails / Cuándo falla un test estructural
+
+A structural failure is a **code regression**, never something to regenerate: a section
+id disappeared, tabs and panels diverged, or a CSP hash stopped matching the served
+HTML. Fix the renderer or `routes.mjs` until the test is green again. There is no
+`--yes` for these checks, by design.
+
+Un fallo estructural es una **regresión de código**, nunca algo que regenerar:
+desapareció un id de sección, divergieron pestañas y paneles, o un hash del CSP dejó
+de coincidir con el HTML servido. Arregla el renderer o `routes.mjs` hasta que el test
+vuelva a estar verde. No existe un `--yes` para estas comprobaciones, por diseño.
+
+The regen ritual only applies to the byte goldens (section 3): after an intentional
+renderer change run `npm run goldens:update -- --yes` (the deprecated
+`npm run regen-golden` alias forwards to the same guarded script), review
+`git diff -- model-router/test/__golden__`, and commit the pins together with the
+renderer change. The structural test must stay green in that same commit without any
+regeneration.
+
+El ritual de regen solo aplica a los goldens byte (sección 3): tras un cambio
+deliberado en el renderer ejecuta `npm run goldens:update -- --yes` (el alias
+deprecado `npm run regen-golden` reenvía al mismo script protegido), revisa
+`git diff -- model-router/test/__golden__` y commitea los pines junto al cambio del
+renderer. El test estructural debe seguir verde en ese mismo commit sin ninguna
+regeneración.

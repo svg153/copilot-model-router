@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 export async function run({ harness }) {
     const { get, check, report } = harness;
     report(
-        "1/11 GET /routing + /routers answer no-store with a revision",
+        "1/15 GET /routing + /routers answer no-store with a revision",
         await check("flow 1", async () => {
             for (const path of ["routing", "routers"]) {
                 const out = await get(path);

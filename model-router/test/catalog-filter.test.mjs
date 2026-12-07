@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { catalogFilter, CATALOG_FILTER_SRC } = await import("../renderer/catalog-filter.mjs");
-const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
+// Issue #500: imported through the catalog barrel.
+const { CLIENT_CORE } = await import("../renderer/catalog-view.mjs");
 const { renderHtml } = await import("../renderer/index.mjs");
 const { FIXTURE } = await import("./fixtures/renderer-state.mjs");
 

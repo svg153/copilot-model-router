@@ -20,7 +20,12 @@
 
 let routersLockTail = Promise.resolve();
 
-/** Serialises routers mutations: `task` starts once every earlier one settled. */
+/**
+ * Serialises routers mutations: `task` starts once every earlier one settled.
+ *
+ * @param {() => any} task
+ * @returns {Promise<any>} resolves/rejects with `task`'s outcome.
+ */
 export function withRoutersLock(task) {
     const run = routersLockTail.then(() => task());
     // A failed mutation must never wedge the chain: swallow before chaining,

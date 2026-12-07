@@ -19,6 +19,9 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// Issue #543: parser estructurado único compartido con
+// scripts/generate-release-notes.mjs (sin heurísticas duplicadas).
+import { parseMergedPrBullet, parseFullChangelogLine } from "./lib/merge-log.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_CHANGELOG = resolve(REPO_ROOT, "CHANGELOG.md");
@@ -36,10 +39,6 @@ const HEADER = [
     "",
 ].join("\n");
 
-// "* Title by @author in https://github.com/o/r/pull/123" (one --generate-notes bullet).
-const PR_BULLET = /^\*\s+(.+?)\s+by\s+@\S+\s+in\s+(https?:\/\/\S+\/pull\/(\d+))\s*$/;
-// "**Full Changelog**: https://github.com/o/r/compare/v1...v2"
-const FULL_CHANGELOG_LINE = /\*\*Full Changelog\*\*:\s*(\S+)/;
 // New Contributors lists are not release changes; drop them.
 const IGNORED_HEADING = /^##\s+New Contributors/i;
 
@@ -57,9 +56,9 @@ export function parseReleaseBody(body) {
     let compareUrl = null;
     let inIgnoredSection = false;
     for (const line of normalizeEol(body).split("\n")) {
-        const full = line.match(FULL_CHANGELOG_LINE);
+        const full = parseFullChangelogLine(line);
         if (full) {
-            compareUrl = full[1];
+            compareUrl = full;
             continue;
         }
         if (IGNORED_HEADING.test(line)) {
@@ -68,8 +67,8 @@ export function parseReleaseBody(body) {
         }
         if (/^##\s/.test(line)) inIgnoredSection = false;
         if (inIgnoredSection) continue;
-        const m = line.match(PR_BULLET);
-        if (m) bullets.push(`- ${m[1]} ([#${m[3]}](${m[2]}))`);
+        const m = parseMergedPrBullet(line);
+        if (m) bullets.push(`- ${m.title} ([#${m.prNumber}](${m.url}))`);
     }
     return { bullets, compareUrl };
 }

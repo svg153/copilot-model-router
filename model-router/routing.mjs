@@ -65,6 +65,8 @@ export {
     undoRouters,
     reconcileRouters,
     gcOrphanedTmpFiles,
+    withRoutingLock,
+    ROUTING_LOCK_FILE,
 } from "./routing-persistence.mjs";
 
 export { catalogDiagnostics } from "./routing-diagnostics.mjs";
