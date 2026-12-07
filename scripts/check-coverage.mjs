@@ -27,7 +27,7 @@
 //      range-validated, so a malformed summary, a NaN reading or an override
 //      outside 0-100 can never silently pass the gate.
 //
-// Usage: node scripts/check-coverage.mjs [--lines 88] [--branches 84] [--functions 82]
+// Usage: node scripts/check-coverage.mjs [--lines 90] [--branches 84] [--functions 84]
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -41,8 +41,15 @@ import { dirname, resolve } from "node:path";
  *  Issue #429 re-measured the newest runtime in 3 CI runs
  *  (90.52 / 86.14 / 85.71, zero variance) plus 3 local runs; every metric
  *  stayed above the floors, so that leg became a blocking gate — see
- *  docs/testing-ci.md section 4 (policy marker guard). */
-export const THRESHOLDS = { lines: 88, branches: 84, functions: 82 };
+ *  docs/testing-ci.md section 4 (policy marker guard).
+ *
+ *  Issue #590 re-measured after the round-18 tests (d5-d7) landed:
+ *  92.26 / 86.78 / 86.86 on Node 26 (2026-12). Lines and functions were
+ *  raised to keep the ~2-point cushion against the lower reading; branches
+ *  stays at 84 because the round-18 tests did not raise branch coverage
+ *  (86.78 - 85 = 1.78 pts of margin would be below the cushion and could
+ *  flap the blocking Node 26 gate). */
+export const THRESHOLDS = { lines: 90, branches: 84, functions: 84 };
 
 /** #469: the test file whose persistence tests reproduce the #458/#469
  *  anomaly; the preflight probe runs it alone before the coverage run. */
