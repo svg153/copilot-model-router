@@ -41,6 +41,9 @@ export {
     applyRouterPatch,
     routerDecidePrompt,
     parseRouteDecision,
+        parseDisabledProviders,
+        readDisabledProviders,
+        applyProviderKillSwitch,
 } from "./routing-core.mjs";
 
 export {

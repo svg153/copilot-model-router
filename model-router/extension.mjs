@@ -18,6 +18,7 @@ import {
     DEFAULT_PROVIDER_LABELS,
     MODEL_POLICIES,
     buildFallbackCatalog,
+    applyProviderKillSwitch,
     catalogDiagnostics,
     loadRouting,
     normalizeCatalog,
@@ -130,10 +131,16 @@ const coalescedCatalogFetch = singleFlight(async (session, labels, { refresh, re
 async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false } = {}) {
     const labels = providerLabels ?? DEFAULT_PROVIDER_LABELS;
     const now = Date.now();
+    let catalog;
     if (!refresh && !refreshData && catalogCache.value && now - catalogCache.at < CATALOG_TTL_MS) {
-        return catalogCache.value;
+        catalog = catalogCache.value;
+    } else {
+        catalog = await coalescedCatalogFetch(session, labels, { refresh, refreshData });
     }
-    return coalescedCatalogFetch(session, labels, { refresh, refreshData });
+    // Provider kill-switch (issue #643): applied per call so flipping the env
+    // var reactivates a provider on the next fetch; the TTL cache stays
+    // unfiltered and untouched.
+    return applyProviderKillSwitch(catalog);
 }
 
 /** The public benchmark leaderboard the canvas's Benchmarks tab renders. */

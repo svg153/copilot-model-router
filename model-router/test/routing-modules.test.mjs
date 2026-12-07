@@ -58,6 +58,10 @@ const EXPECTED_FACADE = {
     applyRouterPatch: core,
     routerDecidePrompt: core,
     parseRouteDecision: core,
+    // provider kill-switch (catalog.mjs re-export from core)
+    parseDisabledProviders: core,
+    readDisabledProviders: core,
+    applyProviderKillSwitch: core,
     // persistence: paths + routing.json + routers directory IO
     ARTIFACT_DIR: persistence,
     ROUTING_FILE: persistence,

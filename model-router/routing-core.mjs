@@ -26,7 +26,7 @@ import { isSafeRouterName, ROUTER_NAME_RE } from "./routing/routers.mjs";
 // Re-export all domain modules so existing consumers keep importing from here.
 export { COPILOT_HOME, PRICE_TIERS, EXPENSIVE_TIERS, EXTERNAL_PROVIDER_ID, EXTERNAL_PROVIDER_LABEL, DEFAULT_PROVIDER_LABELS, EFFORT_LEVELS, MODEL_POLICIES, BUILTIN_SUBAGENT_TYPES, WORKFLOW_ROLES } from "./routing/constants.mjs";
 export { ClientError } from "./routing/errors.mjs";
-export { fallbackProviderLabel, FALLBACK_MODELS, buildFallbackCatalog, normalizeCatalog, modelsFromCatalog, expensiveModelIds } from "./routing/catalog.mjs";
+export { fallbackProviderLabel, FALLBACK_MODELS, buildFallbackCatalog, normalizeCatalog, modelsFromCatalog, expensiveModelIds, parseDisabledProviders, readDisabledProviders, applyProviderKillSwitch } from "./routing/catalog.mjs";
 export { resolveModelId, normalizeRoutingModels, findInvalidModelPins, assertValidModelPins, resolveOrNull } from "./routing/resolution.mjs";
 export { DEFAULT_ROUTING, setDefaultCatalogLoader, detectedCatalog, defaultRoutingFor } from "./routing/defaults.mjs";
 export { policyProse } from "./routing/policy.mjs";

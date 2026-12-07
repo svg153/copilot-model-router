@@ -16,6 +16,8 @@ export function catalogDiagnostics(routing, catalog) {
         source: catalog?.source ?? "unknown",
         fetchedAt: catalog?.fetchedAt ?? null,
         modelCount: models.length,
+        // Issue #643: provider ids excluded by the kill-switch, when any.
+        disabledProviders: catalog?.disabledProviders ?? [],
         providers: (catalog?.providers ?? []).map((provider) => ({
             id: provider.id,
             label: provider.label,

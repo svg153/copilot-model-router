@@ -112,6 +112,17 @@ function renderCatalogDiagnostics() {
       L("El cambio quedó guardado en disco, pero ese paso no se completó; reintenta la acción o revisa el registro de la extensión. Hay ", "The change was saved to disk, but that step did not complete; retry the action or check the extension log. There are ") +
       degradedRows.length + L(" eventos registrados.", " recorded events.") }));
   }
+  // Issue #643: provider kill-switch indicator. Providers excluded by
+  // MODEL_ROUTER_DISABLED_PROVIDERS are simply absent from the table above;
+  // this note tells the user why they vanished and that removing the env var
+  // reactivates them immediately.
+  var disabledProviders = Array.isArray(catalogDiagnostics.disabledProviders) ? catalogDiagnostics.disabledProviders : [];
+  if (disabledProviders.length) {
+    host.append(el("p", { className: "note", textContent:
+      L("Proveedor(es) desactivado(s) por kill-switch: ", "Provider(s) disabled by kill-switch: ") +
+      disabledProviders.join(", ") +
+      L(". No aparecen en el catálogo ni en las sugerencias de pin. Quita el id de MODEL_ROUTER_DISABLED_PROVIDERS para reactivarlo. ", "They are excluded from the catalog and pin suggestions. Remove the id from MODEL_ROUTER_DISABLED_PROVIDERS to reactivate it. ") }));
+  }
   if (!live) {
     host.append(el("p", { className: "note", textContent:
       catalogSnapshot.diagnostic || L("La petición de modelos en vivo falló o no devolvió modelos; consulta el registro de la extensión para más detalle. El catálogo de respaldo es solo informativo y no puede confirmar disponibilidad.", "The live model request failed or returned no models; check the extension log for more detail. The backup catalog is informational only and cannot confirm availability.") }));

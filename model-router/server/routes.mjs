@@ -27,6 +27,7 @@ import {
     undoRouting,
     undoRouters,
     withRoutingLock,
+    applyProviderKillSwitch,
 } from "../routing.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import {
@@ -134,10 +135,10 @@ export function createRequestHandler(ctx) {
 
         if (req.method === "GET" && url.pathname === "/catalog") {
             const routing = await loadRouting();
-            const catalog = await fetchCatalog({
+            const catalog = applyProviderKillSwitch(await fetchCatalog({
                 refresh: url.searchParams.get("refresh") === "1",
                 providerLabels: routing.providerLabels,
-            });
+            }));
             sendJson(res, 200, { catalog, diagnostics: withDegraded(catalogDiagnostics(routing, catalog)) });
             return;
         }
@@ -172,8 +173,11 @@ export function createRequestHandler(ctx) {
                         sendJson(res, 400, { error: wanted ? `No existe el router «${wanted}».` : "No hay routers que aplicar." });
                         return;
                     }
-                    const catalog = await fetchCatalog({ refresh: true });
-                    const { patch, unresolved, matched } = applyRouterPatch(router, catalog?.providers ?? catalog);
+                    const catalog = applyProviderKillSwitch(await fetchCatalog({ refresh: true }));
+                    // applyRouterPatch also accepts a bare provider array (legacy
+                    // loader shape); the JSDoc union keeps tsc happy either way.
+                    const providers = /** @type {any} */ (catalog?.providers ?? catalog);
+                    const { patch, unresolved, matched } = applyRouterPatch(router, providers);
                     // Issue #637 / #523: apply writes routing.json under the same
                     // cross-process lock as POST /routing, with the read-modify-write
                     // inside the critical section: saveRouting re-reads routing.json
@@ -332,7 +336,7 @@ export function createRequestHandler(ctx) {
 
         if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
             const routing = await loadRouting();
-            const catalog = await fetchCatalog({ providerLabels: routing.providerLabels });
+            const catalog = applyProviderKillSwitch(await fetchCatalog({ providerLabels: routing.providerLabels }));
             const benchmarks = await fetchBenchmarks();
             // Issue #309: renderHtml resolves through the deferred renderer
             // import; doing it before writeHead means a load failure still

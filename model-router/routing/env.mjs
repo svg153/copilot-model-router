@@ -20,6 +20,11 @@ export const ENV_SCHEMA = {
     // Without it the out-of-box cheap-routing default has no provider (defaults.mjs).
     MODEL_ROUTER_PROVIDER_ID: { default: () => "", eager: true, critical: true },
     MODEL_ROUTER_PROVIDER_LABEL: { default: () => "", eager: true },
+    // Issue #643: provider kill-switch. Comma/space-separated provider ids
+    // excluded from the catalog and pin suggestions (catalog.mjs). Read per
+    // call, so flipping it takes effect on the next catalog fetch without a
+    // redeploy — the graceful-degradation path.
+    MODEL_ROUTER_DISABLED_PROVIDERS: { default: () => "" },
     MODEL_ROUTER_DEBUG_STACK: { default: () => "0" },
     COPILOT_ROUTER_PROFILE_STARTUP: { default: () => "0" },
     COPILOT_ROUTER_FSYNC: { default: () => "0" },

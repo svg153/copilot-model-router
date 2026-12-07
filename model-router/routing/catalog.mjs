@@ -3,6 +3,7 @@
 
 import { applyEnrichment } from "../enrichment.mjs";
 import { DEFAULT_PROVIDER_LABELS, EXPENSIVE_TIERS } from "./constants.mjs";
+import { readEnv } from "./env.mjs";
 
 /**
  * A bring-your-own-key provider usually reports its own opaque id (a UUID or a
@@ -171,4 +172,63 @@ export function expensiveModelIds(catalog) {
         .flatMap((group) => group.models)
         .filter((model) => EXPENSIVE_TIERS.has(model.tier))
         .map((model) => model.id);
+}
+
+// --- Provider kill-switch (issue #643) -------------------------------------
+//
+// When an upstream provider is down, the router should degrade gracefully
+// instead of keeping pinning against it. MODEL_ROUTER_DISABLED_PROVIDERS
+// (routing/env.mjs) lists provider ids to exclude; the exclusion happens at
+// catalog-assembly time, so the existing routing engine is untouched: a
+// disabled provider simply has no models to route, suggest, or display.
+// Matching is exact on the provider id, case-insensitive (provider ids are
+// UUIDs/hostnames, which are case-insensitive in practice).
+
+/**
+ * Parses the raw kill-switch value into a deduplicated list of provider ids.
+ * Accepts comma- or whitespace-separated ids; empty entries are dropped.
+ *
+ * @param {string | null | undefined} raw
+ * @returns {string[]}
+ */
+export function parseDisabledProviders(raw) {
+    const parts = String(raw ?? "").split(/[\s,]+/);
+    const seen = new Set();
+    const ids = [];
+    for (const part of parts) {
+        const id = part.trim();
+        if (!id) continue;
+        const key = id.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        ids.push(id);
+    }
+    return ids;
+}
+
+/** The currently configured disabled-provider ids, read fresh on every call. */
+export function readDisabledProviders() {
+    return parseDisabledProviders(readEnv("MODEL_ROUTER_DISABLED_PROVIDERS"));
+}
+
+/**
+ * Excludes the disabled providers from a catalog (issue #643). Returns the
+ * catalog unchanged (same object identity) when nothing is disabled, so the
+ * TTL cache and every consumer keep the fast path; otherwise a shallow copy
+ * whose `providers` drops the disabled groups and whose `disabledProviders`
+ * lists the configured ids for the panel indicator.
+ *
+ * @param {{ providers?: any[]; [k: string]: any } | null | undefined} catalog
+ * @returns {{ providers?: any[]; disabledProviders?: string[]; [k: string]: any } | null | undefined}
+ */
+export function applyProviderKillSwitch(catalog) {
+    const disabled = readDisabledProviders();
+    if (!disabled.length) return catalog;
+    const disabledKeys = new Set(disabled.map((id) => id.toLowerCase()));
+    const providers = Array.isArray(catalog?.providers) ? catalog.providers : [];
+    return {
+        ...(catalog ?? {}),
+        providers: providers.filter((provider) => !disabledKeys.has(String(provider?.id ?? "").toLowerCase())),
+        disabledProviders: disabled,
+    };
 }

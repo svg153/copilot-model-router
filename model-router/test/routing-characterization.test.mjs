@@ -285,7 +285,9 @@ test("catalogDiagnostics fija la forma del objeto (source/fetchedAt/modelCount/p
             providers: [{ id: "byok", label: "BYOK", models: [{ id: "byok/x" }] }],
         }
     );
-    assert.deepEqual(Object.keys(result).sort(), ["fetchedAt", "modelCount", "providers", "roles", "source", "subagents"]);
+    // Issue #643 added disabledProviders (kill-switch indicator passthrough).
+    assert.deepEqual(Object.keys(result).sort(), ["disabledProviders", "fetchedAt", "modelCount", "providers", "roles", "source", "subagents"]);
+    assert.deepEqual(result.disabledProviders, [], "empty kill-switch lists no providers");
     assert.deepEqual(Object.keys(result.roles), ["orchestrate", "plan", "execute", "verify"]);
     assert.equal(result.roles.orchestrate.available, true);
     assert.equal(result.roles.plan.model, "");
