@@ -379,18 +379,27 @@ Its protections:
   router; there is no consolidated `routers.json`) and reset/undo only change anything if
   the request echoes the per-instance token (`X-Router-Token`) that the canvas HTML receives
   in `BOOT.routerToken`.
-- **Scope of the optimistic-concurrency 412 (issue #182)**: mutations of `routing.json` and
-  `routers/` are serialized by a promise mutex **within each server process** (#167): two
-  concurrent writes with the same `baseRevision` in one process can never clobber — exactly
-  one lands, the rest get 412. There is **no cross-process lock file**: every open canvas
-  instance boots its own loopback server over the same artifacts directory, so two separate
-  processes can both pass the revision check inside the read-then-write window and the
-  second can silently overwrite the first. Cross-process protection is best-effort (a write
-  already on disk when the revision is read is detected; one that lands just after the check
-  is not). This is documented rather than locked with a file because no two-process test
-  demonstrates a reproducible clobber, and a stale lock (a process killed before cleanup)
-  would add a worse failure mode than the narrow race it would close. The same scope applies
-  to `reconcileRouters()`, which settles rename journals another process wrote mid-operation.
+- **Scope of the optimistic-concurrency 412 (issue #182; cross-process lock for
+  `routing.json` since #523/#534)**: `routing.json` and `routers/` are protected against
+  concurrent writes with different mechanisms. **`routing.json`**: every canvas window
+  boots its own loopback server over the same artifacts directory, so serialising only
+  within one process is not enough; since #523/#534 the full read-check-write window of
+  the HTTP handlers runs inside `withRoutingLock`
+  (`model-router/persistence/routing-lock.mjs`), an atomic cross-process lock file
+  (exclusive-create `open(..., "wx")`) next to `routing.json`, with a live-PID probe, a
+  stale-lock TTL and guaranteed release in a `finally` block (`release()` only unlinks a
+  lock whose recorded PID is this process's — TOCTOU fix in #547). The 412 is therefore
+  **reliable cross-process**: if another process saved first, the on-disk revision no
+  longer matches and the conflict is detected deterministically (the message was
+  hardened in #537, without the old "best-effort" caveat). **`routers/`**: mutations are
+  serialised by a promise mutex **within each server process** (#167, `withRoutersLock`
+  in `model-router/persistence/routers-lock.mjs`): two concurrent writes with the same
+  `baseRevision` in one process can never clobber — exactly one lands, the rest get 412
+  — but protection **across processes remains best-effort** (limitation documented in
+  #182; documented rather than locked with a lock file because no two-process test
+  demonstrates a reproducible clobber on that path). The same per-process scope applies
+  to `reconcileRouters()`, which settles rename journals another process wrote
+  mid-operation.
 - **`Cache-Control: no-store` on every dynamic GET/SSE response** (`/routing`, `/routers`,
   `/catalog`, `/data`, `/defaults`, `/events`, the HTML and the JSON errors): routing data
   never lands in webview or intermediary caches. The single deliberate exception:
