@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
+import { writeAtomic } from "../persistence/atomic-write.mjs";
 import { removeTempDir } from "./suite-helpers.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -116,9 +117,14 @@ test("flag on: exactly one sync runs strictly before the rename", async () => {
     syncEvents = [];
     const target = join(routersDir, "fsync-on-router.json");
     watchedTarget = target;
-    assert.ok(!existsSync(target), "the target is brand new before the save");
+    assert.ok(!existsSync(target), "the target is brand new before the write");
     try {
-        await routing.saveRouter(routerDoc("fsync-on-router"));
+        // Issue #638: saveRouter now fans out into several atomic writes (the
+        // undo-snapshot level files + the router file), so the "exactly one
+        // sync per tmp" invariant is asserted on writeAtomic itself; the
+        // saveRouter-level smoke below proves the facade still routes through
+        // it with every sync strictly before its rename.
+        await writeAtomic(target, JSON.stringify(routerDoc("fsync-on-router")));
     } finally {
         watchedTarget = null;
         delete process.env.COPILOT_ROUTER_FSYNC;
@@ -129,9 +135,31 @@ test("flag on: exactly one sync runs strictly before the rename", async () => {
         false,
         "the sync saw no target yet: it happened before the rename moved the tmp onto it"
     );
-    assert.ok(existsSync(target), "after the save the target exists");
+    assert.ok(existsSync(target), "after the write the target exists");
     const raw = await readFile(target, "utf8");
     assert.equal(JSON.parse(raw).name, "fsync-on-router", "synced content is complete");
+});
+
+test("flag on: saveRouter flushes every atomic write before its rename", async () => {
+    await mkdir(routersDir, { recursive: true });
+    process.env.COPILOT_ROUTER_FSYNC = "1";
+    syncEvents = [];
+    const target = join(routersDir, "fsync-save-router.json");
+    watchedTarget = target;
+    try {
+        await routing.saveRouter(routerDoc("fsync-save-router"));
+    } finally {
+        watchedTarget = null;
+        delete process.env.COPILOT_ROUTER_FSYNC;
+    }
+    assert.ok(syncEvents.length >= 1, "the flag-on save flushed at least one tmp");
+    assert.ok(
+        syncEvents.every((event) => event.targetExists === false),
+        "every sync ran strictly before its rename: no target existed yet at sync time"
+    );
+    assert.ok(existsSync(target), "after the save the target exists");
+    const raw = await readFile(target, "utf8");
+    assert.equal(JSON.parse(raw).name, "fsync-save-router", "saved content is complete");
 });
 
 test("flag on: routing.json saves keep working and no tmp is stranded", async () => {
