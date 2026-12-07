@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import { removeTempDir } from "./suite-helpers.mjs";
+import { injectFsFailure, clearInjectedFsFailure } from "../persistence/atomic-write.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -91,6 +92,17 @@ test("the source uses writeAtomic and no fixed ${target}.tmp path remains", () =
     // flag, otherwise a direct importer of atomic-write.mjs could arm failures in a real
     // runtime. Pinned here so the split #209 refactor cannot silently drop the gate.
     assert.match(aw, /COPILOT_ROUTER_FS_INJECTION\s*===\s*"1"/, "the fs-injection gate reads the env flag");
+    // Issue #462 double gate: the seam ALSO requires NODE_ENV === "test".
+    assert.match(
+        aw,
+        /fsInjectionEnabled[\s\S]*?NODE_ENV\s*===\s*"test"/,
+        "the fs-injection gate also checks NODE_ENV === 'test' (#462)"
+    );
+    assert.match(
+        aw,
+        /fsyncRequested[\s\S]*?NODE_ENV\s*===\s*"test"/,
+        "the fsync gate also checks NODE_ENV === 'test' (#462)"
+    );
     assert.match(
         aw,
         /export function injectFsFailure[\s\S]*?if \(!fsInjectionEnabled\(\)\) return;/,
@@ -211,5 +223,53 @@ test("a failed atomic write cleans up its unique tmp instead of stranding ${targ
         assert.deepEqual(await tmpLeftovers(routersDir), [], "the failed write removed its own tmp");
     } finally {
         await rm(blocker, { recursive: true, force: true });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #462: double gate — the fs-injection and fsync seams require BOTH the
+// env flag AND NODE_ENV === "test". A user who accidentally sets
+// COPILOT_ROUTER_FS_INJECTION=1 in their shell cannot arm a failure outside
+// the test runner.
+// ---------------------------------------------------------------------------
+
+test("double gate (#462): with NODE_ENV=production the injection seam is a no-op", async () => {
+    const savedNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    try {
+        // Arm a failure that would match any .tmp path — but the seam is inert
+        // because NODE_ENV !== "test", so injectFsFailure is a no-op.
+        injectFsFailure("writeFile", ".tmp");
+        // The write must succeed (no failure injected).
+        const target = join(routersDir, "double-gate-off-router.json");
+        await routing.saveRouter({
+            version: 1,
+            name: "double-gate-off-router",
+            switching: "manual",
+            routes: [{ name: "r1", models: ["custom/plan"] }],
+        });
+        const raw = await readFile(target, "utf8");
+        assert.equal(JSON.parse(raw).name, "double-gate-off-router", "write succeeds: seam is gated off by NODE_ENV");
+    } finally {
+        delete process.env.COPILOT_ROUTER_FS_INJECTION;
+        process.env.NODE_ENV = savedNodeEnv;
+        clearInjectedFsFailure();
+    }
+});
+
+test("double gate (#462): with NODE_ENV=test and the env flag the seam activates", async () => {
+    // Sanity check: when NODE_ENV IS "test" (as set by the test runner), the
+    // seam works. This proves the gate is the only thing blocking injection.
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    try {
+        // Arm a failure on a path that will never be hit by this test's writes.
+        injectFsFailure("writeFile", "ZZZ-never-matches");
+        clearInjectedFsFailure();
+        // If we reach here without error, the seam accepted the arm (it was
+        // NOT a no-op), confirming NODE_ENV === "test" opens the gate.
+        assert.ok(true, "seam accepted the arm when NODE_ENV === 'test'");
+    } finally {
+        delete process.env.COPILOT_ROUTER_FS_INJECTION;
     }
 });

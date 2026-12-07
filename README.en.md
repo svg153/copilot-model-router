@@ -493,6 +493,7 @@ The README is a quickstart overview. The detail lives in modular documents under
 | `docs/configuration.md` | Configuration deep dive: permanent pins without the extension, Auto, external providers and fallback chains (issue #337). |
 | `docs/server-internals.md` | Server internals: per-request idle timeout (issue #278) and the round-14 module layout (issue #337). |
 | `docs/testing-ci.md` | Every test, lint, golden and end-to-end gate, locally and in CI (issue #337). |
+| `docs/snapshot-weight-strategy.md` | The `models-enriched.json` weight decision: measured metrics, the heaviest fields and revisit triggers (issue #468). |
 
 ## Notes
 

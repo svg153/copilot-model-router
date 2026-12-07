@@ -8,6 +8,25 @@
 // `--lines <n> --branches <n> --functions <n>` when a deliberate change needs a
 // temporary lower bar.
 //
+// Issue #469 hardens the gate against the Node 22 pin-healing fragility that
+// blocked #458 (checkpoints 125-130): Node 22's test runner executes a
+// top-level after() hook BEFORE the file's registered tests when the file
+// mixes top-level `await import()` with hook registration, so the teardown in
+// pin-validation.test.mjs (setDefaultCatalogLoader(null)) emptied the catalog
+// before the persistence tests ran and pin healing became a no-op. The
+// coverage gate inherited that fragility — the suite failure surfaced as an
+// opaque "the test suite itself failed" and the gate went red for a reason
+// unrelated to coverage. Mitigations (the floors 88/84/82 are NOT relaxed):
+//   1. a pin-healing preflight probe runs the persistence tests alone before
+//      the coverage run, so this failure class is caught early with an
+//      accurate diagnosis instead of a confusing suite-level one;
+//   2. any suite failure whose failing lines match the pin-healing signature
+//      prints the #458/#469 diagnosis;
+//   3. summary parsing, plausibility and floor evaluation are exported as
+//      pure functions (tests import them without launching the suite) and
+//      range-validated, so a malformed summary, a NaN reading or an override
+//      outside 0-100 can never silently pass the gate.
+//
 // Usage: node scripts/check-coverage.mjs [--lines 88] [--branches 84] [--functions 82]
 
 import { spawn } from "node:child_process";
@@ -23,7 +42,11 @@ import { dirname, resolve } from "node:path";
  *  (90.52 / 86.14 / 85.71, zero variance) plus 3 local runs; every metric
  *  stayed above the floors, so that leg became a blocking gate — see
  *  docs/testing-ci.md section 4 (policy marker guard). */
-const THRESHOLDS = { lines: 88, branches: 84, functions: 82 };
+export const THRESHOLDS = { lines: 88, branches: 84, functions: 82 };
+
+/** #469: the test file whose persistence tests reproduce the #458/#469
+ *  anomaly; the preflight probe runs it alone before the coverage run. */
+export const PIN_HEALING_PROBE = "model-router/test/pin-validation.test.mjs";
 
 function parseArgs(argv) {
   const floors = { ...THRESHOLDS };
@@ -36,64 +59,185 @@ function parseArgs(argv) {
       console.error(`check-coverage: ${key} requires a numeric value`);
       process.exit(2);
     }
+    // #469: an override outside 0-100 would silently neuter the gate
+    // (--lines 150 or --lines -5 both let everything through), so reject it
+    // instead of letting a typo disable the policy.
+    if (value < 0 || value > 100) {
+      console.error(`check-coverage: ${key} must be between 0 and 100 (got ${value})`);
+      process.exit(2);
+    }
     floors[name] = value;
     i += 1;
   }
   return floors;
 }
 
-const floors = parseArgs(process.argv.slice(2));
+/**
+ * Extracts the "all files" summary metrics from the coverage output. The
+ * summary line looks like:
+ *   all files                     |  95.32 |    90.43 |   92.42 |
+ * Prefixed with "#" (TAP, Node 20/22) or "ℹ" (spec-style, newer Node).
+ * Exported for tests (#469); returns null when the line is absent.
+ */
+export function parseCoverageSummary(output) {
+  const match = /all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/.exec(output);
+  if (!match) return null;
+  return { lines: Number(match[1]), branches: Number(match[2]), functions: Number(match[3]) };
+}
 
-const child = spawn(
-  process.execPath,
-  // Node >= 21 expands this glob itself; passing the bare directory instead
-  // makes Node 22 treat it as an entry module (MODULE_NOT_FOUND) when
-  // combined with --experimental-test-coverage.
-  ["--test", "--experimental-test-coverage", "model-router/test/**/*.test.mjs"],
-  { cwd: resolve(dirname(fileURLToPath(import.meta.url)), ".."), stdio: ["ignore", "pipe", "pipe"] },
-);
+/**
+ * #469: true when every measured metric is a finite 0-100 percentage. A NaN
+ * or out-of-range reading (a changed summary format, a corrupted run) must
+ * never pass the gate silently — `NaN < floor` is false, so an unchecked
+ * comparison would report success.
+ */
+export function isPlausibleMeasurement(measured) {
+  return ["lines", "branches", "functions"].every((metric) => {
+    const value = measured?.[metric];
+    return Number.isFinite(value) && value >= 0 && value <= 100;
+  });
+}
 
-let output = "";
-child.stdout.on("data", (chunk) => { output += chunk; });
-child.stderr.on("data", (chunk) => { output += chunk; });
-
-child.on("close", (code) => {
-  if (code !== 0) {
-    console.error(`check-coverage: the test suite itself failed (exit ${code}); fixing tests comes before coverage.`);
-    console.error(output.split(/\r?\n/).filter((line) => /^not ok|✖|fail/i.test(line)).slice(0, 20).join("\n"));
-    process.exit(code || 1);
-  }
-  // The summary line looks like:
-  //   all files                     |  95.32 |    90.43 |   92.42 |
-  // Prefixed with "#" (TAP, Node 20/22) or "ℹ" (spec-style, newer Node).
-  const match = output.match(/all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/);
-  if (!match) {
-    console.error("check-coverage: could not parse the coverage summary (\"all files\" line not found).");
-    console.error("If this Node version changed the --experimental-test-coverage output, update the regex here.");
-    process.exit(1);
-  }
-  const measured = { lines: Number(match[1]), branches: Number(match[2]), functions: Number(match[3]) };
+/** Metrics below their floor, as human-readable violation strings. */
+export function evaluateCoverageFloors(measured, floors) {
   const violations = [];
   for (const metric of ["lines", "branches", "functions"]) {
     if (measured[metric] < floors[metric]) {
       violations.push(`${metric} ${measured[metric]}% < floor ${floors[metric]}%`);
     }
   }
-  console.log(`check-coverage: lines ${measured.lines}% / branches ${measured.branches}% / functions ${measured.functions}%`);
-  console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/testing-ci.md section 4)`);
-  // #414: print the margin over the floors per metric so drift on a different
-  // Node major (e.g. the informational Node 26 leg) is visible in the log.
-  const marginPts = (metric) => {
-    const delta = measured[metric] - floors[metric];
-    return `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
-  };
-  console.log(
-    `check-coverage: margins (measured - floor, pts) lines ${marginPts("lines")} / branches ${marginPts("branches")} / functions ${marginPts("functions")}`,
-  );
-  if (violations.length > 0) {
-    console.error(`check-coverage: COVERAGE REGRESSION: ${violations.join("; ")}.`);
-    console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/testing-ci.md.");
-    process.exit(1);
+  return violations;
+}
+
+/**
+ * #469: diagnosis for the failure class that blocked #458 — pin-healing tests
+ * failing because the catalog loader was emptied before they ran (Node 22 runs
+ * a top-level after() hook before the file's tests when the file mixes
+ * top-level `await import()` with hook registration). Returns null when the
+ * failing lines do not match the pin-healing signature.
+ */
+export function pinHealingFailureHint(nodeVersion, output) {
+  const failedLines = String(output ?? "").split(/\r?\n/).filter((line) => /^not ok|✖|fail/i.test(line));
+  if (!failedLines.some((line) => /pin|heal/i.test(line))) return null;
+  const major = Number(/^v?(\d+)/.exec(String(nodeVersion ?? ""))?.[1]);
+  const anomaly = Number.isFinite(major) && major <= 22
+    ? [
+        `On Node ${major} the test runner can execute a top-level after() hook`,
+        "before the file's registered tests when the file mixes top-level",
+        "`await import()` with hook registration: the teardown ran",
+        "setDefaultCatalogLoader(null) before the persistence tests, emptied",
+        "the catalog and turned pin healing into a no-op (#458, #469).",
+      ].join(" ")
+    : "The catalog loader may have been emptied before the pin tests ran (the #458/#469 failure class).";
+  return [
+    "check-coverage: the failing tests match the pin-healing class (#458/#469).",
+    anomaly,
+    "Fix the test isolation instead of relaxing the floors: wrap the",
+    "persistence tests in describe() with a beforeEach that re-arms",
+    "setDefaultCatalogLoader and keep after() inside the describe (the #458",
+    `fix, ${PIN_HEALING_PROBE}).`,
+  ].join(" ");
+}
+
+/** #469: runs the pin-healing probe alone on this runtime (no coverage
+ *  instrumentation), so a test-runner anomaly is attributed accurately. */
+function runPinHealingPreflight(cwd) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ["--test", PIN_HEALING_PROBE], {
+      cwd, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    child.on("close", (code) => done({ code: code ?? 1, output }));
+  });
+}
+
+/** #469: direct-execution guard so tests can import the pure functions above
+ *  without launching the coverage run (same pattern as check-coverage-node.mjs). */
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const self = fileURLToPath(import.meta.url);
+  if (resolve(entry) === self) return true;
+  return process.platform === "win32" && resolve(entry).toLowerCase() === self.toLowerCase();
+}
+
+async function main() {
+  const floors = parseArgs(process.argv.slice(2));
+  const cwd = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+  // #469 preflight: verify pin healing works on this runtime before spending
+  // minutes on the coverage run. A failure here is the #458 class: attribute
+  // it accurately instead of letting it surface as an opaque suite failure.
+  const probe = await runPinHealingPreflight(cwd);
+  if (probe.code !== 0) {
+    console.error(`check-coverage: PIN-HEALING PREFLIGHT FAILED on Node ${process.version} (exit ${probe.code}).`);
+    console.error(probe.output.split(/\r?\n/).filter((line) => /^not ok|✖|fail/i.test(line)).slice(0, 20).join("\n"));
+    const hint = pinHealingFailureHint(process.version, probe.output);
+    if (hint) console.error(hint);
+    else console.error(`check-coverage: fix ${PIN_HEALING_PROBE} before measuring coverage; the floors are not the problem.`);
+    process.exit(probe.code || 1);
   }
-  console.log("check-coverage: all metrics at or above the documented floors.");
-});
+  console.log(`check-coverage: pin-healing preflight passed on Node ${process.version} (${PIN_HEALING_PROBE}).`);
+
+  const child = spawn(
+    process.execPath,
+    // Node >= 21 expands this glob itself; passing the bare directory instead
+    // makes Node 22 treat it as an entry module (MODULE_NOT_FOUND) when
+    // combined with --experimental-test-coverage.
+    ["--test", "--experimental-test-coverage", "model-router/test/**/*.test.mjs"],
+    { cwd, stdio: ["ignore", "pipe", "pipe"] },
+  );
+
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+
+  child.on("close", (code) => {
+    if (code !== 0) {
+      console.error(`check-coverage: the test suite itself failed (exit ${code}); fixing tests comes before coverage.`);
+      console.error(output.split(/\r?\n/).filter((line) => /^not ok|✖|fail/i.test(line)).slice(0, 20).join("\n"));
+      // #469: if the failing lines match the pin-healing signature anyway,
+      // add the #458/#469 diagnosis instead of leaving it opaque.
+      const hint = pinHealingFailureHint(process.version, output);
+      if (hint) console.error(hint);
+      process.exit(code || 1);
+    }
+    const measured = parseCoverageSummary(output);
+    if (!measured) {
+      console.error("check-coverage: could not parse the coverage summary (\"all files\" line not found).");
+      console.error("If this Node version changed the --experimental-test-coverage output, update the regex here.");
+      process.exit(1);
+    }
+    // #469: refuse to pass the gate on an implausible reading (NaN or
+    // out-of-range) — a format change must fail loudly, not silently pass.
+    if (!isPlausibleMeasurement(measured)) {
+      console.error(`check-coverage: implausible coverage summary (${JSON.stringify(measured)});`);
+      console.error("every metric must be a finite percentage between 0 and 100. Refusing to pass the gate on an unparsable reading.");
+      process.exit(1);
+    }
+    const violations = evaluateCoverageFloors(measured, floors);
+    console.log(`check-coverage: lines ${measured.lines}% / branches ${measured.branches}% / functions ${measured.functions}%`);
+    console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/testing-ci.md section 4)`);
+    // #414: print the margin over the floors per metric so drift on a different
+    // Node major (e.g. the informational Node 26 leg) is visible in the log.
+    const marginPts = (metric) => {
+      const delta = measured[metric] - floors[metric];
+      return `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
+    };
+    console.log(
+      `check-coverage: margins (measured - floor, pts) lines ${marginPts("lines")} / branches ${marginPts("branches")} / functions ${marginPts("functions")}`,
+    );
+    if (violations.length > 0) {
+      console.error(`check-coverage: COVERAGE REGRESSION: ${violations.join("; ")}.`);
+      console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/testing-ci.md.");
+      process.exit(1);
+    }
+    console.log("check-coverage: all metrics at or above the documented floors.");
+  });
+}
+
+if (isDirectRun()) {
+  main();
+}
