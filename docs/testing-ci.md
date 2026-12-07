@@ -15,6 +15,14 @@ The routing regression tests run with `npm test`, which delegates to
 see `package.json`). The wrapper `scripts/run-tests.mjs` sets `NODE_ENV=test`
 before spawning the test process — required by the double-gated fs-injection
 and fsync seams (issue #462, section 1b below).
+The isolation check runs with `npm run test:isolated`
+(`scripts/run-tests-isolated.mjs`, issue #519): it walks the same
+`model-router/test/` tree and runs every `*.test.mjs` file in its own Node
+process (`node --test <file>` with `NODE_ENV=test`, sequentially), failing
+with a per-file summary if any file does not pass on its own — catching
+cross-test pollution (shared globals, ENV mutation, execution-order
+dependence) that a single shared-process run can hide. It is an on-demand
+diagnostic, not a CI gate; `--fail-fast` stops at the first failure.
 Static analysis runs with `npm run lint` (`eslint . --max-warnings 0`, issue #199):
 a correction-only rule set — the JavaScript recommended rules minus formatting,
 enumerated in `eslint.config.mjs` — over the repo's own `.mjs`/`.js`, with
@@ -77,7 +85,7 @@ conflict modal discard local changes, the UI-language toggle (`UI_LANG`,
 on confirm, `baseRevision` protected per #102), catalog/data refresh (fallback vs
 live), and a degraded save followed by an English undo (#120 + #142).
 
-ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
+ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). La comprobación de aislamiento se lanza con `npm run test:isolated` (`scripts/run-tests-isolated.mjs`, issue #519): recorre el mismo árbol `model-router/test/` y ejecuta cada fichero `*.test.mjs` en su propio proceso Node (`node --test <fichero>` con `NODE_ENV=test`, secuencialmente), fallando con un resumen por fichero si alguno no pasa por sí solo — para detectar contaminación entre tests (estado global compartido, mutación de ENV, dependencia del orden de ejecución) que una corrida en un único proceso compartido puede ocultar. Es un diagnóstico bajo demanda, no un gate de CI; `--fail-fast` detiene la corrida en el primer fallo. El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
 Tras un cambio intencional y revisado del renderer, los pines dorados se regeneran con `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`, issue #261). Cada módulo `renderer/client-*.mjs` tiene su propio pin `__golden__/client-*.js`, y la suite falla si se añade un módulo cliente sin pin o si `update-goldens.mjs` deja de regenerarlo. Reescribir un golden es siempre un acto deliberado: sin `--yes` (o `UPDATE_GOLDENS=1`) el script sale con 1 y no escribe nada, `npm run goldens:check` solo informa de la deriva, y `.github/workflows/test.yml` ejecuta esa comprobación — así que un `npm test` a secas sigue fallando ante la deriva en lugar de curarla. `npm run regen-golden` sobrevive solo como alias deprecado que reenvía al mismo script con guardas. El flujo completo de ficheros dorados — comandos, gate de CI y pasos de regeneración — vive en [`golden-files.md`](golden-files.md).
 
