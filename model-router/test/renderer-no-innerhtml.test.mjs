@@ -11,11 +11,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { ESLint } from "eslint";
+// The CI test matrix runs WITHOUT `npm ci` (no node_modules), so eslint may be
+// absent there; the lint job exercises this file explicitly (see test.yml),
+// where devDependencies exist. Best-effort guard: skip when eslint is not
+// installed instead of crashing the whole matrix with ERR_MODULE_NOT_FOUND.
+const eslintModule = await import("eslint").catch(() => undefined);
+const ESLintCtor = eslintModule?.ESLint;
 
 const repoRoot = join(dirname(dirname(fileURLToPath(import.meta.url))), "..");
 
-const eslint = new ESLint({ cwd: repoRoot });
+const eslint = ESLintCtor ? new ESLintCtor({ cwd: repoRoot }) : undefined;
+const skipReason = ESLintCtor
+  ? false
+  : "eslint not installed (CI test job runs without npm ci); lint job exercises this file";
 
 // filePath dentro del patrón files de la entrada nueva, para que la flat
 // config resuelva la regla no-restricted-syntax del renderer.
@@ -29,7 +37,7 @@ function restrictedMessages(results) {
   );
 }
 
-test("no-restricted-syntax reports innerHTML/outerHTML/insertAdjacentHTML sinks in the renderer", async () => {
+test("no-restricted-syntax reports innerHTML/outerHTML/insertAdjacentHTML sinks in the renderer", { skip: skipReason }, async () => {
   const code = [
     "const el = document.getElementById('out');",
     "el.innerHTML = value;",
@@ -43,7 +51,7 @@ test("no-restricted-syntax reports innerHTML/outerHTML/insertAdjacentHTML sinks 
   assert.ok(messages.every((m) => m.includes("issue #522")));
 });
 
-test("no-restricted-syntax stays silent on the safe textContent idiom", async () => {
+test("no-restricted-syntax stays silent on the safe textContent idiom", { skip: skipReason }, async () => {
   const code = [
     "const el = document.getElementById('out');",
     "el.textContent = value;",

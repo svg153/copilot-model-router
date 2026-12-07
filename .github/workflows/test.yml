@@ -55,6 +55,12 @@ jobs:
         # (tsconfig.json). Same Linux-only rationale as the lint step.
         run: npm run typecheck
 
+      - name: ESLint rule regression test (#522)
+        # renderer-no-innerhtml.test.mjs lints with the real flat config via
+        # the eslint API; the test matrix runs without npm ci (the file skips
+        # itself there), so this is where the guard actually executes.
+        run: node --test model-router/test/renderer-no-innerhtml.test.mjs
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
