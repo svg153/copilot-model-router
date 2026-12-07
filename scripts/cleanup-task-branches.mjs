@@ -7,8 +7,14 @@
 //     / `git worktree remove --force`); without it only safe deletions are
 //     attempted.
 //   - A task/* branch is obsolete when its commits are already contained in
-//     `origin/main` (detected with `git branch --merged origin/main` locally
-//     and `git merge-base --is-ancestor` for remote task branches).
+//     `origin/main`, detected two ways (issue #536):
+//       1. Ancestry: `git branch --merged origin/main` locally and
+//          `git merge-base --is-ancestor` for remote task branches.
+//       2. Squash-aware content containment: `git cherry origin/main <branch>`
+//          reports every commit whose patch is already in `origin/main` with a
+//          `-` prefix. A branch whose commits are ALL marked `-` was
+//          squash-merged (same content, different commit), so it counts as
+//          obsolete too. Fail-safe: anything uncertain is kept.
 //   - A worktree is obsolete when its branch is a task/* branch that is
 //     already merged into `origin/main`.
 //   - NEVER touched: the branch of the current worktree, the main worktree,
@@ -66,7 +72,8 @@ export function usage() {
         "                   remove --force). Without it nothing is force-deleted.",
         "  --help           this help.",
         "",
-        "Obsolete = task/* branch whose commits are already in origin/main, or",
+        "Obsolete = task/* branch whose commits are already in origin/main (by",
+        "ancestry OR squash-merge content containment via git cherry), or",
         "worktree whose branch is such a merged task branch. The current worktree",
         "and its branch are never touched; only this repository's worktrees are",
         "considered.",
@@ -99,6 +106,27 @@ export function isAncestor(ancestor, descendant, opts = {}) {
     } catch {
         return false;
     }
+}
+
+/**
+ * True when every commit of `branch` that is not in `upstream` has an
+ * equivalent patch already in `upstream` (issue #536). This detects
+ * squash-merges: the branch's commits differ from main's squashed commit, but
+ * `git cherry` matches them by patch-id (same content → same patch-id).
+ *
+ * Fail-safe by construction: empty output (no unique commits) and any git
+ * failure return false, leaving the ancestry check as the deciding factor.
+ */
+export function isSquashMerged(upstream, branch, opts = {}) {
+    let out;
+    try {
+        out = gitRun(["cherry", upstream, branch], opts);
+    } catch {
+        return false;
+    }
+    const lines = out.split("\n").filter((l) => l.trim());
+    if (lines.length === 0) return false;
+    return lines.every((l) => l.trim().startsWith("-"));
 }
 
 // ── Parsers (pure, unit-testable) ────────────────────────────────────────────
@@ -193,8 +221,11 @@ export function parseMergedBranches(text) {
  *   currentBranch        branch checked out in the current worktree (null if detached)
  *   localBranches        all local branch names
  *   mergedLocal          names already merged into origin/main (`git branch --merged`)
+ *   squashMergedLocal    task branches whose content is already in origin/main
+ *                        despite squash-merging (`git cherry`, issue #536)
  *   remoteBranches       origin remote branch names (without `origin/` prefix)
  *   mergedRemote         remote branches whose tip is an ancestor of origin/main
+ *   squashMergedRemote   remote branches squash-contained in origin/main (issue #536)
  *
  * Returns { worktreeRemovals, localDeletions, remoteDeletions, skipped }.
  */
@@ -205,11 +236,13 @@ export function planCleanup({
     currentBranch,
     localBranches,
     mergedLocal,
+    squashMergedLocal = [],
     remoteBranches,
     mergedRemote,
+    squashMergedRemote = [],
 }) {
-    const mergedLocalSet = new Set(mergedLocal);
-    const mergedRemoteSet = new Set(mergedRemote);
+    const mergedLocalSet = new Set([...mergedLocal, ...squashMergedLocal]);
+    const mergedRemoteSet = new Set([...mergedRemote, ...squashMergedRemote]);
 
     const worktreeRemovals = [];
     const localDeletions = [];
@@ -375,6 +408,16 @@ export async function main({ argv = [], cwd = process.cwd(), log = (line) => con
         isAncestor(`refs/remotes/origin/${name}`, "origin/main", gitOpts),
     );
 
+    // Squash-aware detection (issue #536): repo squash-merges PRs, so task
+    // branches are rarely ancestry-merged. A branch whose `git cherry` output
+    // contains no `+` lines has all its content in origin/main already.
+    const squashMergedLocal = localBranches
+        .filter((name) => TASK_BRANCH_RE.test(name) && !mergedLocal.includes(name))
+        .filter((name) => isSquashMerged("origin/main", name, gitOpts));
+    const squashMergedRemote = remoteBranches
+        .filter((name) => TASK_BRANCH_RE.test(name) && !mergedRemote.includes(name))
+        .filter((name) => isSquashMerged("origin/main", `refs/remotes/origin/${name}`, gitOpts));
+
     // The first porcelain entry is the main worktree of this repository.
     const repoRoot = worktrees[0]?.path ?? currentWorktreePath;
 
@@ -385,8 +428,10 @@ export async function main({ argv = [], cwd = process.cwd(), log = (line) => con
         currentBranch,
         localBranches,
         mergedLocal,
+        squashMergedLocal,
         remoteBranches,
         mergedRemote,
+        squashMergedRemote,
     });
 
     formatReport(plan, { apply: opts.apply, force: opts.force, log });

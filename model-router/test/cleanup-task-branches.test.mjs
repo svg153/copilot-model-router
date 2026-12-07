@@ -18,6 +18,7 @@ import {
     parseWorktreePorcelain,
     parseBranchListing,
     parseMergedBranches,
+    isSquashMerged,
     planCleanup,
     main,
 } from "../../scripts/cleanup-task-branches.mjs";
@@ -183,6 +184,40 @@ test("planCleanup: rama actual protegida también en remoto", () => {
         currentBranch: "task/mine",
     });
     assert.deepEqual(plan.remoteDeletions, []);
+});
+
+// ── Detección squash-aware (issue #536, lógica pura) ─────────────────────────
+
+test("planCleanup: rama squash-merkeada (squashMergedLocal) se marca obsoleta", () => {
+    const plan = planBase({
+        localBranches: ["main", "task/squashed", "task/open"],
+        mergedLocal: ["main"],
+        squashMergedLocal: ["task/squashed"],
+    });
+    assert.deepEqual(plan.localDeletions, [{ name: "task/squashed" }]);
+    assert.ok(plan.skipped.some((s) => s.name === "task/open"));
+});
+
+test("planCleanup: rama remota squash-merkeada (squashMergedRemote) se marca obsoleta", () => {
+    const plan = planBase({
+        remoteBranches: ["main", "task/squashed", "task/open"],
+        mergedRemote: [],
+        squashMergedRemote: ["task/squashed"],
+    });
+    assert.deepEqual(plan.remoteDeletions, [{ name: "task/squashed" }]);
+    assert.ok(plan.skipped.some((s) => s.kind === "remote-branch" && s.name === "task/open"));
+});
+
+test("planCleanup: worktree en rama squash-merkeada se elimina", () => {
+    const plan = planBase({
+        worktrees: [
+            { path: "C:/repo", branch: "main" },
+            { path: "C:/linked/wt", branch: "task/squashed" },
+        ],
+        repoRoot: "C:/repo",
+        squashMergedLocal: ["task/squashed"],
+    });
+    assert.deepEqual(plan.worktreeRemovals, [{ path: "C:/linked/wt", branch: "task/squashed" }]);
 });
 
 // ── Fixture repo real (git init/clone/worktree) ──────────────────────────────
@@ -401,5 +436,98 @@ test("main: sin origin/main devuelve 1 con mensaje claro", async () => {
         assert.ok(lines.some((l) => l.includes("origin/main not found")));
     } finally {
         rmSync(base, { recursive: true, force: true });
+    }
+});
+
+// ── Fixture squash-merge real (issue #536) ───────────────────────────────────
+
+/**
+ * Builds a temporary fixture repository whose PRs are squash-merged (the
+ * repo's real convention):
+ *   - task/squashed: committed, squash-merged into main (different commit,
+ *     same content), pushed → obsolete via content containment.
+ *   - task/different: committed with content NOT in main, pushed → kept
+ *     (fail-safe conservative behavior).
+ */
+function createSquashFixture() {
+    const base = mkdtempSync(join(tmpdir(), "cleanup-task-squash-"));
+    const origin = join(base, "origin.git");
+    const work = join(base, "work");
+
+    git(["init", "--bare", "-b", "main", origin], base);
+    git(["clone", origin, work], base);
+    git(["config", "user.email", "test@example.com"], work);
+    git(["config", "user.name", "Test"], work);
+
+    const write = (name, content) => writeFileSync(join(work, name), content);
+
+    write("README.md", "init\n");
+    git(["add", "."], work);
+    git(["commit", "-m", "init"], work);
+    git(["push", "-u", "origin", "main"], work);
+
+    // task/squashed → squash-merged into main and pushed.
+    git(["checkout", "-b", "task/squashed"], work);
+    write("squashed.txt", "squashed content\n");
+    git(["add", "."], work);
+    git(["commit", "-m", "squashed work"], work);
+    git(["push", "-u", "origin", "task/squashed"], work);
+    git(["checkout", "main"], work);
+    git(["merge", "--squash", "task/squashed"], work);
+    git(["commit", "-m", "squashed work (#1)"], work);
+    git(["push", "origin", "main"], work);
+
+    // task/different → own unmerged changes, pushed. Content differs from
+    // anything in main, so it must NOT be detected.
+    git(["checkout", "-b", "task/different"], work);
+    write("different.txt", "unique content not in main\n");
+    git(["add", "."], work);
+    git(["commit", "-m", "different work"], work);
+    git(["push", "-u", "origin", "task/different"], work);
+    git(["checkout", "main"], work);
+
+    return { base, origin, work };
+}
+
+test("fixture squash: rama squash-merkeada detectada como obsoleta (isSquashMerged)", () => {
+    const fx = createSquashFixture();
+    try {
+        // The squash-merged branch: same content, different commit → detected.
+        assert.equal(isSquashMerged("origin/main", "task/squashed", { cwd: fx.work }), true);
+        // The branch with own unmerged changes → NOT detected (fail-safe).
+        assert.equal(isSquashMerged("origin/main", "task/different", { cwd: fx.work }), false);
+    } finally {
+        rmSync(fx.base, { recursive: true, force: true });
+    }
+});
+
+test("fixture squash dry-run: detecta pero no borra la rama squash-merkeada", async () => {
+    const fx = createSquashFixture();
+    try {
+        const code = await main({ argv: [], cwd: fx.work, log: quietLog });
+        assert.equal(code, 0);
+        assert.ok(branchExists("task/squashed", fx.work));
+        assert.ok(remoteBranchExists("task/squashed", fx.work));
+        assert.ok(branchExists("task/different", fx.work));
+    } finally {
+        rmSync(fx.base, { recursive: true, force: true });
+    }
+});
+
+test("fixture squash --apply: borra la rama squash-merkeada y conserva la con cambios propios", async () => {
+    const fx = createSquashFixture();
+    try {
+        const code = await main({ argv: ["--apply"], cwd: fx.work, log: quietLog });
+        assert.equal(code, 0);
+        // Squash-merged branch removed locally and remotely.
+        assert.equal(branchExists("task/squashed", fx.work), false);
+        assert.equal(remoteBranchExists("task/squashed", fx.work), false);
+        // Branch with own unmerged changes kept (conservative fail-safe).
+        assert.ok(branchExists("task/different", fx.work));
+        assert.ok(remoteBranchExists("task/different", fx.work));
+        // main untouched.
+        assert.ok(branchExists("main", fx.work));
+    } finally {
+        rmSync(fx.base, { recursive: true, force: true });
     }
 });

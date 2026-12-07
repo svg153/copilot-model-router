@@ -92,12 +92,20 @@ issue. Cuando el trabajo se mergea, esos artefactos quedan obsoletos. El script
 
 ### Criterio de obsolescencia
 
-Una rama `task/*` es obsoleta cuando sus commits ya están en `origin/main`:
+Una rama `task/*` es obsoleta cuando su contenido ya está en `origin/main`,
+detectado por dos vías (issue #536):
 
-- Ramas locales: detectadas con `git branch --merged origin/main`.
-- Ramas remotas (`origin/task/*`): su punta es ancestro de `origin/main`
+- **Ancestría**: ramas locales con `git branch --merged origin/main`; ramas
+  remotas (`origin/task/*`) cuya punta es ancestro de `origin/main`
   (`git merge-base --is-ancestor`).
-- Worktrees: obsoletos cuando su rama es una rama `task/*` ya mergeada.
+- **Squash-aware (contención de contenido)**: el repo squash-mergea el 100% de
+  sus PRs, así que los commits de una rama `task/*` nunca son ancestros de
+  main. Una rama cuyo `git cherry origin/main <rama>` no tiene ninguna línea
+  `+` (todos sus parches ya están en main con mismo contenido) cuenta como
+  obsoleta. Aplicado también a ramas remotas. Es fail-safe conservador:
+  cualquier duda (salida vacía o error de git) conserva la rama.
+- Worktrees: obsoletos cuando su rama es una rama `task/*` ya obsoleta por
+  cualquiera de las vías anteriores.
 
 ### Protecciones (nunca se toca)
 
@@ -127,4 +135,8 @@ con código 0 también cuando no hay nada que hacer.
 
 - **Issue #518**: "Script de limpieza de ramas task/* y worktrees obsoletos"
 - **Round**: r14 (Software Factory)
+- **Fecha**: 2026-12-07
+- **Issue #536**: "cleanup-task-branches: detectar ramas squash-merkeadas
+  (no solo ancestría)" — detección squash-aware vía `git cherry`.
+- **Round**: r15 (Software Factory)
 - **Fecha**: 2026-12-07
