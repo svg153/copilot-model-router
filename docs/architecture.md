@@ -218,6 +218,72 @@ server) garantiza que no exista ciclo de importación.
   objeto de contexto construido por `server.mjs`, de modo que el mismo manejador
   corre en pruebas sin el runtime del SDK de Copilot.
 
+### `model-router/` — post-split module map / mapa de módulos post-split (issue #487)
+
+The round-11 splits (issues #465, #466, #470 and the #486 rename) carved
+sub-modules out of the enrichment orchestrator, the undo stack and the renderer.
+Every facade re-exports the symbols its sub-modules own, so external consumers
+(server, routes, persistence, goldens) keep importing from the same entry
+points and nothing broke.
+
+Las divisiones de la ronda 11 (issues #465, #466, #470 y el rename de #486)
+sacaron sub-módulos del orquestador de enriquecimiento, de la pila de deshacer
+y del renderer. Cada fachada reexporta los símbolos que son de sus sub-módulos,
+de modo que los consumidores externos (server, routes, persistence, goldens)
+siguen importando desde los mismos puntos de entrada y nada se rompió.
+
+```
+model-router/
+├── server.mjs                  — entry point: token, límites, listen
+├── server/
+│   ├── http.mjs                — primitivas HTTP + saneo (sin dependencias server/*)
+│   ├── sse.mjs                 — difusión SSE + /events
+│   ├── routes.mjs              — despachador GET/POST
+│   ├── persistence.mjs         — orquestación post-persistencia
+│   ├── profile.mjs             — perfilado de arranque
+│   └── renderer-lazy.mjs       — carga lazy del renderer
+├── routing-core.mjs + routing/ — fachada de dominio + 8 sub-módulos (sección 2)
+├── enrichment.mjs              — orquestador: fetch/retry, caché, constantes públicas
+├── enrichment-parsers.mjs      — parsing puro: buildIndex, lookupModel, lookupBench,
+│                                  readSnapshotFile, sha256Hex (issue #465)
+├── enrichment-scoring.mjs      — scoring: applyEnrichment, benchmarkRows, inferVendor
+│                                  (issue #465)
+├── persistence/
+│   ├── undo-stack.mjs          — lado lectura del undo: depth-cache, readLevels,
+│   │                              re-scan acotado (issue #200, re-dividido en #466)
+│   ├── undo-commands.mjs       — lado escritura: snapshot/mirror/drop/restore
+│   │                              (issue #466; ciclo ESM seguro con undo-stack.mjs)
+│   ├── atomic-write.mjs · paths.mjs · recovery.mjs · rename-journal.mjs ·
+│   ├── router-files.mjs · routers-lock.mjs · tmp-gc.mjs
+└── renderer/
+    ├── index.mjs               — entrada del renderer
+    ├── styles.mjs              — ensamblador: STYLES = STYLES_BASE + STYLES_MODALS
+    ├── styles-constants.mjs    — STYLES_BASE: root, layout, cabecera, tablas, chips
+    ├── styles-modals.mjs       — STYLES_MODALS: modales picker, cards, metros, escena,
+    │                              scrollbars (issue #470; renombrado en #486 desde el
+    │                              antiguo nombre «…-2» sin semántica)
+    ├── client-scene.mjs        — ensamblador de CLIENT_SCENE desde los chunks
+    ├── client-scene-render.mjs — helpers scenePoints() + buildScene() (issue #466)
+    ├── client-routers.mjs      — ensamblador de CLIENT_ROUTERS
+    ├── client-routers-core.mjs — pill de estado, bookkeeping undo, render de lista
+    │                              (issue #470)
+    └── body.mjs · catalog-filter.mjs · client-{actions,bench,catalog,core,guide,
+        modal,routing,sse}.mjs · core-{dom,filter-ui,filtering,format,scoring,
+        state}.mjs — resto de chunks del canvas
+```
+
+Two rules keep the splits honest: the goldens are byte-identical (the
+assembler modules in `renderer/` concatenate the chunks back with
+`join("\n")`, and `scripts/update-goldens.mjs --check` guards them in CI), and
+since the #486 rename the old non-semantic `…-2` file name no longer appears
+anywhere in the repository — `git grep` for it returns zero hits.
+
+Dos reglas mantienen honestas las divisiones: los goldens son byte-idénticos
+(los módulos ensambladores de `renderer/` concatenan los chunks de vuelta con
+`join("\n")`, y `scripts/update-goldens.mjs --check` los custodia en CI), y
+desde el rename de #486 el antiguo nombre «…-2» sin semántica ya no aparece en
+ninguna parte del repositorio: `git grep` sobre él da cero resultados.
+
 ---
 
 ## 3. Server contract / Contrato del servidor
