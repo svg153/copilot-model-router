@@ -187,7 +187,10 @@ async function main() {
     // makes Node 22 treat it as an entry module (MODULE_NOT_FOUND) when
     // combined with --experimental-test-coverage.
     ["--test", "--experimental-test-coverage", "model-router/test/**/*.test.mjs"],
-    { cwd, stdio: ["ignore", "pipe", "pipe"] },
+    // #481 parity: the fs-injection/fsync seams in atomic-write.mjs are
+    // double-gated on NODE_ENV === "test" (scripts/run-tests.mjs:9). Without
+    // this the 9 seam tests fail and the gate reports an opaque suite failure.
+    { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_ENV: "test" } },
   );
 
   let output = "";
