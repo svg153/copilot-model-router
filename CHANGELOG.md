@@ -8,6 +8,10 @@ All notable changes to the model-router extension are documented here.
 This file is updated automatically by `release.yml` after every GitHub
 release, so its entries mirror the published release notes.
 
+## [1.0.153] - 2026-12-07
+
+- No pull requests recorded in the release notes. See the [full diff](https://github.com/svg153/copilot-model-router/compare/v1.0.151...v1.0.153).
+
 ## [1.0.152] - 2026-12-07
 
 - refactor: dividir styles.mjs y client-scene.mjs con split verbatim (#476, #480)
