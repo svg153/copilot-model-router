@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "audit": "npm audit --audit-level=high",
+    "audit:retry": "node scripts/audit-retry.mjs",
     "smoke": "node scripts/smoke.mjs",
     "profile:startup:gate": "node scripts/profile-server-startup.mjs --gate",
     "check:readme": "node scripts/check-readme.mjs",
