@@ -557,8 +557,8 @@ function renderFilterBanner() {
   var host = document.getElementById("filterBanner");
   if (!host) return;
   clear("filterBanner");
-  if (!filterActive()) { host.style.display = "none"; return; }
-  host.style.display = "";
+  if (!filterActive()) { host.classList.add("hidden"); return; }
+  host.classList.remove("hidden");
   var providerInfo = "";
     if (filters.provider !== "all") {
       var pid = filters.provider;

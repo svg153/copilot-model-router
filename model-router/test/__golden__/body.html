@@ -29,7 +29,7 @@
 </nav>
 
 <section class="panel" data-panel="routing" data-active="true">
-  <div class="banner" id="filterBanner" style="display:none"></div>
+  <div class="banner hidden" id="filterBanner"></div>
   <div class="section">
     <h2><span class="ie">Roles del flujo de trabajo</span><span class="ien">Workflow roles</span></h2>
     <p class="sub"><span class="ie">El flujo de trabajo <span class="mono">orchestrate → plan → execute → verify</span> tiene cuatro etapas. Orchestrate descompone la tarea y entrega los objetivos a Plan; no implementa cambios. Elige aquí el modelo y el esfuerzo de razonamiento de cada etapa.</span><span class="ien">The workflow <span class="mono">orchestrate → plan → execute → verify</span> has four stages. Orchestrate breaks down the task and hands the goals to Plan; it does not implement changes. Choose the model and reasoning effort for each stage here.</span></p>
@@ -49,7 +49,7 @@
 </section>
 
 <section class="panel" data-panel="routers">
-  <div class="banner" id="routersBanner" style="display:none"></div>
+  <div class="banner hidden" id="routersBanner"></div>
   <div class="section">
     <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
     <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
@@ -75,13 +75,13 @@
   <div class="section">
     <h2><span class="ie">Catálogo en vivo y diagnósticos de enrutado</span><span class="ien">Live catalog and routing diagnostics</span></h2>
     <p class="sub" id="catalogSub"><span class="ie">Modelos reportados por el runtime de la sesión actual. Esto no es un registro de proveedores ni una prueba de credenciales.</span><span class="ien">Models reported by the current session's runtime. This is not a provider registry nor a credential check.</span></p>
-    <div class="bar-top" style="margin-bottom:10px">
+    <div class="bar-top mb10">
       <button id="refreshCatalog"><span class="ie">Actualizar modelos de la sesión</span><span class="ien">Refresh session models</span></button>
       <span id="catalogRefreshStatus" class="status"></span>
     </div>
-    <div class="filters-row" style="margin-bottom:10px">
+    <div class="filters-row mb10">
       <label for="catalogSearch" class="filters-label"><span class="ie">Buscar</span><span class="ien">Search</span></label>
-      <input type="text" id="catalogSearch" placeholder="Buscar por nombre, ID o fabricante…" style="flex:1;padding:6px 10px;border:1px solid var(--border-color-default,#d1d9e0);border-radius:6px;font-size:13px;max-width:400px">
+      <input type="text" id="catalogSearch" placeholder="Buscar por nombre, ID o fabricante…" class="catalog-search-input">
     </div>
     <div id="catalogDiagnostics"></div>
     <div id="catalogMeta" class="note"></div>
@@ -122,7 +122,7 @@
         <span class="filters-label"><span class="ie">Atajos</span><span class="ien">Shortcuts</span></span>
         <span id="filterActions"></span>
       </div>
-      <div class="note" id="filterNote" style="margin:0"></div>
+      <div class="note m0" id="filterNote"></div>
     </div>
 
     <div class="cards" id="recs"></div>
@@ -154,7 +154,7 @@
   <div class="section">
     <h2><span class="ie">Mapa 3D del panorama</span><span class="ien">3D overview map</span></h2>
     <p class="sub"><span class="ie">Arrastra para girar, usa la rueda para acercarte y pasa el ratón por encima de una esfera para ver el modelo. Es la misma información que la pestaña Comparativa, pero vista como un terreno: se entiende de un vistazo dónde está la frontera buena y barata. Arranca mostrando solo los modelos que puedes elegir, igual que la tabla.</span><span class="ien">Drag to rotate, use the wheel to zoom, and hover over a sphere to see the model. It's the same information as the Benchmarks tab, but seen as a terrain: you can tell at a glance where the good-and-cheap frontier is. It starts showing only the models you can choose, just like the table.</span></p>
-    <div class="bar-top" style="margin-bottom:10px">
+    <div class="bar-top mb10">
       <button id="sceneReset"><span class="ie">Reencuadrar</span><span class="ien">Re-frame</span></button>
       <button id="sceneSpin" aria-pressed="false"><span class="ie">Girar solo</span><span class="ien">Spin only</span></button>
       <button id="sceneMine" class="toggle" aria-pressed="true"><span class="ie">Solo mis modelos</span><span class="ien">Only my models</span></button>

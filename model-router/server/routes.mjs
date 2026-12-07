@@ -27,7 +27,7 @@ import {
     undoRouting,
     undoRouters,
 } from "../routing.mjs";
-import { renderHtmlLater } from "./renderer-lazy.mjs";
+import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REQUEST_TIMEOUT_ERROR,
@@ -323,6 +323,15 @@ export function createRequestHandler(ctx) {
                 routersRevision: await routersRevision(),
                 routersUndos: await routersUndoDepth(),
             });
+            // Issue #464: replace 'unsafe-inline' with SHA-256 hashes of the
+            // inline <script> and <style> blocks emitted by renderHtml.
+            const { scriptHashes, styleHashes } = await computeInlineHashesLater(html);
+            const scriptSrc = scriptHashes.length
+                ? "'self' " + scriptHashes.join(" ")
+                : "'self' 'unsafe-inline'";
+            const styleSrc = styleHashes.length
+                ? "'self' " + styleHashes.join(" ")
+                : "'self' 'unsafe-inline'";
             res.writeHead(200, {
                 "Content-Type": "text/html; charset=utf-8",
                 // The page embeds the per-instance router token: caching it
@@ -330,12 +339,11 @@ export function createRequestHandler(ctx) {
                 "Cache-Control": "no-store",
                 // frame-ancestors 'none': an external page that guesses the
                 // ephemeral loopback port must not iframe the canvas and drive
-                // it with the BOOT.routerToken it can read there. The inline
-                // allowances cover exactly what renderHtml emits (inline module
-                // scripts + <style>); everything else stays same-origin.
+                // it with the BOOT.routerToken it can read there. Inline
+                // scripts/styles are pinned by SHA-256 hash (issue #464).
                 "Content-Security-Policy":
-                    "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
-                    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+                    "default-src 'self'; script-src " + scriptSrc + "; " +
+                    "style-src " + styleSrc + "; img-src 'self' data: blob:; " +
                     "font-src 'self' data:; connect-src 'self'; worker-src blob: 'self'; " +
                     "object-src 'none'; frame-ancestors 'none'",
             });

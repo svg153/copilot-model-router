@@ -441,6 +441,8 @@ dl.defs dd { margin: 2px 0 0 14px; color: var(--text-color-muted, #59636e); }
     min-width: 78px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
     color: var(--text-color-muted, #59636e); font-weight: var(--font-weight-semibold, 600);
 }
+/* Inline-style migration (issue #464). */
+.catalog-search-input { flex: 1; padding: 6px 10px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 6px; font-size: 13px; max-width: 400px; }
 .toggle {
     padding: 3px 11px; border-radius: 999px; font-size: 11px; line-height: 18px; cursor: pointer;
     border: 1px solid var(--border-color-default, #d1d9e0);
@@ -468,6 +470,10 @@ dl.defs dd { margin: 2px 0 0 14px; color: var(--text-color-muted, #59636e); }
     border-radius: 0 10px 10px 0; font-size: 12px;
     background: color-mix(in srgb, var(--color-focus-outline, #0969da) 7%, transparent);
 }
+/* Inline-style migration (issue #464): moved from style="" attrs to classes. */
+.hidden   { display: none; }
+.mb10     { margin-bottom: 10px; }
+.m0       { margin: 0; }
 .axis-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 11px; color: var(--text-color-muted, #59636e); }
 .axis-key b { font-weight: var(--font-weight-semibold, 600); color: var(--text-color-default, #1f2328); }
 .axis-key .swatch {
