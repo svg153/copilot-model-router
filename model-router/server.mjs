@@ -30,6 +30,7 @@ import {
 import { SSE_HEARTBEAT_MS, SSE_MAX_CONNECTIONS, SSE_RETRY_MS } from "./server/sse.mjs";
 import { createPersistence } from "./server/persistence.mjs";
 import { createRequestHandler } from "./server/routes.mjs";
+import { computeInlineHashesLater } from "./server/renderer-lazy.mjs";
 import { createStartupProfiler } from "./server/profile.mjs";
 
 // Issue #278: anti slow-client. The loopback server had zero timeout handling:
@@ -150,6 +151,7 @@ export async function startServer(deps) {
         sseHeartbeatMs,
         sseRetryMs,
         vendorDir: VENDOR_DIR,
+        computeInlineHashes: computeInlineHashesLater,
     });
     profiler.mark("handler-wired");
 

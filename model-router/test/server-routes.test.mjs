@@ -190,3 +190,18 @@ test("GET /events delegates to the SSE stream and opens it for a valid token", a
     assert.match(res.body, /^retry: 3000/);
     assert.ok(entry.clients.has(res), "the stream occupies a live slot");
 });
+
+// Issue #484: CSP fail-closed — if hash computation returns empty, the server
+// must return 500 (never silently fall back to 'unsafe-inline').
+test("CSP fails closed when hash computation returns empty hashes", async () => {
+    logged.length = 0;
+    const { ctx } = baseCtx({
+        computeInlineHashes: async () => ({ scriptHashes: [], styleHashes: [] }),
+    });
+    const res = await invoke(ctx, { url: "/" });
+    assert.equal(res.statusCode, 500,
+        "CSP hash failure must return HTTP 500, not serve 'unsafe-inline'");
+    assert.equal(res.json.error, GENERIC_INTERNAL_ERROR);
+    assert.ok(logged.length > 0, "the CSP failure detail must be logged");
+    assert.match(String(logged[0].message), /CSP hash/i);
+});

@@ -65,6 +65,7 @@ export function createRequestHandler(ctx) {
         sseHeartbeatMs,
         sseRetryMs,
         vendorDir,
+        computeInlineHashes: computeInlineHashesFn = computeInlineHashesLater,
     } = ctx;
 
     return async function handle(req, res) {
@@ -325,13 +326,19 @@ export function createRequestHandler(ctx) {
             });
             // Issue #464: replace 'unsafe-inline' with SHA-256 hashes of the
             // inline <script> and <style> blocks emitted by renderHtml.
-            const { scriptHashes, styleHashes } = await computeInlineHashesLater(html);
-            const scriptSrc = scriptHashes.length
-                ? "'self' " + scriptHashes.join(" ")
-                : "'self' 'unsafe-inline'";
-            const styleSrc = styleHashes.length
-                ? "'self' " + styleHashes.join(" ")
-                : "'self' 'unsafe-inline'";
+            // Issue #484: fail-closed — if the hash pipeline produces no hashes
+            // (e.g. regex regression after a renderer split), return a sanitized
+            // 500 rather than silently falling back to 'unsafe-inline'.
+            const { scriptHashes, styleHashes } = await computeInlineHashesFn(html);
+            if (!scriptHashes.length || !styleHashes.length) {
+                reportUnexpected(new Error(
+                    "CSP hash computation produced empty results — refusing to serve 'unsafe-inline' (issue #484)"
+                ));
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+                return;
+            }
+            const scriptSrc = "'self' " + scriptHashes.join(" ");
+            const styleSrc = "'self' " + styleHashes.join(" ");
             res.writeHead(200, {
                 "Content-Type": "text/html; charset=utf-8",
                 // The page embeds the per-instance router token: caching it
