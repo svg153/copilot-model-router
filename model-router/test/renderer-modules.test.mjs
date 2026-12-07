@@ -14,6 +14,7 @@ const { BODY } = await import("../renderer/body.mjs");
 const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
 const { CLIENT_ROUTING } = await import("../renderer/client-routing.mjs");
 const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
+const { CLIENT_ROUTERS_CORE } = await import("../renderer/client-routers-core.mjs");
 const { CLIENT_CATALOG } = await import("../renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
 const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
@@ -31,6 +32,10 @@ const CLIENT_MODULES = {
     "client-core": CLIENT_CORE,
     "client-routing": CLIENT_ROUTING,
     "client-routers": CLIENT_ROUTERS,
+    // Issue #470: the routing core is a separate module but is still embedded
+    // through CLIENT_ROUTERS (client-routers.mjs re-joins the fragments), so
+    // its first lines appear right after the routers section header.
+    "client-routers-core": CLIENT_ROUTERS_CORE,
     "client-catalog": CLIENT_CATALOG,
     "client-bench": CLIENT_BENCH,
     "client-scene": CLIENT_SCENE,
