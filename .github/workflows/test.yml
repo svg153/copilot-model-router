@@ -286,3 +286,30 @@ jobs:
         shell: bash
         run: node scripts/check-release-integrity.mjs
 
+  install-backup-restore:
+    # Issue #605: dedicated gate for the backup/restore logic in install.ps1.
+    # install.ps1 preserves a user's artifacts/routing.json across reinstalls
+    # (backup in memory before the overwrite, restore afterwards). The suite
+    # model-router/test/install-backup-restore.test.mjs drives the real script
+    # against a throwaway COPILOT_HOME — through the -CopilotHome/-Force seam it
+    # already exposes — so it never touches the real user tree or the browser
+    # registration, and asserts the restored routing.json is byte-for-byte.
+    # windows-latest because that is the platform install.ps1 targets and where
+    # pwsh is the native shell; the `test` matrix above also runs this file on
+    # ubuntu-latest, so the cross-platform Join-Path fix is verified there too.
+    # pwsh is preinstalled on GitHub-hosted runners, so no extra setup is needed.
+    # Blocking by design: no continue-on-error.
+    runs-on: windows-latest
+    # Bound the job so a hung Read-Host child fails fast instead of burning the
+    # default ~360 min timeout (same rationale as startup-perf-gate, #555).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: install.ps1 backup/restore tests (#605)
+        shell: pwsh
+        run: node scripts/run-tests.mjs --test model-router/test/install-backup-restore.test.mjs

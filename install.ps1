@@ -33,6 +33,12 @@ if (-not (Test-Path $source)) {
 $extensionsDir = Join-Path $CopilotHome "extensions"
 $target = Join-Path $extensionsDir "model-router"
 
+# artifacts/ lives inside the installed extension. The join is done in two
+# segments on purpose: a literal "artifacts\routing.json" child path would be a
+# single file name on Linux pwsh (backslash is not a separator there), which
+# would silently disable the backup/restore below on that platform.
+$artifactsDir = Join-Path $target "artifacts"
+
 # Release zips ship package.json at their root, so the installed version is
 # reported from the same manifest the release workflow bumps.
 $manifest = Join-Path $PSScriptRoot "package.json"
@@ -54,7 +60,7 @@ if (Test-Path $target) {
     }
 
     $savedRouting = $null
-    $existingRouting = Join-Path $target "artifacts\routing.json"
+    $existingRouting = Join-Path $artifactsDir "routing.json"
     if (Test-Path $existingRouting) {
         $savedRouting = Get-Content $existingRouting -Raw
         Write-Host "Se conservará tu routing.json actual."
@@ -81,10 +87,10 @@ foreach ($dir in @("data", "vendor", "test", "renderer")) {
 
 # artifacts/ contiene solo configuración del usuario (routing.json), no forma
 # parte del repo: se crea vacía y nunca se copia nada del origen.
-New-Item -ItemType Directory -Path (Join-Path $target "artifacts") -Force | Out-Null
+New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 
 if ($savedRouting) {
-    Set-Content -Path (Join-Path $target "artifacts\routing.json") -Value $savedRouting -NoNewline
+    Set-Content -Path (Join-Path $artifactsDir "routing.json") -Value $savedRouting -NoNewline
 }
 
 Write-Host ""
