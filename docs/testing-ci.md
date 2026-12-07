@@ -261,9 +261,14 @@ the product surface, issue #427), and can also be started manually via
 release: `docs/**`, `.github/workflows/**`, the READMEs, `CHANGELOG.md` and
 `.software-factory/**` are all outside the trigger paths. The recursion guard
 holds after the paths were widened: the automatic version-bump commit touches
-only `package.json` at the repo root and the CHANGELOG commit only
-`CHANGELOG.md`, neither under a trigger path — and both commit messages carry
-`[skip ci]` as belt and braces for workflows without path filters.
+only `package.json` and `package-lock.json` at the repo root and the CHANGELOG
+commit only `CHANGELOG.md`, none under a trigger path — and both commit
+messages carry `[skip ci]` as belt and braces for workflows without path
+filters. Since issue #515 the bump step also rewrites the two version fields
+in `package-lock.json` (dependency resolutions untouched) so the lock never
+lags behind `package.json`; a repo-only test
+(`model-router/test/release-integrity/lock-sync.test.mjs`) fails the suite on
+any drift.
 
 ES: `.github/workflows/release.yml` se ejecuta en cada push a `main` cuyo diff
 toca `model-router/**` (la extensión publicada) o `scripts/**` (los scripts
@@ -273,10 +278,15 @@ vía `workflow_dispatch`. Todo lo demás **no** dispara release de forma
 deliberada: `docs/**`, `.github/workflows/**`, los README, `CHANGELOG.md` y
 `.software-factory/**` quedan fuera de los paths de disparo. El guard de
 recursión sigue intacto tras ampliar los paths: el commit automático de bump
-de versión solo toca `package.json` en la raíz del repo y el commit del
-CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de disparo — y ambos
-mensajes llevan `[skip ci]` como doble garantía para los workflows sin
-filtro de paths.
+de versión solo toca `package.json` y `package-lock.json` en la raíz del repo
+y el commit del CHANGELOG solo `CHANGELOG.md`, ninguno bajo un path de
+disparo — y ambos mensajes llevan `[skip ci]` como doble garantía para los
+workflows sin filtro de paths. Desde la issue #515 el paso de bump también
+reescribe los dos campos de versión de `package-lock.json` (las resoluciones
+de dependencias quedan intactas) para que el lock nunca se quede atrás de
+`package.json`; un test repo-only
+(`model-router/test/release-integrity/lock-sync.test.mjs`) falla la suite ante
+cualquier deriva.
 
 ## 8. GitHub Actions pinning policy / Política de pin de GitHub Actions
 

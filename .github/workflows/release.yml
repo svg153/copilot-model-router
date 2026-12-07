@@ -7,9 +7,10 @@
 # are part of the product surface, so they must produce a release too).
 #
 # Recursion guard: this workflow only fires for paths under model-router/** and
-# scripts/**, while the version-bump commit below touches only package.json at
-# the repo root and the CHANGELOG commit only touches CHANGELOG.md — neither is
-# under a trigger path, so neither push can retrigger a release. The [skip ci]
+# scripts/**, while the version-bump commit below touches only package.json and
+# package-lock.json at the repo root and the CHANGELOG commit only touches
+# CHANGELOG.md — none of them is under a trigger path, so no push can
+# retrigger a release. The [skip ci]
 # marker in those messages is belt and braces for pathless workflows (test.yml).
 # The release-trigger policy is documented in docs/testing-ci.md section 7.
 name: Release
@@ -78,7 +79,15 @@ jobs:
             NEXT=$(node scripts/release-version.mjs "$(node -p "require('./package.json').version")")
             export NEXT
             node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.NEXT;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
-            git add package.json
+            # Issue #515: the bump commit must carry package-lock.json too. The
+            # lockfile used to lag behind package.json by several releases because
+            # the bot only rewrote package.json. Update both version fields
+            # directly instead of `npm install --package-lock-only`: the locked
+            # dependency resolutions are already correct and must not be
+            # re-resolved — this stays network-free, deterministic, and touches
+            # only the version fields (same shape as the one-off local fix).
+            node -e "const fs=require('fs');const l=JSON.parse(fs.readFileSync('package-lock.json','utf8'));l.version=process.env.NEXT;l.packages[''].version=process.env.NEXT;fs.writeFileSync('package-lock.json',JSON.stringify(l,null,2)+'\n')"
+            git add package.json package-lock.json
             git commit -m "chore(release): v${NEXT} [skip ci]"
             # Issue #195 atomicity, completed by the v1.0.77 incident: create the
             # annotated tag locally and push it together with the bump commit in
