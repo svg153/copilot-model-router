@@ -66,7 +66,10 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             node scripts/build-data.mjs --verify
-            node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
+            # Issue #481: NODE_ENV=test activates the double-gated fs-injection
+            # and fsync seams in persistence/atomic-write.mjs (same as
+            # scripts/run-tests.mjs:9); without it the 9 seam tests fail.
+            NODE_ENV=test node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
             # NEXT is assigned first and exported separately on purpose:
             # `export NEXT=$(...)` would report export's status (0) and mask a
             # version-validation failure from set -e; a bare assignment

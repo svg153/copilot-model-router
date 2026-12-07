@@ -119,7 +119,12 @@ jobs:
         # glob literally to node, and older Node majors do not expand globs in
         # --test args. Bash (Git Bash on Windows runners) expands it identically
         # on every OS/Node combination.
+        # Issue #481: NODE_ENV=test activates the double-gated fs-injection and
+        # fsync seams in persistence/atomic-write.mjs (same as
+        # scripts/run-tests.mjs:9); without it the 9 seam tests fail in CI.
         shell: bash
+        env:
+          NODE_ENV: test
         run: node --test model-router/test/*.test.mjs model-router/test/renderer-flows/*.test.mjs
 
       - name: End-to-end server + renderer
