@@ -584,6 +584,10 @@ h2::before {
     <p class="sub" id="routersStatus"></p>
     <p class="sub"><span id="routersUndoInfo" class="chip"><span class="ie">Deshacer disponible: 0</span><span class="ien">Undos available: 0</span></span></p>
     <button id="routersUndo" title="Restaura el snapshot completo: los routers vuelven al estado guardado justo antes del último cambio, y se puede repetir con el cambio anterior. / Restores the full snapshot: routers go back to the state saved right before the last change, and it can be repeated for the change before that."><span class="ie">Deshacer: restaura el snapshot completo de routers</span><span class="ien">Undo: restores the full routers snapshot</span></button>
+    <div style="display:flex; gap:6px; margin-top:6px">
+      <button id="routersExport" title="Descarga un JSON portable con el enrutado y los routers actuales, saneado para no incluir ningún secreto. / Downloads a portable JSON with the current routing and routers, sanitized so it never includes any secret."><span class="ie">Exportar perfil</span><span class="ien">Export profile</span></button>
+      <button id="routersImport" title="Reemplaza el enrutado y los routers actuales con un perfil exportado. El servidor valida el perfil antes de escribir y «Deshacer» restaura los routers en un solo paso. / Replaces the current routing and routers with an exported profile. The server validates the profile before writing and «Undo» restores the routers in a single step."><span class="ie">Importar perfil</span><span class="ien">Import profile</span></button>
+    </div>
     <p class="sub"><span class="ie">Cada guardado, renombrado o borrado apila un snapshot de la carpeta routers, salvo la primera creación sobre una carpeta vacía y sin historial: no hay estado anterior que capturar, así que no apila nivel y no es deshacible; «Deshacer» restaura el último y retira ese nivel, así que pulsándolo varias veces se desmonta el historial cambio a cambio, hacia atrás. La pila admite como máximo 10 snapshots: el más antiguo cae cuando se llena. Cuando ya no queda ninguno, deshacer responde que no hay una versión anterior que deshacer (error, no un éxito vacío). El snapshot guarda también el marker del renombrado, por lo que deshacer un rename recupera el nombre previo y borra el fichero nuevo en el mismo paso. Cada nivel reproduce la carpeta entera, de modo que los routers creados después de ese nivel sí desaparecen al llegar su turno.</span><span class="ien">Every save, rename or delete pushes a snapshot of the routers folder onto a stack, except the very first creation over an empty folder with no history: there is no earlier state to capture, so it pushes no level and is not undoable; "Undo" restores the newest one and pops that level, so pressing it repeatedly dismantles the history change by change, backwards. The stack holds at most 10 snapshots: the oldest one falls off once it is full. When no snapshot is left, undo reports that there is no previous version to undo (an error, never an empty success). Each snapshot also stores the rename marker, so undoing a rename restores the previous name and deletes the new file in the same step. Each level captures the whole folder, so routers created after that level do disappear when its turn comes.</span></p>
   </div>
 
@@ -2361,11 +2365,117 @@ async function doSaveRouter(originalName) {
   }
 }
 
+// Issue #642: export/import de perfiles de routing. El export descarga el JSON
+// portable que devuelve el servidor (saneado: nunca incluye secretos); el import
+// pasa por un modal de confirmación y el servidor valida el perfil antes de
+// escribir — los routers quedan revertibles en un solo paso de «Deshacer».
+async function doExportProfile() {
+  try {
+    var response = await fetch("/routers/export");
+    if (!response.ok) {
+      var error = new Error("HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    var profile = await response.json();
+    var blob = new Blob([JSON.stringify(profile, null, 2) + "\n"], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "copilot-model-router-profile.json";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setRoutersStatus(L("Perfil exportado a «copilot-model-router-profile.json» (sin secretos).", "Profile exported to «copilot-model-router-profile.json» (no secrets)."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo exportar el perfil: ", "Could not export the profile: ") + friendlyError(error), "err");
+  }
+}
+
+function doImportProfile() {
+  var input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = function () {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    file.text().then(function (raw) {
+      var profile;
+      try {
+        profile = JSON.parse(raw);
+      } catch (_) {
+        setRoutersStatus(L("El fichero no contiene un JSON válido.", "The file does not contain valid JSON."), "err");
+        return;
+      }
+      confirmImportProfile(profile);
+    }).catch(function () {
+      setRoutersStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
+    });
+  };
+  input.click();
+}
+
+function confirmImportProfile(profile) {
+  var chrome = modalChrome(L("Importar perfil", "Import profile"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Importar este perfil reemplazará el enrutado actual y los routers guardados. El servidor valida el perfil antes de escribir y «Deshacer» restaura los routers en un solo paso. ¿Continuar?",
+      "Importing this profile will replace the current routing and the saved routers. The server validates the profile before writing and \"Undo\" restores the routers in a single step. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Importar y reemplazar", "Import and replace") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return applyImportProfile(profile); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
+async function applyImportProfile(profile) {
+  setRoutersStatus(L("Importando perfil…", "Importing profile…"));
+  try {
+    var payload = await post("/routers/import", Object.assign({}, profile, { baseRevision: routingRevision }));
+    // El import reemplaza el enrutado completo: la pestaña pasa a reflejar lo
+    // que el servidor acaba de escribir, igual que tras un apply (issue #119).
+    state = JSON.parse(JSON.stringify(payload.routing));
+    savedRouting = JSON.parse(JSON.stringify(state));
+    dirty = false;
+    routingRevision = payload.revision || routingRevision;
+    routerEditorDraft = null;
+    var refreshWarning = await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(
+      L("Perfil importado: enrutado y routers reemplazados. Quedan ", "Profile imported: routing and routers replaced. ") +
+        payload.undos + L(" deshacer(es) de routers disponibles.", " routers undo(s) available.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
+  } catch (error) {
+    if (error.status === 412) {
+      setRoutersStatus(error.serverError || L("Otra escritura cambió el enrutado antes que tú; recarga y reintenta.", "Another write changed the routing before you; reload and retry."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo importar el perfil: ", "Could not import the profile: ") + friendlyError(error), "err");
+  }
+}
+
 function wireRoutersTab() {
   var undo = document.getElementById("routersUndo");
   if (undo && !undo.dataset.wired) {
     undo.dataset.wired = "1";
     undo.addEventListener("click", function () { doUndoRouters(); });
+  }
+  var exportBtn = document.getElementById("routersExport");
+  if (exportBtn && !exportBtn.dataset.wired) {
+    exportBtn.dataset.wired = "1";
+    exportBtn.addEventListener("click", function () { doExportProfile(); });
+  }
+  var importBtn = document.getElementById("routersImport");
+  if (importBtn && !importBtn.dataset.wired) {
+    importBtn.dataset.wired = "1";
+    importBtn.addEventListener("click", function () { doImportProfile(); });
   }
 }
 

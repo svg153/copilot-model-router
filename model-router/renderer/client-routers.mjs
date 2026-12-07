@@ -189,11 +189,117 @@ async function doSaveRouter(originalName) {
   }
 }
 
+// Issue #642: export/import de perfiles de routing. El export descarga el JSON
+// portable que devuelve el servidor (saneado: nunca incluye secretos); el import
+// pasa por un modal de confirmación y el servidor valida el perfil antes de
+// escribir — los routers quedan revertibles en un solo paso de «Deshacer».
+async function doExportProfile() {
+  try {
+    var response = await fetch("/routers/export");
+    if (!response.ok) {
+      var error = new Error("HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    var profile = await response.json();
+    var blob = new Blob([JSON.stringify(profile, null, 2) + "\n"], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "copilot-model-router-profile.json";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setRoutersStatus(L("Perfil exportado a «copilot-model-router-profile.json» (sin secretos).", "Profile exported to «copilot-model-router-profile.json» (no secrets)."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo exportar el perfil: ", "Could not export the profile: ") + friendlyError(error), "err");
+  }
+}
+
+function doImportProfile() {
+  var input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = function () {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    file.text().then(function (raw) {
+      var profile;
+      try {
+        profile = JSON.parse(raw);
+      } catch (_) {
+        setRoutersStatus(L("El fichero no contiene un JSON válido.", "The file does not contain valid JSON."), "err");
+        return;
+      }
+      confirmImportProfile(profile);
+    }).catch(function () {
+      setRoutersStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
+    });
+  };
+  input.click();
+}
+
+function confirmImportProfile(profile) {
+  var chrome = modalChrome(L("Importar perfil", "Import profile"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Importar este perfil reemplazará el enrutado actual y los routers guardados. El servidor valida el perfil antes de escribir y «Deshacer» restaura los routers en un solo paso. ¿Continuar?",
+      "Importing this profile will replace the current routing and the saved routers. The server validates the profile before writing and \"Undo\" restores the routers in a single step. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Importar y reemplazar", "Import and replace") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return applyImportProfile(profile); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
+async function applyImportProfile(profile) {
+  setRoutersStatus(L("Importando perfil…", "Importing profile…"));
+  try {
+    var payload = await post("/routers/import", Object.assign({}, profile, { baseRevision: routingRevision }));
+    // El import reemplaza el enrutado completo: la pestaña pasa a reflejar lo
+    // que el servidor acaba de escribir, igual que tras un apply (issue #119).
+    state = JSON.parse(JSON.stringify(payload.routing));
+    savedRouting = JSON.parse(JSON.stringify(state));
+    dirty = false;
+    routingRevision = payload.revision || routingRevision;
+    routerEditorDraft = null;
+    var refreshWarning = await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(
+      L("Perfil importado: enrutado y routers reemplazados. Quedan ", "Profile imported: routing and routers replaced. ") +
+        payload.undos + L(" deshacer(es) de routers disponibles.", " routers undo(s) available.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
+  } catch (error) {
+    if (error.status === 412) {
+      setRoutersStatus(error.serverError || L("Otra escritura cambió el enrutado antes que tú; recarga y reintenta.", "Another write changed the routing before you; reload and retry."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo importar el perfil: ", "Could not import the profile: ") + friendlyError(error), "err");
+  }
+}
+
 function wireRoutersTab() {
   var undo = document.getElementById("routersUndo");
   if (undo && !undo.dataset.wired) {
     undo.dataset.wired = "1";
     undo.addEventListener("click", function () { doUndoRouters(); });
+  }
+  var exportBtn = document.getElementById("routersExport");
+  if (exportBtn && !exportBtn.dataset.wired) {
+    exportBtn.dataset.wired = "1";
+    exportBtn.addEventListener("click", function () { doExportProfile(); });
+  }
+  var importBtn = document.getElementById("routersImport");
+  if (importBtn && !importBtn.dataset.wired) {
+    importBtn.dataset.wired = "1";
+    importBtn.addEventListener("click", function () { doImportProfile(); });
   }
 }
 `;

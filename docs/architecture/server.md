@@ -174,6 +174,8 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/catalog` | `200 { catalog, diagnostics }` | `500` generic |
 | GET | `/data` | `200` benchmarks | `500` generic |
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
+| GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
+| POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
@@ -224,6 +226,17 @@ never silently lose the applied write. Apply never answers **412** — its
 contract is to apply the patch; a lock timeout surfaces as the curated
 `ClientError` 400 like every other writer.
 
+Routing profile export/import (issue #642): `GET /routers/export` returns a
+portable document `{ format: "copilot-model-router-profile", version: 1,
+exportedAt, routing, routers }` recursively sanitized so no key matching
+`token|secret|password|api[_-]?key|authorization|credential` ever leaves the
+machine. `POST /routers/import` validates the schema and every model pin
+against the live catalog (400 curated `ClientError` on anything malformed),
+replaces `routing.json` verbatim inside `withRoutingLock` — honoring an
+optional `baseRevision` with **412** on conflict — and writes each router
+behind a single undo snapshot, so the whole import reverts in one
+`POST /routers/undo` step.
+
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
 conflict to the user (the canvas shows "Conflict: another window saved first." /
@@ -256,6 +269,18 @@ lock), así un guardado concurrente nunca pierde en silencio la escritura
 aplicada. Apply nunca responde **412** — su contrato es aplicar el parche; un
 timeout del lock se presenta como el `ClientError` 400 curado, igual que
 cualquier otro writer.
+
+Export/import de perfiles de enrutado (issue #642): `GET /routers/export`
+devuelve un documento portable `{ format: "copilot-model-router-profile",
+version: 1, exportedAt, routing, routers }` saneado de forma recursiva para que
+ninguna clave que coincida con `token|secret|password|api[_-]?key|
+authorization|credential` salga nunca de la máquina. `POST /routers/import`
+valida el esquema y cada pin de modelo contra el catálogo vivo (400 con
+`ClientError` curado ante cualquier dato malformado), reemplaza `routing.json`
+verbatim dentro de `withRoutingLock` — honrando un `baseRevision` opcional con
+**412** en conflicto — y escribe cada router detrás de un único snapshot de
+undo, de modo que la importación completa se revierte en un solo
+`POST /routers/undo`.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

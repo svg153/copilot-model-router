@@ -51,6 +51,7 @@ export {
     ROUTERS_BAK_DIR,
     loadRouting,
     saveRouting,
+    writeRoutingDocument,
     resetInvalidPinWarnings,
     resetRouting,
     defaultsRouting,

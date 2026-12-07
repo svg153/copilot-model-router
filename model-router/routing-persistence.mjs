@@ -292,6 +292,24 @@ export async function resetRouting() {
 }
 
 /**
+ * Writes a full routing document (replaces routing.json entirely, no merge).
+ * Used by profile import (issue #642) where the imported config must land
+ * verbatim rather than being merged field-by-field into the current state.
+ *
+ * @param {import("./routing/types.mjs").RoutingConfig} document - the full routing config to write.
+ * @returns {Promise<import("./routing/types.mjs").RoutingConfig>} the written document (merged with null = identity).
+ */
+export async function writeRoutingDocument(document) {
+    const models = modelsFromCatalog(await detectedCatalog());
+    const normalized = normalizeRoutingModels(document, models);
+    const json = `${JSON.stringify(normalized, null, 2)}\n`;
+    await backupRouting(json);
+    await mkdir(dirname(ROUTING_FILE), { recursive: true });
+    await writeAtomic(ROUTING_FILE, json);
+    return mergeRouting(normalized, null);
+}
+
+/**
  * The routing document as it would look after /reset, without touching disk.
  * The canvas uses it to preview a reset as a diff instead of a blind confirm.
  */

@@ -29,6 +29,7 @@ import {
     withRoutingLock,
 } from "../routing.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
+import { exportRoutingProfile, importRoutingProfile } from "./profiles.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REQUEST_TIMEOUT_ERROR,
@@ -164,6 +165,18 @@ export function createRequestHandler(ctx) {
                     result = await deleteRouter(body?.name, { baseRevision: body.baseRevision });
                 } else if (url.pathname === "/routers/undo") {
                     result = await undoRouters();
+                } else if (url.pathname === "/routers/import") {
+                    // Issue #642: import a portable profile. routing.json is replaced
+                    // under the cross-process lock (412 on revision conflict, same as
+                    // /routing) and every router lands behind a single undo snapshot,
+                    // so the whole import reverts in one /routers/undo step.
+                    result = await importRoutingProfile(body, { baseRevision: body?.baseRevision });
+                    const { applied, warning, warningCode } = await notifyAfterPersist({ endpoint: url.pathname, routing: result.routing, revision: result.revision });
+                    result = { ...result, applied };
+                    if (warning) {
+                        result.warning = warning;
+                        if (warningCode) result.warningCode = warningCode;
+                    }
                 } else if (url.pathname === "/routers/apply") {
                     const all = await loadRouters();
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
@@ -199,9 +212,10 @@ export function createRequestHandler(ctx) {
                 }
                 // Issue #181: save/rename/delete/undo already carry the new depth in
                 // `result.undos`; push it over SSE so other tabs sync their undo chip.
-                // /routers/apply changed routing.json and already broadcast it through
-                // notifyAfterPersist, so it is skipped here to avoid a duplicate frame.
-                if (url.pathname !== "/routers/apply") {
+                // /routers/apply and /routers/import changed routing.json and already
+                // broadcast it through notifyAfterPersist, so they are skipped here to
+                // avoid a duplicate frame.
+                if (url.pathname !== "/routers/apply" && url.pathname !== "/routers/import") {
                     await broadcastRoutersDepth(result?.undos);
                 }
                 sendJson(res, 200, result);
@@ -223,6 +237,13 @@ export function createRequestHandler(ctx) {
                 reportUnexpected(error);
                 sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
             }
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers/export") {
+            // Issue #642: portable profile export — routing config + router
+            // definitions, sanitized so no secret ever leaves the machine.
+            sendJson(res, 200, await exportRoutingProfile());
             return;
         }
 

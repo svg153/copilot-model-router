@@ -79,6 +79,7 @@ const EXPECTED_FACADE = {
     reconcileRouters: persistence,
     gcOrphanedTmpFiles: persistence,
     withRoutingLock: persistence,
+    writeRoutingDocument: persistence,
     ROUTING_LOCK_FILE: persistence,
     routersUndoDepth: persistence,
     routersUndoStack: persistence,
