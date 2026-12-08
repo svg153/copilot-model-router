@@ -853,7 +853,7 @@ settings to the live session, or the SSE broadcast) is a real write, so the serv
 NOT answer 500 — it returns **200 with the fresh revision** plus a bilingual
 `degradedWarning` (a stable code and a Spanish fallback the canvas renders in the UI
 language), and records the failure in the routing diagnostics. Test command note: run
-the suite with `npm test` (`node --test model-router/test/`).
+the suite with `npm test` (via `scripts/run-tests.mjs`, which injects `NODE_ENV=test`).
 Sliding-window rate limit (issue #751): every token-guarded POST carries an
 in-memory budget of **300 requests per minute per token** (or per client IP when
 no token is supplied). Exceeding it answers **429** with a `Retry-After` header

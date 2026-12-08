@@ -544,7 +544,7 @@ Its protections:
   integer; invalid values fall back to the default). Memory-only, no new dependencies,
   and the token is never written to any log.
 
-Test command note: run the suite with `npm test` (`node --test model-router/test/`). Beyond
+Test command note: run the suite with `npm test` (via `scripts/run-tests.mjs`, which injects `NODE_ENV=test`). Beyond
 the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0.1` port with
 a temporary `COPILOT_HOME` and drives the flows end to end over HTTP; `npm run smoke` only
 checks syntax, so the e2e run is the functional gate. Static analysis runs with

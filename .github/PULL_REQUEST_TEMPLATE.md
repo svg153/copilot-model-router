@@ -4,7 +4,7 @@
 
 ## Checklist
 
-- [ ] `node --test model-router/test/` en verde
+- [ ] `npm test` en verde
 - [ ] README actualizado si cambió comportamiento, endpoints o formato de datos
 - [ ] Captura o grabación del canvas si hay cambios de UI
 - [ ] Sin secretos ni rutas de usuario en diffs, tests ni fixtures

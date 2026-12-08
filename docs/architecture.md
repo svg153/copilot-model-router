@@ -73,7 +73,7 @@ From the repository root (`package.json` scripts):
 
 | Command | What it runs |
 | --- | --- |
-| `npm test` | `node --test model-router/test/` (unit + integration suite) |
+| `npm test` | `node scripts/run-tests.mjs --test "model-router/test/**/*.test.mjs"` — unit + integration suite with `NODE_ENV=test` injected |
 | `npm run smoke` | `node scripts/smoke.mjs` — `node --check` over every `.mjs` |
 | `npm run e2e` | `node scripts/e2e.mjs` — boots the real loopback server, full HTTP walk |
 | `npm run e2e:renderer` | `node scripts/test-renderer-flows.mjs` — runs every `model-router/test/renderer-flows/*.test.mjs` with explicit paths (portable across OS/Node: #393) |

@@ -30,7 +30,7 @@ Mecanismo que un producto vecino no puede copiar honestamente: lee el **catálog
 
 ## Capabilities and Constraints
 
-- **Cero dependencias** (ESM puro; único script `node --test model-router/test/`). Golden test del HTML del renderer; tests se saltan en árbol instalado (centinela `SCRIPT`).
+- **Cero dependencias** (ESM puro; suite vía `npm test`, que pasa `NODE_ENV=test` a `scripts/run-tests.mjs`). Golden test del HTML del renderer; tests se saltan en árbol instalado (centinela `SCRIPT`).
 - **Idioma prioritario: español** _(inferido de toda la UI y docs; hay cadena histórica mixta ES/EN fuera de scope)_.
 - Los ids de modelo **deben llevar prefijo de proveedor** para resolver de forma determinista; la UI nunca guarda un id que no pueda re-cargarse.
 - Enforcement por fila: `required` (exige el fijado) / `preferred` / *inherit* (borra la clave, sin escribir valores vacíos). Nunca se sustituye en silencio el modelo elegido.

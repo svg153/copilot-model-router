@@ -6,14 +6,15 @@ Guía breve (≈1 página) para contribuir. El detalle de arquitectura y tests v
 
 ```bash
 npm install
-npm test           # suite completa (node --test)
+npm test           # suite completa (scripts/run-tests.mjs con NODE_ENV=test)
 npm run lint       # eslint --max-warnings 0
 npm run e2e        # smoke del servidor
 npm run e2e:renderer  # flujos de renderer (scripts/test-renderer-flows.mjs)
 ```
 
-CI (`.github/workflows/test.yml`) ejecuta la matriz ubuntu/windows × node 20/22:
-un PR solo se mergea con todas las piernas verdes.
+CI (`.github/workflows/test.yml`) ejecuta la matriz ubuntu/windows × node 22/24,
+con un gate de cobertura bloqueante en Node 26: un PR solo se mergea con todas
+las piernas verdes.
 
 ## Convenciones de commits
 

@@ -60,7 +60,7 @@ Artifact path: `<COPILOT_HOME>/extensions/model-router/artifacts/routing.json` (
 
 ## Test conventions (MUST follow)
 
-- Command (matches CI): `node --test model-router/test/*.test.mjs` from repo root; CI runs it on Node 20 and 22 (`.github/workflows/test.yml`).
+- Command: `npm test` from repo root (runs `scripts/run-tests.mjs`, which injects `NODE_ENV=test` for the fs/fsync seams); CI runs the same command on Node 22 and 24 with a blocking coverage gate on Node 26 (`.github/workflows/test.yml`).
 - New test files: `model-router/test/<topic>.test.mjs`. In a NEW file: `mkdtemp` → `process.env.COPILOT_HOME = tmp` → `mkdir(tmp/extensions/model-router/artifacts)` → **dynamic `await import("../routing.mjs")` AFTER env is set** (module reads env at import time; each test file is a separate process).
 - Do NOT set `MODEL_ROUTER_PROVIDER_ID` in tests unless testing prefix behavior.
 - Inject catalogs with exported `setDefaultCatalogLoader(fn)`; reset with `setDefaultCatalogLoader(null)`.
