@@ -298,7 +298,11 @@ item answers `400` (`bulk-router-profile-invalid-items`) carrying a per-position
 `items` array (`index`, safe `name` or `null`, `ok`, machine code and curated text
 — never raw user payloads). Only when everything validates are the routers written
 sequentially behind `saveRouter` (one undo snapshot each); `baseRevision` gates the
-first write, so a stale base still surfaces **412**. `routing.json` is untouched.
+first write, so a stale base still surfaces **412**. Issue #760: a failed
+intermediate write rolls the whole batch back — routers already written are
+restored to their pre-import bytes, the undo levels this run pushed are dropped,
+and the failure answers a curated **400** (`bulk-router-profile-write-failed`),
+never a raw `500`. `routing.json` is untouched.
 
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the

@@ -491,7 +491,11 @@ posición (`index`, `name` seguro o `null`, `ok`, código de máquina y texto cu
 nunca payloads crudos del usuario). Solo si todo valida, los routers se escriben
 secuencialmente vía `saveRouter` (un snapshot de **Deshacer** cada uno);
 `baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
-respondiendo `412`. `routing.json` no se toca.
+respondiendo `412`. Si una escritura intermedia falla, el lote se revierte por
+completo (issue #760, mismo patrón snapshot/rollback que `POST /routers/import`):
+los routers ya escritos vuelven a su estado previo, se descartan los niveles de
+**Deshacer** que empujó esa ejecución y el fallo responde un `400` curado
+(`bulk-router-profile-write-failed`), nunca `500`. `routing.json` no se toca.
 
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
@@ -588,7 +592,11 @@ per-position `items` array (`index`, safe `name` or `null`, `ok`, machine code a
 curated text — never raw user payloads). Only when everything validates are the
 routers written sequentially via `saveRouter` (one **Undo** snapshot each);
 `baseRevision` is honored on the first write, so a stale base still replies `412`.
-`routing.json` is untouched.
+If an intermediate write fails, the whole batch rolls back (issue #760, the same
+snapshot/rollback pattern as `POST /routers/import`): routers already written are
+restored to their previous state, the **Undo** levels this run pushed are dropped,
+and the failure replies a curated `400` (`bulk-router-profile-write-failed`), never
+`500`. `routing.json` is untouched.
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are

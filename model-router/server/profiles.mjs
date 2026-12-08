@@ -33,7 +33,8 @@ import {
 } from "../routing.mjs";
 import { detectedCatalog } from "../routing/defaults.mjs";
 import { modelsFromCatalog } from "../routing/catalog.mjs";
-import { snapshotRouters } from "../persistence/undo-commands.mjs";
+import { dropLevel, snapshotRouters } from "../persistence/undo-commands.mjs";
+import { readLevels } from "../persistence/undo-stack.mjs";
 import { readRouterFiles } from "../persistence/router-files.mjs";
 import { withRoutersLock } from "../persistence/routers-lock.mjs";
 import { writeAtomic } from "../persistence/atomic-write.mjs";
@@ -411,7 +412,13 @@ export async function exportBulkRouterProfiles(rawNames) {
  *   code and error text — never raw user payloads;
  * - once every item validates, the routers are written sequentially through
  *   saveRouter (one undo snapshot each). baseRevision is honored on the first
- *   write, so a stale base still surfaces the 412 revision conflict.
+ *   write, so a stale base still surfaces the 412 revision conflict;
+ * - issue #760: a failed write in the middle of the loop rolls the run back —
+ *   every router file already written is restored to its pre-import bytes (or
+ *   removed) and the undo levels this run pushed are dropped, so no partial
+ *   import survives. The failure propagates as a curated ClientError (the
+ *   original one when it already is one, otherwise
+ *   "bulk-router-profile-write-failed"), never a raw persistence error.
  *
  * @param {any} profile - the bulk profile document (format, version, exportedAt, routers[])
  * @param {{ baseRevision?: string }} [options] - optional routers revision for 412 conflict detection.
@@ -472,13 +479,48 @@ export async function importBulkRouterProfiles(profile, { baseRevision } = {}) {
     const results = [];
     let revision;
     let undos;
-    for (const [position, entry] of validated.entries()) {
-        // baseRevision only gates the first write; later writes chain on the
-        // revision the previous saveRouter returned.
-        const saved = position === 0 ? await saveRouter(entry.routerDoc, { baseRevision }) : await saveRouter(entry.routerDoc);
-        revision = saved.revision;
-        undos = saved.undos;
-        results.push({ name: entry.name, ok: true });
+    // Issue #760: best-effort rollback of the sequential write phase, porting the
+    // snapshot/rollback pattern of importRoutingProfile (#663/#687). Capture the
+    // pre-import router files and the undo-stack depth before the first write, so
+    // a failure on any item can restore every router written so far and drop the
+    // undo levels this run pushed, instead of leaving a partial import behind.
+    const preRouterFiles = await readRouterFiles(ROUTERS_DIR);
+    const undoDepthBefore = (await readLevels()).length;
+    const writtenNames = [];
+    try {
+        for (const [position, entry] of validated.entries()) {
+            // baseRevision only gates the first write; later writes chain on the
+            // revision the previous saveRouter returned.
+            const saved = position === 0 ? await saveRouter(entry.routerDoc, { baseRevision }) : await saveRouter(entry.routerDoc);
+            revision = saved.revision;
+            undos = saved.undos;
+            writtenNames.push(entry.name);
+            results.push({ name: entry.name, ok: true });
+        }
+    } catch (err) {
+        // Restore each router file written in this run to its pre-import bytes
+        // (or remove it when it did not exist before), then drop the undo levels
+        // pushed by this run so /routers/undo can never resurrect a partial
+        // import. Best-effort: every step swallows its own error, and the
+        // original failure is always propagated — curated ClientError only, so a
+        // raw persistence error never reaches the wire as a 500.
+        for (const name of writtenNames) {
+            const file = join(ROUTERS_DIR, `${name}.json`);
+            const previous = preRouterFiles[`${name}.json`];
+            if (previous !== undefined) await writeAtomic(file, previous).catch(() => {});
+            else await unlink(file).catch(() => {});
+        }
+        try {
+            const levels = await readLevels();
+            for (const level of levels.slice(undoDepthBefore)) {
+                await dropLevel(level);
+            }
+        } catch { /* best-effort: the undo stack is only cleaned when readable */ }
+        if (err instanceof ClientError) throw err;
+        throw new ClientError(
+            "La importación en lote falló al escribir uno de los routers; se restauró el estado anterior de los routers.",
+            "bulk-router-profile-write-failed",
+        );
     }
     return { results, imported: results.length, revision, undos };
 }

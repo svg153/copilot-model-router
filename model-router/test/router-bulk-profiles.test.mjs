@@ -235,6 +235,80 @@ test("POST /routers/import-bulk adds a router that does not exist yet", async ()
 });
 
 // ---------------------------------------------------------------------------
+// POST /routers/import-bulk — write-phase rollback (issue #760)
+// ---------------------------------------------------------------------------
+test("import-bulk: a fully successful bulk write is unchanged (issue #760)", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", {
+        format: BULK_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        routers: [
+            { version: 1, name: "bulk760-ok-a", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] },
+            { version: 1, name: "bulk760-ok-b", switching: "auto", routes: [{ name: "r1", models: ["custom/plan"], effort: "high" }] },
+            { version: 1, name: "bulk760-ok-c", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] },
+        ],
+    }));
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json.imported, 3);
+    assert.deepEqual(res.json.results, [
+        { name: "bulk760-ok-a", ok: true },
+        { name: "bulk760-ok-b", ok: true },
+        { name: "bulk760-ok-c", ok: true },
+    ]);
+    for (const name of ["bulk760-ok-a", "bulk760-ok-b", "bulk760-ok-c"]) {
+        const stored = JSON.parse(await readFile(join(routersDir, `${name}.json`), "utf8"));
+        assert.equal(stored.name, name);
+    }
+});
+
+test("import-bulk: a failed intermediate write rolls every previously written router back (issue #760)", async () => {
+    // Arm the double-gated fs-injection seam (#180/#198/#462) so the rename of
+    // the SECOND router's file fails. The write loop must restore the routers
+    // written before it (none of the three may land) and drop the undo levels
+    // this run pushed, answering a curated 400 instead of a raw 500.
+    const { injectFsFailure, clearInjectedFsFailure } = await import("../persistence/atomic-write.mjs");
+    const { routersUndoDepth } = await import("../routing.mjs");
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    try {
+        const before = {
+            one: await readFile(join(routersDir, "bulk-one.json"), "utf8"),
+            two: await readFile(join(routersDir, "bulk-two.json"), "utf8"),
+            files: (await readdir(routersDir)).sort(),
+            depth: await routersUndoDepth(),
+        };
+        injectFsFailure("rename", "bulk760-fail.json");
+        const res = await invoke(baseCtx(), post("/routers/import-bulk", {
+            format: BULK_FORMAT,
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            routers: [
+                { version: 1, name: "bulk760-first", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] },
+                { version: 1, name: "bulk760-fail", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] },
+                { version: 1, name: "bulk760-third", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] },
+            ],
+        }));
+        // The raw persistence failure surfaces as a curated 400, never a 500.
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(res.json.code, "bulk-router-profile-write-failed");
+
+        // Pre-existing routers keep their exact pre-import bytes...
+        assert.equal(await readFile(join(routersDir, "bulk-one.json"), "utf8"), before.one);
+        assert.equal(await readFile(join(routersDir, "bulk-two.json"), "utf8"), before.two);
+        // ...and none of the run's routers lands on disk.
+        for (const name of ["bulk760-first", "bulk760-fail", "bulk760-third"]) {
+            await assert.rejects(readFile(join(routersDir, `${name}.json`)), `${name} must not survive the rollback`);
+        }
+        assert.deepEqual((await readdir(routersDir)).sort(), before.files, "router directory must match its pre-import state");
+        // The undo stack is back to its pre-import depth: /routers/undo can
+        // never resurrect the partial import.
+        assert.equal(await routersUndoDepth(), before.depth, "rollback must drop the undo levels this run pushed");
+    } finally {
+        clearInjectedFsFailure();
+        delete process.env.COPILOT_ROUTER_FS_INJECTION;
+    }
+});
+
+// ---------------------------------------------------------------------------
 // POST /routers/import-bulk — strict validation (all curated 4xx)
 // ---------------------------------------------------------------------------
 test("import-bulk rejects a non-object payload", async () => {

@@ -86,10 +86,3 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - fix(server): align pin validation with unfiltered catalog under kill-switch ([#681](https://github.com/svg153/copilot-model-router/pull/681))
 - test(e2e): dedicated error-path suite (412, undo, catalog outage, apply under lock) ([#679](https://github.com/svg153/copilot-model-router/pull/679))
 
-## [1.0.180] - 2026-12-07
-
-- docs: clarify historical 88/84/82 floors in testing-ci.md ([#644](https://github.com/svg153/copilot-model-router/pull/644))
-- test: add aggregated e2e:all script (smoke + e2e + renderer flows) ([#645](https://github.com/svg153/copilot-model-router/pull/645))
-- ci: surface coverage gate margins and warn under 2pt (#633) ([#646](https://github.com/svg153/copilot-model-router/pull/646))
-- ci: batch auto-releases per merge window ([#647](https://github.com/svg153/copilot-model-router/pull/647))
-
