@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import { removeTempDir } from "./suite-helpers.mjs";
@@ -221,8 +221,19 @@ test("profile-router-invalid renders localized text in both languages", () => {
 //      any server-reachable module (surfaced by routes.mjs as error.code).
 // Uppercase errnos in comments (e.g. `code: "ENOSPC"`) are excluded by the
 // kebab-case pattern; dynamic `code: error.code` is covered via (2).
+//
+// Issue #723: the scan is scoped to the modules a server request can actually
+// reach — server/ (the dispatcher and its helpers) plus the shared
+// routing/persistence modules (root-level *.mjs such as routing-core.mjs and
+// routing-persistence.mjs, plus routing/ and persistence/). renderer/, test/,
+// data/, scripts/ and vendor/ are deliberately excluded: a `code: "..."`
+// literal in the renderer is client-side (e.g. its own SSE handling) and must
+// never force an entry in errorCodeDetail — this gate is about server-emitted
+// codes only.
 const CODE_LITERAL_RE = /\bcode:\s*"([a-z][a-z0-9-]*)"/g;
 const CLIENT_ERROR_CODE_RE = /new ClientError\([\s\S]*?"([a-z][a-z0-9-]*)"\s*\)/g;
+
+const SERVER_SCAN_DIRS = ["server", "routing", "persistence"];
 
 async function collectSourceFiles(dir, acc = []) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -234,9 +245,25 @@ async function collectSourceFiles(dir, acc = []) {
     return acc;
 }
 
+// Root-level *.mjs files are the shared modules imported by the server
+// (routing-core.mjs, routing-persistence.mjs, server.mjs, ...); only the
+// whitelisted subdirectories below them are scanned recursively.
+async function collectServerSourceFiles(rootDir, acc = []) {
+    const entries = await readdir(rootDir, { withFileTypes: true });
+    for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith(".mjs")) acc.push(join(rootDir, entry.name));
+    }
+    for (const entry of entries) {
+        if (entry.isDirectory() && SERVER_SCAN_DIRS.includes(entry.name)) {
+            await collectSourceFiles(join(rootDir, entry.name), acc);
+        }
+    }
+    return acc;
+}
+
 async function deriveServerCodes(rootDir) {
     const codes = new Set();
-    for (const file of await collectSourceFiles(rootDir)) {
+    for (const file of await collectServerSourceFiles(rootDir)) {
         const source = await readFile(file, "utf8");
         for (const m of source.matchAll(CODE_LITERAL_RE)) codes.add(m[1]);
         for (const m of source.matchAll(CLIENT_ERROR_CODE_RE)) codes.add(m[1]);
@@ -285,4 +312,42 @@ test("the gate fails when the server gains a code without a mapping (gate test)"
         () => assertServerErrorI18nConsistency(new Set([...SERVER_CODES, "brand-new-code"]), mapCodes),
         /no está en el mapa/
     );
+});
+
+// Issue #723: the scan scope is server-side only. Acceptance: the scanned tree
+// covers server/ + shared modules, and never renderer/, test/, data/, scripts/
+// or vendor/ — a client-side `code: "..."` literal must not join the gate.
+test("the scanned tree covers server modules and excludes client/data dirs (scope test)", async () => {
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const files = await collectServerSourceFiles(root);
+    assert.ok(files.length > 0, "el escáner no encontró ningún archivo");
+    for (const file of files) {
+        const rel = relative(root, file);
+        const [top] = rel.split(/[\\/]/);
+        assert.ok(
+            !["renderer", "test", "data", "scripts", "vendor"].includes(top),
+            `«${rel}» no debe formar parte del escáner de códigos del servidor`
+        );
+        assert.ok(
+            top.endsWith(".mjs") || SERVER_SCAN_DIRS.includes(top),
+            `«${rel}» fuera del scope esperado (server/ + routing/ + persistence/ + *.mjs raíz)`
+        );
+    }
+});
+
+test("a renderer code literal never enters SERVER_CODES (scope gate test)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "model-router-723-"));
+    try {
+        await mkdir(join(root, "server"), { recursive: true });
+        await mkdir(join(root, "renderer"), { recursive: true });
+        await writeFile(join(root, "server.mjs"), 'sendJson(res, 500, { error: "x", code: "scoped-root-code" });');
+        await writeFile(join(root, "server", "routes.mjs"), 'sendJson(res, 400, { error: "y", code: "scoped-route-code" });');
+        await writeFile(join(root, "renderer", "client-sse.mjs"), 'var payload = { error: "z", code: "renderer-only-code" };');
+        const codes = await deriveServerCodes(root);
+        assert.ok(codes.has("scoped-root-code"), "los *.mjs raíz del servidor deben escanearse");
+        assert.ok(codes.has("scoped-route-code"), "server/ debe escanearse");
+        assert.ok(!codes.has("renderer-only-code"), "un literal code del renderer no debe entrar en el gate");
+    } finally {
+        await removeTempDir(root);
+    }
 });
