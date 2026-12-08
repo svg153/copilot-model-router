@@ -479,7 +479,9 @@ function renderAll() {
 
 function activateTab(name) {
   document.querySelectorAll("#tabs button").forEach(function (button) {
-    button.setAttribute("aria-selected", String(button.dataset.tab === name));
+    var selected = button.dataset.tab === name;
+    button.setAttribute("aria-selected", String(selected));
+    button.setAttribute("tabindex", selected ? "0" : "-1");
   });
   document.querySelectorAll(".panel").forEach(function (panel) {
     panel.dataset.active = String(panel.dataset.panel === name);
@@ -492,6 +494,34 @@ document.getElementById("tabs").addEventListener("click", function (event) {
   var button = event.target.closest("button[data-tab]");
   if (button) activateTab(button.dataset.tab);
 });
+
+// Issue #667: tablist keyboard navigation — begin #667 block
+document.getElementById("tabs").addEventListener("keydown", function (event) {
+  var key = event.key;
+  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End") return;
+  var buttons = document.querySelectorAll("#tabs button");
+  if (!buttons.length) return;
+  var current = -1;
+  var i;
+  for (i = 0; i < buttons.length; i++) {
+    if (buttons[i] === document.activeElement) { current = i; break; }
+  }
+  if (current === -1) {
+    for (i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute("aria-selected") === "true") { current = i; break; }
+    }
+  }
+  if (current === -1) current = 0;
+  var next;
+  if (key === "ArrowRight") next = (current + 1) % buttons.length;
+  else if (key === "ArrowLeft") next = (current - 1 + buttons.length) % buttons.length;
+  else if (key === "Home") next = 0;
+  else next = buttons.length - 1;
+  event.preventDefault();
+  activateTab(buttons[next].dataset.tab);
+  buttons[next].focus();
+});
+// Issue #667: end #667 block
 document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);

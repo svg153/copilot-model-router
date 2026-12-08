@@ -31,19 +31,19 @@ export function barTopHtml() {
 
 /** The tab navigation. */
 export function tabsHtml() {
-    return `<nav class="tabs" id="tabs">
-  <button data-tab="routing" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg><span class="ie">Enrutado</span><span class="ien">Routing</span></button>
-  <button data-tab="routers" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span class="ie">Routers</span><span class="ien">Routers</span></button>
-  <button data-tab="catalog" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg><span class="ie">Catálogo</span><span class="ien">Catalog</span></button>
-  <button data-tab="bench" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span class="ie">Comparativa</span><span class="ien">Benchmarks</span></button>
-  <button data-tab="scene" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>3D</button>
-  <button data-tab="guide" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg><span class="ie">Guía</span><span class="ien">Guide</span></button>
+    return `<nav class="tabs" id="tabs" role="tablist">
+  <button data-tab="routing" role="tab" id="tab-routing" aria-controls="panel-routing" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg><span class="ie">Enrutado</span><span class="ien">Routing</span></button>
+  <button data-tab="routers" role="tab" id="tab-routers" aria-controls="panel-routers" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span class="ie">Routers</span><span class="ien">Routers</span></button>
+  <button data-tab="catalog" role="tab" id="tab-catalog" aria-controls="panel-catalog" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg><span class="ie">Catálogo</span><span class="ien">Catalog</span></button>
+  <button data-tab="bench" role="tab" id="tab-bench" aria-controls="panel-bench" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg><span class="ie">Comparativa</span><span class="ien">Benchmarks</span></button>
+  <button data-tab="scene" role="tab" id="tab-scene" aria-controls="panel-scene" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>3D</button>
+  <button data-tab="guide" role="tab" id="tab-guide" aria-controls="panel-guide" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg><span class="ie">Guía</span><span class="ien">Guide</span></button>
 </nav>`;
 }
 
 /** The routing tab. */
 export function routingHtml() {
-    return `<section class="panel" data-panel="routing" data-active="true">
+    return `<section class="panel" data-panel="routing" id="panel-routing" role="tabpanel" aria-labelledby="tab-routing" data-active="true">
   <div class="banner hidden" id="filterBanner"></div>
   <div class="section">
     <h2><span class="ie">Roles del flujo de trabajo</span><span class="ien">Workflow roles</span></h2>
@@ -66,7 +66,7 @@ export function routingHtml() {
 
 /** The routers tab. */
 export function routersHtml() {
-    return `<section class="panel" data-panel="routers">
+    return `<section class="panel" data-panel="routers" id="panel-routers" role="tabpanel" aria-labelledby="tab-routers">
   <div class="banner hidden" id="routersBanner"></div>
   <div class="section">
     <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
@@ -96,7 +96,7 @@ export function routersHtml() {
 
 /** The catalog tab. */
 export function catalogHtml() {
-    return `<section class="panel" data-panel="catalog">
+    return `<section class="panel" data-panel="catalog" id="panel-catalog" role="tabpanel" aria-labelledby="tab-catalog">
   <div class="section">
     <h2><span class="ie">Catálogo en vivo y diagnósticos de enrutado</span><span class="ien">Live catalog and routing diagnostics</span></h2>
     <p class="sub" id="catalogSub"><span class="ie">Modelos reportados por el runtime de la sesión actual. Esto no es un registro de proveedores ni una prueba de credenciales.</span><span class="ien">Models reported by the current session's runtime. This is not a provider registry nor a credential check.</span></p>
@@ -132,7 +132,7 @@ export function catalogHtml() {
 
 /** The benchmarks tab. */
 export function benchHtml() {
-    return `<section class="panel" data-panel="bench">
+    return `<section class="panel" data-panel="bench" id="panel-bench" role="tabpanel" aria-labelledby="tab-bench">
   <div class="section">
     <h2><span class="ie">Qué modelo conviene para cada tarea</span><span class="ien">Which model fits each task</span></h2>
     <p class="sub"><span class="ie">La recomendación combina <strong>calidad</strong> (notas de benchmarks públicos), <strong>coste</strong> y <strong>velocidad</strong>, con un peso distinto según lo que haga el subagente. No hay una sola respuesta correcta: hay una respuesta correcta para cada tipo de trabajo.</span><span class="ien">The recommendation combines <strong>quality</strong> (public benchmark scores), <strong>cost</strong>, and <strong>speed</strong>, weighted differently depending on what the subagent does. There is no single right answer: there's a right answer for each type of work.</span></p>
@@ -181,7 +181,7 @@ export function benchHtml() {
 
 /** The 3D map tab. */
 export function sceneHtml() {
-    return `<section class="panel" data-panel="scene">
+    return `<section class="panel" data-panel="scene" id="panel-scene" role="tabpanel" aria-labelledby="tab-scene">
   <div class="section">
     <h2><span class="ie">Mapa 3D del panorama</span><span class="ien">3D overview map</span></h2>
     <p class="sub"><span class="ie">Arrastra para girar, usa la rueda para acercarte y pasa el ratón por encima de una esfera para ver el modelo. Es la misma información que la pestaña Comparativa, pero vista como un terreno: se entiende de un vistazo dónde está la frontera buena y barata. Arranca mostrando solo los modelos que puedes elegir, igual que la tabla.</span><span class="ien">Drag to rotate, use the wheel to zoom, and hover over a sphere to see the model. It's the same information as the Benchmarks tab, but seen as a terrain: you can tell at a glance where the good-and-cheap frontier is. It starts showing only the models you can choose, just like the table.</span></p>
@@ -220,7 +220,7 @@ export function sceneHtml() {
 
 /** The guide tab. */
 export function guideHtml() {
-    return `<section class="panel" data-panel="guide">
+    return `<section class="panel" data-panel="guide" id="panel-guide" role="tabpanel" aria-labelledby="tab-guide">
   <div class="section">
     <h2><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></h2>
     <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
