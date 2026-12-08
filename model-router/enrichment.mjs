@@ -21,7 +21,7 @@
 // logic in enrichment-scoring.mjs (issue #465). Both are re-exported here so
 // existing imports keep working.
 
-import { writeFile, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,6 +36,7 @@ import {
 } from "./enrichment-parsers.mjs";
 
 import { normalizeKey } from "./normalize.mjs";
+import { writeAtomic } from "./persistence/atomic-write.mjs";
 
 // Normalization shared by the extension, build-data.mjs and the client.
 // Must agree exactly across all three or the join silently misses.
@@ -566,7 +567,10 @@ export async function loadEnrichment({
             if (cacheFile) {
                 try {
                     await mkdir(dirname(cacheFile), { recursive: true });
-                    await writeFile(cacheFile, JSON.stringify(snapshot), "utf8");
+                    // Issue #658: atomic write (tmp + rename) so a mid-write
+                    // failure or crash never leaves a truncated cache file —
+                    // the previous snapshot survives intact and readable.
+                    await writeAtomic(cacheFile, JSON.stringify(snapshot));
                 } catch {
                     // A read-only home directory just means we re-fetch next time.
                 }
