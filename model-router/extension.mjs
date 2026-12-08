@@ -77,7 +77,8 @@ const catalogCache = { value: null, at: 0 };
  * instead of fanning out N parallel requests. The first caller's arguments
  * are used; subsequent callers receive the same result.
  */
-const coalescedCatalogFetch = singleFlight(async (session, labels, { refresh, refreshData }) => {
+const coalescedCatalogFetch = singleFlight(
+    async (session, labels, { refresh, refreshData }) => {
     if (refreshData) resetEnrichmentCache();
     // Issue #292: a snapshot that stopped refreshing is now a visible event.
     // enrichment.mjs writes the console warning; this mirrors it into the extension
@@ -126,7 +127,14 @@ const coalescedCatalogFetch = singleFlight(async (session, labels, { refresh, re
 
     catalogCache.at = Date.now();
     return catalogCache.value;
-});
+    },
+    // Issue #662: the coalescing key must include the refresh semantics, so a
+    // refresh arriving while a fresh (TTL-expired) read is in flight starts its
+    // own upstream fetch instead of coalescing into the stale flight. Two
+    // simultaneous refreshes still share one flight.
+    (_session, _labels, { refresh, refreshData }) =>
+        `${refresh ? "refresh" : "fresh"}|${refreshData ? "refreshData" : "cache"}`
+);
 
 async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false } = {}) {
     const labels = providerLabels ?? DEFAULT_PROVIDER_LABELS;

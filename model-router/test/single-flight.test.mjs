@@ -145,3 +145,57 @@ test("singleFlight: sequential calls are not affected", async () => {
     assert.equal(r3, 3);
     assert.equal(callCount, 3);
 });
+
+// Issue #662: the coalescing key must include the refresh semantics, so a
+// refresh never merges into a fresh (stale) read that is already in flight.
+test("singleFlight: refresh concurrent with a fresh read forces a re-fetch (no coalesce into stale flight)", async () => {
+    const seen = [];
+    const upstream = async (refresh) => {
+        seen.push(refresh);
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return { refresh };
+    };
+    const coalesced = singleFlight(upstream, (refresh) => (refresh ? "refresh" : "fresh"));
+
+    // Fresh read starts first; the refresh arrives while it is still in flight.
+    const freshPromise = coalesced(false);
+    const refreshPromise = coalesced(true);
+
+    const [fresh, refreshed] = await Promise.all([freshPromise, refreshPromise]);
+
+    // The refresh must NOT have been absorbed by the fresh flight.
+    assert.equal(seen.length, 2, "refresh must trigger its own fetch, not coalesce into the fresh read");
+    assert.deepEqual(seen.sort(), [false, true]);
+    assert.deepEqual(fresh, { refresh: false });
+    assert.deepEqual(refreshed, { refresh: true });
+});
+
+test("singleFlight: two simultaneous refreshes coalesce into one flight", async () => {
+    let callCount = 0;
+    const upstream = async () => {
+        callCount++;
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return callCount;
+    };
+    const coalesced = singleFlight(async () => upstream(), (refresh) => (refresh ? "refresh" : "fresh"));
+
+    const results = await Promise.all([coalesced(true), coalesced(true)]);
+
+    assert.equal(callCount, 1, "simultaneous refreshes must share one upstream fetch");
+    assert.equal(results[0], results[1]);
+});
+
+test("singleFlight: two simultaneous fresh reads coalesce into one flight", async () => {
+    let callCount = 0;
+    const upstream = async () => {
+        callCount++;
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return callCount;
+    };
+    const coalesced = singleFlight(async () => upstream(), (refresh) => (refresh ? "refresh" : "fresh"));
+
+    const results = await Promise.all([coalesced(false), coalesced(false)]);
+
+    assert.equal(callCount, 1);
+    assert.equal(results[0], results[1]);
+});
