@@ -23,6 +23,7 @@ const {
     RATE_LIMIT_WINDOW_MS,
     createRouteRateLimiter,
     resolveRouteRateLimit,
+    resolveRouteRateLimits,
 } = await import("../server/http.mjs");
 const { createRequestHandler } = await import("../server/routes.mjs");
 
@@ -277,4 +278,77 @@ test("POSTs are never counted by the per-route gate (the #751 gate owns them)", 
         handle(req, res).catch(() => {});
         assert.notEqual(res.statusCode, 429, "POSTs bypass the per-route gate entirely");
     }
+});
+
+// --------------------------------------------------------------------------
+// 4) Issue #814: ROUTE_RATE_LIMITS_JSON env override + per-route kill-switch.
+// --------------------------------------------------------------------------
+
+/** Runs `fn` with console.warn captured; returns its result + the warnings. */
+function captureWarnings(fn) {
+    const original = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(" "));
+    try {
+        return { result: fn(), warnings };
+    } finally {
+        console.warn = original;
+    }
+}
+
+function withRouteLimitsJson(value, fn) {
+    const saved = process.env.ROUTE_RATE_LIMITS_JSON;
+    try {
+        if (value === undefined) delete process.env.ROUTE_RATE_LIMITS_JSON;
+        else process.env.ROUTE_RATE_LIMITS_JSON = value;
+        return fn();
+    } finally {
+        if (saved === undefined) delete process.env.ROUTE_RATE_LIMITS_JSON;
+        else process.env.ROUTE_RATE_LIMITS_JSON = saved;
+    }
+}
+
+test("ROUTE_RATE_LIMITS_JSON override is applied by the default factory", () => {
+    withRouteLimitsJson(JSON.stringify({ "/routing": 1, "/routers/export": 5 }), () => {
+        const limits = resolveRouteRateLimits();
+        assert.equal(limits["/routing"], 1);
+        assert.equal(limits["/routers/export"], 5);
+        // Production wiring: no injection -> the env table replaces the default.
+        const gate = createRouteRateLimiter({ now: makeClock().now });
+        const first = gate.check("/routing", {}, "1.2.3.4");
+        assert.equal(first.limitPerMinute, 1);
+        assert.equal(first.allowed, true);
+        assert.equal(gate.check("/routing", {}, "1.2.3.4").allowed, false, "the override budget of 1 is enforced");
+        // Paths absent from the override stay ungated (default semantics).
+        assert.equal(gate.check("/", {}, "1.2.3.4").limitPerMinute, 0);
+    });
+});
+
+test("invalid ROUTE_RATE_LIMITS_JSON is ignored with a warning (default fallback)", () => {
+    for (const bad of ["not json", "[1,2]", '{"routing": 5}', '{"": 5}', '{"routing": -1}', '{"routing": 2.5}', '{"routing": "30"}']) {
+        withRouteLimitsJson(bad, () => {
+            const { result, warnings } = captureWarnings(() => resolveRouteRateLimits());
+            assert.equal(result, DEFAULT_ROUTE_RATE_LIMITS, `fallback for ${bad}`);
+            assert.ok(warnings.length >= 1, `a warning is emitted for ${bad}`);
+        });
+    }
+    // Unset -> defaults, and NO warning (that is the normal path, not an error).
+    withRouteLimitsJson(undefined, () => {
+        const { result, warnings } = captureWarnings(() => resolveRouteRateLimits());
+        assert.equal(result, DEFAULT_ROUTE_RATE_LIMITS);
+        assert.equal(warnings.length, 0);
+    });
+});
+
+test("ROUTE_RATE_LIMITS_JSON 0 is the per-route kill-switch", () => {
+    withRouteLimitsJson(JSON.stringify({ "/routing": 0, "/routers/export": 30 }), () => {
+        const limits = resolveRouteRateLimits();
+        assert.equal(resolveRouteRateLimit("/routing", limits), 0, "0 disables the gate for that route");
+        assert.equal(resolveRouteRateLimit("/routers/export", limits), 30, "other routes keep their budget");
+        const gate = createRouteRateLimiter({ now: makeClock().now });
+        for (let i = 0; i < 200; i++) {
+            assert.equal(gate.check("/routing", {}, "9.9.9.9").allowed, true, "a kill-switched route never 429s");
+        }
+        assert.equal(gate.check("/routers/export", {}, "9.9.9.9").limitPerMinute, 30);
+    });
 });

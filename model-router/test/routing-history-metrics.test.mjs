@@ -23,7 +23,7 @@ await writeFile(
     JSON.stringify({ version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } })
 );
 
-const { createRoutingHistory, ROUTING_HISTORY_MAX, ROUTER_METRICS_MAX_ROUTERS, ROUTER_METRIC_KINDS } = await import("../persistence/history.mjs");
+const { createRoutingHistory, ROUTING_HISTORY_MAX, ROUTER_METRICS_MAX_ROUTERS, ROUTER_METRIC_KINDS, resolveRouterMetricsMaxRouters } = await import("../persistence/history.mjs");
 const { createRequestHandler } = await import("../server/routes.mjs");
 const routing = await import("../routing.mjs");
 
@@ -341,4 +341,47 @@ test("POST /routing exitoso appendea routing-save al historial", async () => {
     assert.equal(saved.statusCode, 200);
     const res = await invoke(ctx, get("/routers/metrics"));
     assert.ok(res.json.history.some((e) => e.event === "routing-save"));
+});
+
+// ---------------------------------------------------------------------------
+// Issue #814: ROUTER_METRICS_MAX_ROUTERS env override (resolveRouterMetricsMaxRouters).
+// ---------------------------------------------------------------------------
+
+test("ROUTER_METRICS_MAX_ROUTERS override acota el mapa perRouter", () => {
+    const saved = process.env.ROUTER_METRICS_MAX_ROUTERS;
+    try {
+        process.env.ROUTER_METRICS_MAX_ROUTERS = "2";
+        assert.equal(resolveRouterMetricsMaxRouters(), 2);
+        const history = createRoutingHistory();
+        history.record("applyOk", "r1");
+        history.record("applyOk", "r2");
+        history.record("applyOk", "r3");
+        const routers = history.snapshot().metrics.routers;
+        assert.equal(Object.keys(routers).length, 2, "el cap del env se aplica");
+        assert.ok(!("r1" in routers), "el bucket LRU más antiguo fue expulsado");
+    } finally {
+        if (saved === undefined) delete process.env.ROUTER_METRICS_MAX_ROUTERS;
+        else process.env.ROUTER_METRICS_MAX_ROUTERS = saved;
+    }
+});
+
+test("ROUTER_METRICS_MAX_ROUTERS inválido vuelve al default con un warning", () => {
+    const saved = process.env.ROUTER_METRICS_MAX_ROUTERS;
+    const originalWarn = console.warn;
+    try {
+        for (const bad of ["abc", "0", "-3"]) {
+            process.env.ROUTER_METRICS_MAX_ROUTERS = bad;
+            const warnings = [];
+            console.warn = (...args) => warnings.push(args.join(" "));
+            try {
+                assert.equal(resolveRouterMetricsMaxRouters(), ROUTER_METRICS_MAX_ROUTERS, `fallback para "${bad}"`);
+                assert.ok(warnings.length >= 1, `warning emitido para "${bad}"`);
+            } finally {
+                console.warn = originalWarn;
+            }
+        }
+    } finally {
+        if (saved === undefined) delete process.env.ROUTER_METRICS_MAX_ROUTERS;
+        else process.env.ROUTER_METRICS_MAX_ROUTERS = saved;
+    }
 });

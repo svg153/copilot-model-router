@@ -61,6 +61,10 @@ Part of [`docs/architecture.md`](../architecture.md).
   The exceeded budget answers the same curated 429 as the POST gate
   (`RATE_LIMITED_ERROR`) plus `Retry-After`, `RateLimit-Limit` and
   `RateLimit-Remaining` headers. Memory-only, no new dependencies.
+  Issue #814: the table is env-overridable via `ROUTE_RATE_LIMITS_JSON`
+  (`resolveRouteRateLimits`): strict JSON of path → non-negative integer,
+  invalid values fall back to the frozen defaults with a warning, and a `0`
+  value is the per-route kill-switch (that pathname stays ungated).
 - Imports only `node:*` and `ClientError` from `../routing.mjs`; it depends on no
   other `server/*` module, which is what keeps the layer cycle-free.
 
@@ -84,7 +88,11 @@ Part of [`docs/architecture.md`](../architecture.md).
   presupuesto y su mapa de buckets con claves `rateLimitKey`. El presupuesto
   superado responde el mismo 429 curado que el gate de POST
   (`RATE_LIMITED_ERROR`) más las cabeceras `Retry-After`, `RateLimit-Limit` y
-  `RateLimit-Remaining`. Solo en memoria, sin dependencias nuevas.
+  `RateLimit-Remaining`. Solo en memoria, sin dependencias nuevas. Desde la
+  issue #814 la tabla es sobrescribible por env vía `ROUTE_RATE_LIMITS_JSON`
+  (`resolveRouteRateLimits`): JSON estricto de path → entero no negativo, los
+  valores inválidos vuelven a los defaults congelados con un aviso, y un valor
+  `0` es el kill-switch por ruta (ese pathname queda sin gate).
 - Solo importa `node:*` y `ClientError` desde `../routing.mjs`; no depende de
   ningún otro módulo de `server/*`, y eso es lo que mantiene el estrato libre de
   ciclos.
@@ -364,7 +372,10 @@ totals because undo has no router identity. `GET /routers/metrics` exposes the
 `X-Router-Token` — an exception to the token-free GET convention — answering
 `401 { error: "missing or invalid X-Router-Token", code:
 "invalid-router-token" }` without it. The reply carries `Cache-Control: no-store`
-like every dynamic response.
+like every dynamic response. Issue #814: the per-router LRU cap
+(`ROUTER_METRICS_MAX_ROUTERS`, default 200) is env-overridable via
+`resolveRouterMetricsMaxRouters`; invalid values fall back to the default with
+a warning.
 
 Cuando un POST lleva `baseRevision` — la huella de contenido de `routing.json` /
 routers (primeros 16 caracteres hex del sha256 del contenido del fichero) que el
@@ -492,6 +503,9 @@ de forma read-only como `{ history, metrics }` y exige deliberadamente
 `X-Router-Token` — excepción a la convención de GETs sin token — respondiendo
 `401 { error: "missing or invalid X-Router-Token", code: "invalid-router-token" }`
 si falta. La respuesta lleva `Cache-Control: no-store` como toda respuesta
-dinámica.
+dinámica. Desde la issue #814 el cap LRU por router
+(`ROUTER_METRICS_MAX_ROUTERS`, 200 por defecto) es sobrescribible por env vía
+`resolveRouterMetricsMaxRouters`; los valores inválidos vuelven al default con
+un aviso.
 
 See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).

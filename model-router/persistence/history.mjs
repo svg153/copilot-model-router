@@ -13,6 +13,11 @@
 // This module is pure state — no I/O, no HTTP, no secrets. The server wires
 // one instance per process (server.mjs) and the routes append/record on every
 // landed mutation; GET /routers/metrics serves a read-only snapshot.
+//
+// Issue #814: the per-router cap is env-overridable via
+// ROUTER_METRICS_MAX_ROUTERS, following the #751 pattern (resolveRateLimitPerMin).
+
+import { readEnv } from "../routing/env.mjs";
 
 /** Default rotation bound: the history keeps at most this many entries. */
 export const ROUTING_HISTORY_MAX = 50;
@@ -23,6 +28,29 @@ export const ROUTING_HISTORY_MAX = 50;
  * rotation bound so deleting/creating routers cannot grow memory forever.
  */
 export const ROUTER_METRICS_MAX_ROUTERS = 200;
+
+/**
+ * Issue #814: resolve the effective per-router map cap. A numeric deps
+ * override (tests, future tuning) wins when it is a positive integer;
+ * otherwise ROUTER_METRICS_MAX_ROUTERS is parsed from the env, falling back
+ * to the default for missing/invalid/non-positive values — with a one-line
+ * console warning, so an invalid env value can never silently shrink or
+ * disable the memory bound (same pattern as http.mjs resolveRateLimitPerMin,
+ * #751). There is no kill-switch here: the cap is pure memory hardening.
+ */
+export function resolveRouterMetricsMaxRouters(override) {
+    if (typeof override === "number" && Number.isInteger(override) && override > 0) {
+        return override;
+    }
+    const parsed = Number.parseInt(readEnv("ROUTER_METRICS_MAX_ROUTERS"), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+    }
+    console.warn(
+        `[model-router] warning: ROUTER_METRICS_MAX_ROUTERS is not a positive integer; using ${ROUTER_METRICS_MAX_ROUTERS}.`
+    );
+    return ROUTER_METRICS_MAX_ROUTERS;
+}
 
 /** Closed set of metric kinds the server records (issue #786 spec). */
 export const ROUTER_METRIC_KINDS = Object.freeze(["applyOk", "applyFail", "importOk", "undoOk"]);
@@ -43,7 +71,7 @@ const PER_ROUTER_KINDS = Object.freeze(["applyOk", "applyFail", "importOk"]);
  *   snapshot: () => { history: object[], metrics: { totals: object, routers: object } }
  * }}
  */
-export function createRoutingHistory({ max = ROUTING_HISTORY_MAX, maxRouters = ROUTER_METRICS_MAX_ROUTERS } = {}) {
+export function createRoutingHistory({ max = ROUTING_HISTORY_MAX, maxRouters = resolveRouterMetricsMaxRouters() } = {}) {
     if (!Number.isInteger(max) || max < 1) {
         throw new TypeError("routing history max must be a positive integer");
     }

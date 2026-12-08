@@ -35,6 +35,16 @@ export const ENV_SCHEMA = {
     // or non-positive value falls back to the default. Read per call so tests
     // can flip it between boots.
     ROUTER_RATE_LIMIT_PER_MIN: { default: () => "300" },
+    // Issue #814: JSON override of DEFAULT_ROUTE_RATE_LIMITS (per-route GET
+    // budgets). Parsed by http.mjs resolveRouteRateLimits; anything but a
+    // JSON object of path -> non-negative integer falls back to the frozen
+    // default with a warning. A 0 value is the per-route kill-switch
+    // (that pathname stays ungated). Read per call so tests can flip it.
+    ROUTE_RATE_LIMITS_JSON: { default: () => "" },
+    // Issue #814: cap on the per-router metrics map (persistence/history.mjs).
+    // Resolved by resolveRouterMetricsMaxRouters; an invalid value falls back
+    // to the default (200) with a warning, matching the #751 pattern.
+    ROUTER_METRICS_MAX_ROUTERS: { default: () => "200" },
     // Issue #764: DoS caps for the bulk routers import (POST /routers/import-bulk).
     // Max items per request and max payload size in bytes; resolved per call by
     // server/profiles.mjs resolveBulkImportCaps, which falls back to the default

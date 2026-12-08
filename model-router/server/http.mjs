@@ -151,6 +151,43 @@ export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
 });
 
 /**
+ * Issue #814: resolve the effective per-route budget table. A deps override
+ * (tests, future tuning) wins when it is a plain object; otherwise the env var
+ * ROUTE_RATE_LIMITS_JSON is parsed strictly: it must be valid JSON describing
+ * an object whose keys are pathnames ("/...") and whose values are non-negative
+ * integers (a 0 value is the per-route kill-switch — that pathname stays
+ * ungated, same convention as resolveRouteRateLimit). Anything else — missing,
+ * unparsable, non-object, bad key, negative or fractional value — falls back to
+ * the frozen DEFAULT_ROUTE_RATE_LIMITS with a one-line console warning, so a
+ * typo in the env var can never disable or distort the whole gate.
+ */
+export function resolveRouteRateLimits(override) {
+    if (override && typeof override === "object" && !Array.isArray(override)) {
+        return override;
+    }
+    const raw = readEnv("ROUTE_RATE_LIMITS_JSON");
+    if (raw == null || raw === "") return DEFAULT_ROUTE_RATE_LIMITS;
+    let parsed = null;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
+    }
+    const valid =
+        parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
+        Object.entries(parsed).every(
+            ([path, limit]) => path.startsWith("/") && Number.isInteger(limit) && limit >= 0
+        );
+    if (!valid) {
+        console.warn(
+            "[model-router] warning: ROUTE_RATE_LIMITS_JSON is not a valid object of path -> non-negative integer budgets; using DEFAULT_ROUTE_RATE_LIMITS."
+        );
+        return DEFAULT_ROUTE_RATE_LIMITS;
+    }
+    return Object.freeze({ ...parsed });
+}
+
+/**
  * Issue #801: resolve the per-minute budget for a pathname. Own-property
  * lookup only (an inherited key like "constructor" is never a budget),
  * returning 0 — "ungated" — for anything missing or non-positive.
@@ -173,7 +210,9 @@ export function resolveRouteRateLimit(pathname, limits = DEFAULT_ROUTE_RATE_LIMI
  * defaults. Same memory cap (maxKeys) per inner limiter as #761.
  */
 export function createRouteRateLimiter({
-    limits = DEFAULT_ROUTE_RATE_LIMITS,
+    // Issue #814: production (no injection) now resolves the table from
+    // ROUTE_RATE_LIMITS_JSON, falling back to DEFAULT_ROUTE_RATE_LIMITS.
+    limits = resolveRouteRateLimits(),
     windowMs = RATE_LIMIT_WINDOW_MS,
     maxKeys = DEFAULT_MAX_RATE_LIMIT_KEYS,
     now = () => Date.now(),
