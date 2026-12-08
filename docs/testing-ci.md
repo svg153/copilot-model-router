@@ -654,3 +654,79 @@ instalado (el matrix corre sin `npm ci`), igual que la corrida
 `renderer-no-innerhtml` del job lint. El gate es **bloqueante**: sin
 `continue-on-error`. Los códigos de salida siguen la convención de #275: 0
 limpio, 1 hallazgos, 2 error de uso.
+
+## 12. Renderer flows performance bench / Bench de performance de los flows del renderer (issue #789)
+
+EN: `npm run bench:renderer` (`scripts/bench-renderer.mjs`, issue #789) measures the three
+renderer hot flows named in the issue — `renderCatalog()` over a 960-model catalog
+(12 providers x 80), `renderRouters()` over 40 routers and `computeImportProfileDiff()`
+over a 200-item bulk profile — with `performance.now()` on the **shipped** client code:
+the same `CLIENT_*` template strings the canvas page mounts, executed in a `vm` over the
+toy DOM (the technique of the renderer-flows helpers and the #769/#747 perf tests).
+Headless: no browser, no server, zero dependencies, and the bench stays **out of
+`npm test`** (scripts/ is not in the test glob); only the CLI contract is pinned by
+`model-router/test/bench-renderer.test.mjs`.
+
+Budgets, per flow and against the committed baseline
+`scripts/bench-renderer.baseline.json` (median milliseconds per flow):
+
+| Band | Threshold | Behaviour |
+| --- | --- | --- |
+| SOFT | median > 1.5x baseline (`--soft-factor`) | prints a warning, exit 0 |
+| HARD | median > 3x baseline (`--hard-factor`) | exit 1 |
+
+Regenerate the baseline after an intentional renderer change (or when the machine that
+produced it is no longer representative):
+
+```bash
+node scripts/bench-renderer.mjs --update-baseline
+```
+
+Commit the rewritten `scripts/bench-renderer.baseline.json` in the same PR — a baseline
+regenerated silently would erase the regression the bench exists to catch. Options:
+`--iters N` (also `BENCH_RENDERER_ITERS`), `--soft-factor F`, `--hard-factor F`,
+`--baseline PATH`, `--no-gate` (report-only), `--flow NAME` (repeatable). Exit codes
+follow the #275 convention: 0 clean (soft warnings allowed), 1 hard breach, 2 usage
+error. CI: the `renderer-perf-bench` job in `.github/workflows/test.yml` runs
+`npm run bench:renderer` with job-level `continue-on-error: true` — **non-blocking**
+during the stabilization phase, so a breach is visible without turning CI red. Remove
+that key once the job is stable across 3+ runs (the promotion path the coverage gate
+took from #414 to #429, section 4).
+
+ES: `npm run bench:renderer` (`scripts/bench-renderer.mjs`, issue #789) mide los tres
+flows calientes del renderer que nombra la issue — `renderCatalog()` sobre un catálogo
+de 960 modelos (12 proveedores x 80), `renderRouters()` sobre 40 routers y
+`computeImportProfileDiff()` sobre un perfil bulk de 200 ítems — con `performance.now()`
+sobre el código cliente **realmente enviado**: los mismos strings de plantilla
+`CLIENT_*` que monta la página del canvas, ejecutados en un `vm` sobre el DOM de juguete
+(la técnica de los helpers de renderer-flows y los tests de perf #769/#747). Headless:
+sin navegador, sin servidor, cero dependencias, y el bench queda **fuera de
+`npm test`** (scripts/ no está en el glob de tests); solo `model-router/test/
+bench-renderer.test.mjs` fija el contrato de la CLI.
+
+Presupuestos, por flow y contra el baseline versionado
+`scripts/bench-renderer.baseline.json` (milisegundos de mediana por flow):
+
+| Banda | Umbral | Comportamiento |
+| --- | --- | --- |
+| SOFT | mediana > 1.5x baseline (`--soft-factor`) | imprime un warning, exit 0 |
+| HARD | mediana > 3x baseline (`--hard-factor`) | exit 1 |
+
+Regenera el baseline tras un cambio intencionado del renderer (o cuando la máquina que
+lo produjo deje de ser representativa):
+
+```bash
+node scripts/bench-renderer.mjs --update-baseline
+```
+
+Commitea el `scripts/bench-renderer.baseline.json` reescrito en la misma PR — un
+baseline regenerado en silencio borraría la regresión que el bench existe para
+cazar. Opciones: `--iters N` (también `BENCH_RENDERER_ITERS`), `--soft-factor F`,
+`--hard-factor F`, `--baseline PATH`, `--no-gate` (solo informe), `--flow NAME`
+(repetible). Los códigos de salida siguen la convención de #275: 0 limpio (warnings
+blandos permitidos), 1 breach duro, 2 error de uso. CI: el job `renderer-perf-bench`
+de `.github/workflows/test.yml` ejecuta `npm run bench:renderer` con
+`continue-on-error: true` a nivel de job — **no bloqueante** durante la fase de
+estabilización, para que un breach sea visible sin poner CI en rojo. Elimina esa clave
+cuando el job sea estable en 3+ corridas (la ruta de promoción que siguió el gate de
+cobertura de #414 a #429, sección 4).

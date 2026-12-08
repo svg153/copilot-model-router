@@ -14,6 +14,7 @@
     "audit:retry": "node scripts/audit-retry.mjs",
     "smoke": "node scripts/smoke.mjs",
     "profile:startup:gate": "node scripts/profile-server-startup.mjs --gate",
+    "bench:renderer": "node scripts/bench-renderer.mjs",
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:docs:commands": "node scripts/check-docs-commands.mjs",

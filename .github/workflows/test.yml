@@ -279,6 +279,33 @@ jobs:
       - name: Server startup performance gate (#544)
         run: npm run profile:startup:gate
 
+  renderer-perf-bench:
+    # Issue #789: renderer-flows performance bench — renderCatalog over a
+    # 960-model catalog, renderRouters over 40 routers and
+    # computeImportProfileDiff over a 200-item bulk profile — measured with
+    # performance.now() on the shipped client code in a vm (headless, no
+    # browser, no server). Budgets (docs/testing-ci.md section 12): SOFT
+    # >1.5x baseline warns and exits 0; HARD >3x baseline exits 1.
+    # NON-BLOCKING during the stabilization phase: the job-level
+    # continue-on-error keeps a budget breach visible without turning CI red
+    # (issue #789 spec; remove the key once the job is stable across 3+ runs,
+    # the same promotion path the coverage gate took from #414 to #429).
+    # The script is zero-dependency, so checkout + node is the whole setup.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Renderer flows performance bench (#789)
+        run: npm run bench:renderer
+
   coverage-node-gate:
     # Coverage regression gate on the newest runtime. History: #414 added the
     # leg as informational (job-level continue-on-error), #425 added the
