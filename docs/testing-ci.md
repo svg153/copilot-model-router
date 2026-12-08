@@ -87,13 +87,18 @@ live), and a degraded save followed by an English undo (#120 + #142).
 
 `npm run e2e:errors` (issue #668, `scripts/e2e-errors.mjs`) is the dedicated
 error-path companion: it boots the same real loopback server over a throwaway
-`COPILOT_HOME` and drives the four failure flows a canvas user can hit — a
+`COPILOT_HOME` and drives the five failure flows a canvas user can hit — a
 stale `baseRevision` refused with 412 + `conflict:true` (router save and
 routing save), `/routers/apply` followed by `POST /undo` restoring the exact
 pre-apply routing, a catalog outage degrading without crashing (sanitized 500
-plus a surviving server, and pins kept verbatim against an empty catalog), and
+plus a surviving server, and pins kept verbatim against an empty catalog),
 concurrent applies serializing under the cross-process lock with no lost
-update. It prints `ok 4/4` and exits non-zero on any failure. Assertions are
+update, and — since issue #689 — a `/routers/import` whose SECOND router write
+fails under a deterministic fs-injection (the double-gated `#180/#198/#462`
+seam): the sanitized generic 500 reaches the client, and the in-lock rollback
+(`#663`/`#687`) restores `routing.json` byte-for-byte and removes the router
+written before the failure, so the two stores are never left partitioned. It
+prints `ok 5/5` and exits non-zero on any failure. Assertions are
 status-code and behavior based, never matched against message text, so the
 error contract can move to stable codes without breaking the suite. Like the
 main suite it honors the `E2E_TIMEOUT_MS` wall-clock budget (default 3 min
@@ -126,13 +131,18 @@ orden original.
 
 `npm run e2e:errors` (issue #668, `scripts/e2e-errors.mjs`) es el companion
 dedicado de rutas de error: arranca el mismo servidor loopback real sobre un
-`COPILOT_HOME` desechable y recorre los cuatro flujos de fallo que puede tocar
+`COPILOT_HOME` desechable y recorre los cinco flujos de fallo que puede tocar
 a un usuario del canvas — un `baseRevision` obsoleto rechazado con 412 +
 `conflict:true` (guardado de router y de routing), `/routers/apply` seguido de
 `POST /undo` restaurando el routing exacto previo al aplicar, una caída de
 catálogo que degrada sin crashear (500 saneado más servidor vivo, y pines
-conservados tal cual ante un catálogo vacío) y applies concurrentes serializados
-bajo el lock entre procesos sin escritura perdida. Imprime `ok 4/4` y sale con
+conservados tal cual ante un catálogo vacío), applies concurrentes serializados
+bajo el lock entre procesos sin escritura perdida y — desde la issue #689 — un
+`/routers/import` cuyo SEGUNDO write de router falla bajo una inyección FS
+determinista (el seam de doble gate `#180/#198/#462`): el cliente recibe el 500
+genérico saneado y el rollback dentro del lock (`#663`/`#687`) restaura
+`routing.json` byte a byte y elimina el router escrito antes del fallo, de modo
+que los dos stores nunca quedan particionados. Imprime `ok 5/5` y sale con
 código distinto de cero si algo falla. Los asserts se basan en status codes y
 comportamiento, nunca en el texto de los mensajes, de modo que el contrato de
 errores puede evolucionar hacia codes estables sin romper la suite. Como la
