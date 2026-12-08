@@ -291,8 +291,17 @@ function findBenchRow(id) {
   return null;
 }
 
+// Issue #769: memoize the flatten. Every render used to rebuild the full
+// list (reduce + concat over ~1700 models) several times per pass. The
+// catalog array is replaced wholesale on refresh (never mutated in place),
+// so reference equality against the catalog array is a safe invalidation key.
+var _allModelsCache = null;
+var _allModelsCatalog = null;
 function allModels() {
-  return catalog.reduce(function (acc, group) { return acc.concat(group.models); }, []);
+  if (_allModelsCache !== null && _allModelsCatalog === catalog) return _allModelsCache;
+  _allModelsCatalog = catalog;
+  _allModelsCache = catalog.reduce(function (acc, group) { return acc.concat(group.models); }, []);
+  return _allModelsCache;
 }
 
 // --- filtering --------------------------------------------------------------

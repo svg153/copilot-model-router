@@ -485,10 +485,20 @@ document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);
 document.getElementById("refreshCatalog").addEventListener("click", refreshCatalog);
+// Issue #769: catálogo grande — aplicar debounce (~150 ms) al buscador para no
+// reconstruir thead+tbody en cada tecla. begin #769 block
+var CATALOG_SEARCH_DEBOUNCE_MS = 150;
+var catalogSearchTimer = null;
 document.getElementById("catalogSearch").addEventListener("input", function (event) {
-  filters.search = event.target.value.trim();
-  renderCatalog();
+  var value = event.target.value.trim();
+  if (catalogSearchTimer !== null) clearTimeout(catalogSearchTimer);
+  catalogSearchTimer = setTimeout(function () {
+    catalogSearchTimer = null;
+    filters.search = value;
+    renderCatalog();
+  }, CATALOG_SEARCH_DEBOUNCE_MS);
 });
+// Issue #769: end #769 block
 wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {

@@ -1075,8 +1075,17 @@ function findBenchRow(id) {
   return null;
 }
 
+// Issue #769: memoize the flatten. Every render used to rebuild the full
+// list (reduce + concat over ~1700 models) several times per pass. The
+// catalog array is replaced wholesale on refresh (never mutated in place),
+// so reference equality against the catalog array is a safe invalidation key.
+var _allModelsCache = null;
+var _allModelsCatalog = null;
 function allModels() {
-  return catalog.reduce(function (acc, group) { return acc.concat(group.models); }, []);
+  if (_allModelsCache !== null && _allModelsCatalog === catalog) return _allModelsCache;
+  _allModelsCatalog = catalog;
+  _allModelsCache = catalog.reduce(function (acc, group) { return acc.concat(group.models); }, []);
+  return _allModelsCache;
 }
 
 // --- filtering --------------------------------------------------------------
@@ -5292,10 +5301,20 @@ document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);
 document.getElementById("refreshCatalog").addEventListener("click", refreshCatalog);
+// Issue #769: catálogo grande — aplicar debounce (~150 ms) al buscador para no
+// reconstruir thead+tbody en cada tecla. begin #769 block
+var CATALOG_SEARCH_DEBOUNCE_MS = 150;
+var catalogSearchTimer = null;
 document.getElementById("catalogSearch").addEventListener("input", function (event) {
-  filters.search = event.target.value.trim();
-  renderCatalog();
+  var value = event.target.value.trim();
+  if (catalogSearchTimer !== null) clearTimeout(catalogSearchTimer);
+  catalogSearchTimer = setTimeout(function () {
+    catalogSearchTimer = null;
+    filters.search = value;
+    renderCatalog();
+  }, CATALOG_SEARCH_DEBOUNCE_MS);
 });
+// Issue #769: end #769 block
 wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {
