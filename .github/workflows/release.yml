@@ -202,7 +202,7 @@ jobs:
           # release; because the window batches merges, this is now one aggregated
           # window's notes instead of one note per merge. Nothing else to change.
 
-            - name: Update CHANGELOG.md on main
+      - name: Update CHANGELOG.md on main
         if: ${{ steps.window.outputs.release_now == 'true' }}
         # Issue #161: keep CHANGELOG.md in the tree in sync with the published
         # release notes. Same bounded-retry shape as the bump step: main may
