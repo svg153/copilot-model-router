@@ -38,17 +38,17 @@ export const LANG_LINK =
 // means adding the pair here too.
 export const SECTION_MAP = {
   'Qué incluye': "What's included",
-  'Default workflow routing': 'Default workflow routing',
+  'Enrutado por defecto de los workflows': 'Default workflow routing',
   'Routers (estilo VS Code)': 'Routers (VS Code style)',
   'Cómo llega el modelo a un subagente': 'How a model reaches a subagent',
-  'Session catalog and model diagnostics': 'Session catalog and model diagnostics',
+  'Catálogo de sesión y diagnóstico de modelos': 'Session catalog and model diagnostics',
   'Instalación': 'Installation',
   'Uso': 'Usage',
   'Configuración': 'Configuration',
   'Seguridad del servidor loopback': 'Loopback server security',
   'Documentación': 'Documentation',
   'Notas': 'Notes',
-  'Runtime availability': 'Runtime availability',
+  'Disponibilidad en tiempo de ejecución': 'Runtime availability',
 };
 
 export function normalizeEol(text) {

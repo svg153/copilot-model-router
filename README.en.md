@@ -313,6 +313,7 @@ scripts (issue #589):
 | `npm test` | Unit test suite for `model-router/test/`. |
 | `npm run test:isolated` | The same tests, but each file in an isolated process. |
 | `npm run test:coverage` | Full suite with Node's experimental coverage. |
+| `npm run test:coverage:check` | Coverage regression gate: fails when line/branch/function coverage drops below the floors documented in `docs/testing-ci.md` (issue #374). |
 | `npm run smoke` | Syntax smoke test: `node --check` over every `.mjs` in the repo. |
 | `npm run e2e` | Real end-to-end: boots the loopback server and drives the flows. |
 | `npm run e2e:renderer` | Renderer flows (client half) against the real server. |
@@ -320,6 +321,7 @@ scripts (issue #589):
 | `npm run audit` | Dependency audit (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Retries `npm run audit` up to 3 times with back-off, as in CI; a real vulnerability report fails without retrying. |
 | `npm run goldens:check` | Checks the renderer golden pins in check mode. |
+| `npm run goldens:update` | Updates the golden files in write mode; requires explicit confirmation with `--yes` or `UPDATE_GOLDENS=1` (issue #261). |
 | `npm run regen-golden` | Regenerates the golden files under supervision. |
 | `npm run profile:startup:gate` | Measures the server startup cost and applies the performance gate. |
 | `npm run check:readme` | Validates the README figures against `meta.counts`. |
@@ -538,6 +540,7 @@ The README is a quickstart overview. The detail lives in modular documents under
 | `docs/repo-hygiene.md` | Repository hygiene: the branch cleanup policy and scripts (`scripts/prune-branches.mjs` and `scripts/cleanup-task-branches.mjs`) (issues #459 and #531). |
 | `docs/testing-ci.md` | Every test, lint, golden and end-to-end gate, locally and in CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | The `models-enriched.json` weight decision: measured metrics, the heaviest fields and revisit triggers (issue #468). |
+| `docs/theming.md` | How the canvas panel follows the VS Code theme: `--vscode-*` tokens in `styles-theme.mjs` and hot switching (issue #641). |
 | `docs/troubleshooting.md` | Operations runbook: 412 lock conflicts, startup-perf-gate failures, npm audit retry in CI and SSE connection debugging (issue #573). |
 
 ## Notes
@@ -560,6 +563,16 @@ The README is a quickstart overview. The detail lives in modular documents under
 - The four workflow defaults include the provider-qualified model IDs listed above;
   no provider credentials are stored in the repository. A custom provider display
   name is saved only on the local machine in `artifacts/routing.json`.
+- **Round 21 — per-provider kill-switch** (issue #643): `MODEL_ROUTER_DISABLED_PROVIDERS`
+  excludes providers from the catalog and pin suggestions for graceful degradation;
+  details in [`docs/configuration.md`](docs/configuration.md).
+- **Round 21 — single-flight** (issue #640): concurrent server calls are coalesced into
+  a single upstream invocation (`model-router/server/single-flight.mjs`).
+- **Round 21 — profile export/import** (issue #642): `GET /routers/export` and
+  `POST /routers/import` with secret sanitization and **Undo**; documented in the
+  **Configuration** section.
+- **Round 21 — VS Code theme** (issue #641): the panel never hardcodes its palette and
+  follows the `--vscode-*` tokens; full reference in [`docs/theming.md`](docs/theming.md).
 
 ## Runtime availability
 

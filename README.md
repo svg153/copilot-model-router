@@ -19,7 +19,7 @@ Read this in other languages: [ES](README.md) | [EN](README.en.md)
 | Bloque de política | Al iniciar sesión se inyecta `<model-routing-policy>` para que el agente enrute a propósito. |
 | Instantánea de datos | `model-router/data/models-enriched.json`: fabricante, precio, notas de benchmark y velocidad de 279 modelos, regenerada cada semana por un GitHub Action. |
 
-## Default workflow routing
+## Enrutado por defecto de los workflows
 
 The four workflow roles use these model IDs by default. They remain configured even if
 the current live catalog does not list them; the workflow does not silently substitute a
@@ -156,7 +156,7 @@ Orden de resolución, de mayor a menor prioridad:
   fijación es solo una sugerencia y el agente puede escalar a un modelo premium.
 - `"required"` → el override del paso 1 se rechaza; siempre se usa el modelo fijado.
 
-## Session catalog and model diagnostics
+## Catálogo de sesión y diagnóstico de modelos
 
 The **Catalog** canvas tab shows the exact model IDs and provider labels returned by
 the current session's `session.rpc.model.list()`, the catalog source, and its last
@@ -369,6 +369,7 @@ scripts reales (issue #589):
 | `npm test` | Suite de pruebas unitarias de `model-router/test/`. |
 | `npm run test:isolated` | Mismas pruebas, pero cada fichero en un proceso aislado. |
 | `npm run test:coverage` | Suite completa con cobertura experimental de Node. |
+| `npm run test:coverage:check` | Gate de regresión de cobertura: falla si la cobertura de líneas/ramas/funciones baja de los mínimos documentados en `docs/testing-ci.md` (issue #374). |
 | `npm run smoke` | Smoke de sintaxis: `node --check` sobre todos los `.mjs` del repo. |
 | `npm run e2e` | End-to-end real: arranca el servidor loopback y ejercita los flujos. |
 | `npm run e2e:renderer` | Flujos del renderer (mitad cliente) contra el servidor real. |
@@ -376,6 +377,7 @@ scripts reales (issue #589):
 | `npm run audit` | Auditoría de dependencias (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Reintenta `npm run audit` hasta 3 veces con back-off, como en CI; un informe real de vulnerabilidades falla sin reintentar. |
 | `npm run goldens:check` | Comprueba los pines dorados del renderer en modo comprobación. |
+| `npm run goldens:update` | Actualiza los ficheros dorados en modo escritura; exige confirmación explícita con `--yes` o `UPDATE_GOLDENS=1` (issue #261). |
 | `npm run regen-golden` | Regenera los ficheros dorados bajo supervisión. |
 | `npm run profile:startup:gate` | Mide el coste de arranque del servidor y aplica el gate de rendimiento. |
 | `npm run check:readme` | Valida las cifras del README contra `meta.counts`. |
@@ -793,6 +795,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 | `docs/repo-hygiene.md` | Higiene del repositorio: política y scripts de limpieza de ramas (`scripts/prune-branches.mjs` y `scripts/cleanup-task-branches.mjs`) (issues #459 y #531). |
 | `docs/testing-ci.md` | Todos los gates de pruebas, lint, goldens y end-to-end, en local y en CI (issue #337). |
 | `docs/snapshot-weight-strategy.md` | Decisión de peso de `models-enriched.json`: métricas medidas, campos que más bytes cuestan y disparadores de revisión (issue #468). |
+| `docs/theming.md` | Cómo el panel sigue el tema de VS Code: tokens `--vscode-*` en `styles-theme.mjs` y conmutación en caliente (issue #641). |
 | `docs/troubleshooting.md` | Manual de operaciones: conflictos de lock 412, fallos del startup-perf-gate, reintentos de npm audit en CI y depuración de conexiones SSE (issue #573). |
 
 ## Notas
@@ -816,8 +819,18 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 - The four workflow defaults include the provider-qualified model IDs listed above;
   no provider credentials are stored in the repository. A custom provider display
   name is saved only on the local machine in `artifacts/routing.json`.
+- **Round 21 — kill-switch por proveedor** (issue #643): `MODEL_ROUTER_DISABLED_PROVIDERS`
+  excluye proveedores del catálogo y de las sugerencias de pin para degradar con
+  elegancia; detalle en [`docs/configuration.md`](docs/configuration.md).
+- **Round 21 — single-flight** (issue #640): las llamadas concurrentes al servidor se
+  coalescen en una única invocación aguas arriba (`model-router/server/single-flight.mjs`).
+- **Round 21 — exportación/importación de perfiles** (issue #642): `GET /routers/export`
+  y `POST /routers/import` con saneado de secretos y **Deshacer**; documentado en la
+  sección **Configuración**.
+- **Round 21 — tema de VS Code** (issue #641): el panel nunca fija su paleta y sigue los
+  tokens `--vscode-*`; referencia completa en [`docs/theming.md`](docs/theming.md).
 
-## Runtime availability
+## Disponibilidad en tiempo de ejecución
 
 | Capability | Copilot desktop app | Standalone Copilot CLI |
 | --- | --- | --- |
