@@ -323,6 +323,40 @@ test("POST /routers/import allows undo to restore the previous routers state", a
 });
 
 // ---------------------------------------------------------------------------
+// POST /routers/import — atomicity across routing + routers (issue #663)
+// ---------------------------------------------------------------------------
+test("POST /routers/import: a failed router write rolls routing.json back to its original bytes", async () => {
+    // Arm the double-gated fs-injection seam (#180/#198/#462) so the FIRST
+    // router file's rename fails. The import must not leave a partitioned
+    // state: routing.json keeps its pre-import content and no router file lands.
+    const { injectFsFailure, clearInjectedFsFailure } = await import("../persistence/atomic-write.mjs");
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    try {
+        const originalRouting = await readFile(join(artifacts, "routing.json"), "utf8");
+
+        injectFsFailure("rename", "atomic-rollback-router.json");
+        const res = await invoke(baseCtx(), post("/routers/import", {
+            format: "copilot-model-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            routing: { version: 1, roles: { plan: { model: "custom/execute" } }, subagents: { agents: {} } },
+            routers: [{ version: 1, name: "atomic-rollback-router", switching: "auto", routes: [{ name: "r1", models: ["custom/execute"] }] }],
+        }));
+        assert.ok(res.statusCode >= 400, "the failed import must answer an error status");
+
+        // routing.json restored byte-for-byte to the pre-import content.
+        const restoredRouting = await readFile(join(artifacts, "routing.json"), "utf8");
+        assert.equal(restoredRouting, originalRouting, "routing.json must be rolled back");
+
+        // The router whose write failed must not exist on disk.
+        await assert.rejects(readFile(join(routersDir, "atomic-rollback-router.json")), "failed router file must not land");
+    } finally {
+        clearInjectedFsFailure();
+        delete process.env.COPILOT_ROUTER_FS_INJECTION;
+    }
+});
+
+// ---------------------------------------------------------------------------
 // POST /routers/import — import secret-free export roundtrip
 // ---------------------------------------------------------------------------
 test("POST /routers/import: export→import roundtrip reproduces the state (no secrets leaked)", async () => {
