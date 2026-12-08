@@ -233,8 +233,8 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
  * Only known keys are copied; anything else (injected secrets included) is
  * dropped even before the sanitize pass.
  *
- * @param {object} route
- * @returns {object} the whitelisted copy
+ * @param {any} route
+ * @returns {any} the whitelisted copy
  */
 function pickRouterRouteFields(route) {
     const out = { name: route.name, models: Array.isArray(route.models) ? [...route.models] : [] };
@@ -248,8 +248,8 @@ function pickRouterRouteFields(route) {
 /**
  * Picks the strict whitelist of a router document for the router profile.
  *
- * @param {object} router - a router document (already normalized by loadRouters)
- * @returns {object} the whitelisted copy
+ * @param {any} router - a router document (already normalized by loadRouters)
+ * @returns {any} the whitelisted copy
  */
 function pickRouterProfileFields(router) {
     const out = {};
