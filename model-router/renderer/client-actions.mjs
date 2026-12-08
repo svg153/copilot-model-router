@@ -489,7 +489,9 @@ document.getElementById("tabs").addEventListener("keydown", function (event) {
 
 // Issue #771: global keyboard shortcuts — begin #771 block
 // Ctrl+S guarda el enrutado (misma acción que «Guardar y aplicar»), "/" abre
-// la pestaña Catálogo y enfoca su búsqueda, y Alt+1..N cambia de pestaña.
+// la pestaña Catálogo y enfoca su búsqueda, Alt+1..N cambia de pestaña y,
+// desde el issue #790, Ctrl+Enter (Cmd+Enter en Mac) dispara el flujo de
+// aplicar router con preview (#772/#780).
 // Nunca se disparan cuando el foco está en un campo de texto (input, textarea
 // o elemento contenteditable) ni con un modal abierto, de modo que los
 // handlers existentes de tablist y modales siguen ganando.
@@ -502,9 +504,24 @@ function shortcutModalOpen() {
   try { return Boolean(document.querySelector(".fb-backdrop")); } catch (_) { return false; }
 }
 
+// Issue #790: destino de Ctrl/Cmd+Enter — el router activo (el último
+// aplicado, issue #68) o, si no hay ninguno, el primero de la lista por
+// prioridad. doApplyRouter SIEMPRE abre el modal de preview con su
+// confirmación antes del POST /routers/apply, así que el atajo nunca escribe
+// en el servidor sin confirmación del usuario. Con el modal de preview ya
+// abierto el atajo se ignora (shortcutModalOpen): el botón «Aplicar router»
+// queda enfocado y su Enter nativo es la confirmación esperada.
+function applyRouterShortcutTarget() {
+  var active = activeRouterName();
+  if (active) return active;
+  if (Array.isArray(routers) && routers.length && routers[0] && routers[0].name) return routers[0].name;
+  return null;
+}
+
 /**
  * Decide si un keydown activa un atajo global. Devuelve null (ignorar),
- * "save", "search" o { tab: índice 0-based }. Lógica pura: solo lee el evento.
+ * "save", "search", "apply-router" o { tab: índice 0-based }. Lógica pura:
+ * solo lee el evento.
  */
 function resolveShortcut(event) {
   if (!event || event.defaultPrevented) return null;
@@ -513,6 +530,9 @@ function resolveShortcut(event) {
   var key = event.key;
   if (key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) return "search";
   if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "s" || key === "S")) return "save";
+  // Issue #790: Ctrl+Enter / Cmd+Enter — el event.key del Enter (teclado
+  // principal y numérico) es "Enter" en los navegadores del canvas.
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && key === "Enter") return "apply-router";
   if (event.altKey && !event.ctrlKey && !event.metaKey) {
     // Prioriza event.code para no depender de la distribución de teclado
     // (AltGr produce otro event.key en varias distribuciones).
@@ -529,6 +549,18 @@ function handleGlobalShortcut(event) {
   if (action === "save") {
     event.preventDefault();
     applyRouting();
+    return;
+  }
+  if (action === "apply-router") {
+    // Issue #790: mismo flujo que el botón «Aplicar router» de cada tarjeta —
+    // preview obligatorio + confirmación; nunca un apply directo.
+    var target = applyRouterShortcutTarget();
+    event.preventDefault();
+    if (!target) {
+      setRoutersStatus(L("No hay routers que aplicar.", "There are no routers to apply."), "warn");
+      return;
+    }
+    doApplyRouter(target);
     return;
   }
   if (action === "search") {
