@@ -42,6 +42,12 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    # Explicit least-privilege scope (issue #686): the job commits the
+    # refreshed snapshot and opens a pull request, so it needs contents and
+    # pull-requests write access.
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -36,6 +36,8 @@ jobs:
     # rules are OS-independent — so it runs in parallel with the test matrix and
     # fails fast on dead imports, unused bindings or promise-executor returns.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -87,6 +89,8 @@ jobs:
     # (same convention as the lint job's renderer-no-innerhtml run).
     # Blocking by design: no continue-on-error.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -107,6 +111,8 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +235,8 @@ jobs:
     # Blocking by design: no continue-on-error (machine-checked by
     # model-router/test/startup-perf-gate-policy.test.mjs).
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # Issue #555: bound the job so a hung boot child fails fast instead of
     # burning GitHub's default ~360 min job timeout on every push and PR.
     timeout-minutes: 10
@@ -257,6 +265,8 @@ jobs:
     # failure summary stays as a diagnostic. The decision is machine-checked
     # by model-router/test/coverage-policy.test.mjs.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -302,6 +312,8 @@ jobs:
     # git refs, not the runtime. fetch-depth: 0 + tag fetch give the script the
     # full history and every tag to cross-check.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -333,6 +345,8 @@ jobs:
     # pwsh is preinstalled on GitHub-hosted runners, so no extra setup is needed.
     # Blocking by design: no continue-on-error.
     runs-on: windows-latest
+    permissions:
+      contents: read
     # Bound the job so a hung Read-Host child fails fast instead of burning the
     # default ~360 min timeout (same rationale as startup-perf-gate, #555).
     timeout-minutes: 10

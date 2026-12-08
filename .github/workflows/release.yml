@@ -51,6 +51,11 @@ jobs:
       # to the version this run actually bumped.
       version: ${{ steps.bump.outputs.version }}
     runs-on: ubuntu-latest
+    # Explicit least-privilege scope: this job bumps versions, tags, and
+    # publishes GitHub releases, so it genuinely needs write access to
+    # repository contents (issue #686).
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
