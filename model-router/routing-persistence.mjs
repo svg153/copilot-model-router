@@ -70,10 +70,13 @@ function routerConflictError(current, routers) {
     // guaranteed is detection of two writers interleaving inside the check-then-write
     // window across separate processes (see the serialisation note in
     // persistence/routers-lock.mjs).
+    // Issue #703: the message is neutral English, matching the fixed wire text the
+    // server layer sends (server/http.mjs REVISION_CONFLICT_ERROR); the canvas
+    // localizes via the "revision-conflict" code, so no Spanish ships on the wire.
     // The conflict payload rides on the error as extra fields; declared here so
     // checkJs sees the widened shape without touching runtime behaviour.
     const error = /** @type {import("./routing-core.mjs").ClientError & { status?: number; routers?: unknown; revision?: string }} */ (
-        new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).", "revision-conflict")
+        new ClientError("Another write saved changes to the routers before you; reload and retry.", "revision-conflict")
     );
     error.status = 412;
     error.routers = routers;

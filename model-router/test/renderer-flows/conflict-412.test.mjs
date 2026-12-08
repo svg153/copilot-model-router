@@ -108,6 +108,14 @@ test("412: guardar un router con una baseRevision rancia devuelve conflicto y el
     assert.equal(conflict.body.conflict, true, "el cuerpo marca el conflicto");
     // Issue #682: el code estable habilita el mapeo i18n del renderer.
     assert.equal(conflict.body.code, "revision-conflict", "el 412 de routers lleva el code estable para i18n");
+    // Issue #703: el texto del cable es la constante fija neutral en inglés —
+    // nunca el mensaje crudo — y ningún texto en español se cuela en esta ruta.
+    assert.equal(
+        conflict.body.error,
+        "Another write saved changes before you; reload and retry.",
+        "el 412 de routers lleva el wire text fijo EN"
+    );
+    assert.doesNotMatch(conflict.body.error, /[áéíóúñ¿¡]/, "el mensaje del 412 no contiene caracteres españoles");
     assert.equal(typeof conflict.body.error, "string", "el 412 lleva un mensaje claro");
     assert.ok(Array.isArray(conflict.body.routers), "el 412 de routers devuelve la lista actual");
     assert.equal(conflict.body.revision, freshRevision, "el 412 entrega la revisión real de routers");

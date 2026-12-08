@@ -227,6 +227,31 @@ test("POST /routing with a stale baseRevision keeps its controlled 412", async (
     assert.equal(body.error, "Another write saved changes before you; reload and retry.");
 });
 
+test("POST /routers/save with a stale baseRevision keeps its controlled 412 (issue #703)", async () => {
+    // Derive a guaranteed-mismatched fingerprint from the live routers revision.
+    const current = await (await fetch(`${base()}routers`, {
+        headers: { "X-Router-Token": entry.token },
+    })).json();
+    assert.equal(typeof current.revision, "string");
+    const flipped = current.revision.split("").map((c) => (c === "0" ? "1" : "0")).join("");
+    assert.notEqual(flipped, current.revision, "the derived fingerprint must differ from the live one");
+    const { res, body } = await postJson("routers/save", {
+        version: 1,
+        name: "sanitization-lane",
+        switching: "manual",
+        routes: [{ name: "cheap", models: ["custom/flash"] }],
+        baseRevision: flipped,
+    });
+    assert.equal(res.status, 412);
+    assert.equal(body.conflict, true);
+    // Issue #703: the /routers/* 412 ships the fixed neutral wire text + the
+    // stable code — never the persistence layer's raw message, and no Spanish.
+    assert.equal(body.code, "revision-conflict");
+    assert.equal(body.error, "Another write saved changes before you; reload and retry.");
+    assert.doesNotMatch(body.error, /[áéíóúñ¿¡]/);
+    assert.ok(Array.isArray(body.routers), "the 412 carries the current routers list");
+});
+
 test("POST /routers/apply for an unknown router keeps its controlled 400", async () => {
     const { res, body } = await postJson("routers/apply", { name: "inexistent" });
     assert.equal(res.status, 400);

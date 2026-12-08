@@ -234,10 +234,14 @@ write with **412** (optimistic concurrency, issue #182). Every 412 reply carries
   processes**; #548 updated the message accordingly and dropped the old
   "best-effort" caveat. Since issue #688 the wire text is neutral and the
   canvas localizes it via the `revision-conflict` code.
-- `POST /routers/*`: body `{ error: <curated message>, conflict: true,
-  routers: <current list>, revision: <current fingerprint> }`. The routers
-  mutex is still an in-process promise chain, so cross-process detection here
-  remains **best-effort**.
+- `POST /routers/*`: body `{ error: "Another write saved changes before you;
+  reload and retry.", code: "revision-conflict", conflict: true,
+  routers: <current list>, revision: <current fingerprint> }`. Since issue
+  #703 the wire text is the same fixed neutral constant as `/routing`
+  (`REVISION_CONFLICT_ERROR` in `server/http.mjs`) — never the raw error
+  message — and the canvas localizes it via the `revision-conflict` code. The
+  routers mutex is still an in-process promise chain, so cross-process
+  detection here remains **best-effort**.
 
 `POST /routers/apply` also serializes (issue #637): its routing.json
 read-modify-write runs inside the same `withRoutingLock` cross-process lock as
@@ -260,9 +264,9 @@ behind a single undo snapshot, so the whole import reverts in one
 
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
-conflict to the user (the canvas shows "Conflict: another window saved first." /
-"Conflicto: otra ventana guardó antes." for routing, and the payload `error`
-message for routers).
+conflict to the user (since issue #703 the canvas localizes both flows via the
+`revision-conflict` code: "Conflict: another window saved first." /
+"Conflicto: otra ventana guardó antes.").
 
 Cuando un POST lleva `baseRevision` — la huella de contenido de `routing.json` /
 routers (primeros 16 caracteres hex del sha256 del contenido del fichero) que el
@@ -279,10 +283,14 @@ Toda respuesta 412 lleva `Cache-Control: no-store`.
   veredicto es **fiable entre procesos**; #548 actualizó el mensaje y eliminó la
   antigua advertencia de «mejor esfuerzo». Desde el issue #688 el texto del
   cable es neutro y el canvas lo traduce vía el código `revision-conflict`.
-- `POST /routers/*`: cuerpo `{ error: <mensaje curado>, conflict: true,
-  routers: <lista actual>, revision: <huella actual> }`. El mutex de routers
-  sigue siendo una cadena de promesas intra-proceso, así que la detección entre
-  procesos aquí continúa siendo **de mejor esfuerzo**.
+- `POST /routers/*`: cuerpo `{ error: "Another write saved changes before you;
+  reload and retry.", code: "revision-conflict", conflict: true,
+  routers: <lista actual>, revision: <huella actual> }`. Desde el issue #703 el
+  texto del cable es la misma constante neutra fija que `/routing`
+  (`REVISION_CONFLICT_ERROR` en `server/http.mjs`) — nunca el mensaje crudo del
+  error — y el canvas lo traduce vía el código `revision-conflict`. El mutex de
+  routers sigue siendo una cadena de promesas intra-proceso, así que la
+  detección entre procesos aquí continúa siendo **de mejor esfuerzo**.
 
 `POST /routers/apply` también serializa (issue #637): su
 leer-modificar-escribir de routing.json se ejecuta dentro del mismo lock
@@ -307,7 +315,8 @@ undo, de modo que la importación completa se revierte en un solo
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar
-el conflicto al usuario (el canvas muestra «Conflicto: otra ventana guardó antes.»
-para routing, y el mensaje `error` del payload para routers).
+el conflicto al usuario (desde el issue #703 el canvas traduce ambos flujos vía
+el código `revision-conflict`: «Conflicto: otra ventana guardó antes.» /
+"Conflict: another window saved first.").
 
 See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).

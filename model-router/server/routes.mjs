@@ -34,6 +34,7 @@ import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import { exportRoutingProfile, importRoutingProfile } from "./profiles.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
+    REVISION_CONFLICT_ERROR,
     REQUEST_TIMEOUT_ERROR,
     REQUEST_TIMED_OUT,
     readBody,
@@ -243,8 +244,11 @@ export function createRequestHandler(ctx) {
                 if (error && typeof error === "object" && error.status === 412) {
                     // Issue #682: ship the stable code too, same as the #666 400
                     // bodies, so the canvas maps "revision-conflict" to localized text.
+                    // Issue #703: the wire text is the fixed neutral constant — never
+                    // the raw error message — so no language-specific text (e.g. the
+                    // persistence layer's historical Spanish message) leaks here.
                     sendJson(res, 412, {
-                        error: String(error?.message ?? error),
+                        error: REVISION_CONFLICT_ERROR,
                         code: "revision-conflict",
                         conflict: true,
                         routers: error.routers ?? [],
@@ -313,8 +317,9 @@ export function createRequestHandler(ctx) {
                             // Issue #682: same stable code as the #666 400 bodies so
                             // the renderer's errorCodeDetail can localize this message.
                             // Issue #688: neutral wire text, localized by the code.
+                            // Issue #703: same shared constant as the /routers/* 412s.
                             sendJson(res, 412, {
-                                error: "Another write saved changes before you; reload and retry.",
+                                error: REVISION_CONFLICT_ERROR,
                                 code: "revision-conflict",
                                 conflict: true,
                                 routing: await loadRouting(),

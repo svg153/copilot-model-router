@@ -24,6 +24,12 @@ export const GENERIC_INTERNAL_ERROR = "Internal server error; check the extensio
 // "request-timeout" code the reply already carries.
 export const REQUEST_TIMEOUT_ERROR = "The request timed out.";
 
+// Issue #703: fixed neutral wire text for every 412 revision conflict (both the
+// /routers/* saves and /routing), matching the renderer's "revision-conflict"
+// localization. The canvas translates via the code; this text is only the
+// language-neutral fallback carried on the wire.
+export const REVISION_CONFLICT_ERROR = "Another write saved changes before you; reload and retry.";
+
 // Marks a request whose socket was destroyed by the idle timeout, so the
 // handler's resulting rejection is recognised as an expected disconnect rather
 // than reported as an unexpected server failure.
