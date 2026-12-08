@@ -103,7 +103,12 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
         throw new ClientError(`Formato de perfil no reconocido: se espera "${PROFILE_FORMAT}".`, "profile-bad-format");
     }
     if (profile.version !== PROFILE_VERSION) {
-        throw new ClientError(`Versión de perfil no compatible: se espera version ${PROFILE_VERSION}, got ${profile.version}.`, "profile-bad-version");
+        // Issue #705: never echo the raw version value back — a malicious
+        // string or control-character payload would bounce verbatim through
+        // the response. Whitelist: positive integer only (matches the export
+        // shape); anything else becomes a neutral placeholder.
+        const got = Number.isInteger(profile.version) && profile.version >= 1 ? profile.version : "invalid";
+        throw new ClientError(`Versión de perfil no compatible: se espera version ${PROFILE_VERSION}, got ${got}.`, "profile-bad-version");
     }
     if (!profile.routing || typeof profile.routing !== "object" || Array.isArray(profile.routing)) {
         throw new ClientError("El perfil no incluye un objeto routing válido.", "profile-missing-routing");

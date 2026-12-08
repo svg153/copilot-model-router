@@ -208,6 +208,25 @@ test("POST /routers/import with an unsupported version answers 400", async () =>
     assert.match(res.json.error, /versi[oó]n/i);
 });
 
+// Issue #705: the 400 payload must never echo the raw version value back.
+test("POST /routers/import never echoes a malicious version string (no-echo, issue #705)", async () => {
+    const malicious = "<img src=x onerror=alert(1)>".repeat(20) + "\u0000\u001b[31m\r\n";
+    const res = await invoke(baseCtx(), post("/routers/import", { format: "copilot-model-router-profile", version: malicious, routing: {}, routers: [] }));
+    assert.equal(res.statusCode, 400);
+    assert.match(res.json.error, /versi[oó]n/i);
+    // The raw payload must not appear anywhere in the response body.
+    assert.ok(!res.body.includes("<img"), "raw version string echoed in response");
+    assert.ok(!res.body.includes("\u0000"), "control character echoed in response");
+    assert.ok(!res.body.includes("\u001b"), "escape sequence echoed in response");
+    assert.ok(!res.body.includes(malicious), "full malicious version echoed in response");
+});
+
+test("POST /routers/import with a non-integer version does not echo it (no-echo, issue #705)", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import", { format: "copilot-model-router-profile", version: { evil: 1 }, routing: {}, routers: [] }));
+    assert.equal(res.statusCode, 400);
+    assert.ok(!res.body.includes("evil"), "object version echoed in response");
+});
+
 test("POST /routers/import with missing routing answers 400", async () => {
     const res = await invoke(baseCtx(), post("/routers/import", { format: "copilot-model-router-profile", version: 1, routers: [] }));
     assert.equal(res.statusCode, 400);
