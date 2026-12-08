@@ -121,11 +121,15 @@ function mountClient({ routers = [], activeRouter = null } = {}) {
 
     const posts = [];
     const modals = [];
+    const previews = [];
     let openModals = 0;
     const statusNode = { textContent: "", dataset: {} };
     const listeners = {};
 
     async function fetchImpl(path, init) {
+        // Issue #799: contar cada fetch de preview para demostrar que un
+        // segundo disparo en vuelo no emite un segundo apply-preview.
+        if (typeof path === "string" && path.indexOf("/routers/apply-preview") === 0) previews.push(path);
         return fetch(new URL(path, base()), init);
     }
 
@@ -235,6 +239,7 @@ function mountClient({ routers = [], activeRouter = null } = {}) {
     return {
         sandbox,
         posts,
+        previews,
         statusNode,
         modals,
         press,
@@ -309,4 +314,39 @@ test("Ctrl+Enter dentro de un input se ignora (el atajo no roba la tecla)", () =
     assert.equal(client.press({ key: "Enter", ctrlKey: true, target: { tagName: "INPUT" } }), false);
     assert.equal(client.modalCount(), 0);
     assert.equal(client.posts.length, 0);
+});
+
+// Issue #799: entre la pulsación y la apertura del modal hay un
+// await fetchApplyPreview. Una segunda pulsación (Ctrl+Enter o el botón por
+// tarjeta, que comparten doApplyRouter) llegaba con el modal aún cerrado,
+// shortcutModalOpen no bloqueaba y se apilaban dos previews/modales.
+test("Issue #799: un segundo disparo con el preview en vuelo no emite un segundo apply", async () => {
+    const client = mountClient({
+        routers: [FAST_LANE],
+        activeRouter: { name: "fast-lane", switching: "manual", routes: FAST_LANE.routes },
+    });
+
+    // Doble disparo sin drena: la segunda pulsación llega mientras el primer
+    // fetchApplyPreview sigue en vuelo (el modal aún no existe).
+    assert.equal(client.press({ key: "Enter", ctrlKey: true }), true);
+    client.sandbox.doApplyRouter("fast-lane"); // mismo camino que el botón por tarjeta
+    await client.settle(() => client.modalCount() === 1);
+    // Margen para que cualquier fetch espurio tendría tiempo de resolverse.
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+
+    assert.equal(client.previews.length, 1, "un solo fetch de apply-preview pese al doble disparo");
+    assert.equal(client.modalCount(), 1, "un solo modal de preview (sin apilado)");
+    assert.equal(
+        client.posts.filter((call) => call.path === "/routers/apply").length,
+        0,
+        "ningún POST /routers/apply sin confirmación"
+    );
+
+    // Tras cancelar, el flag queda limpio y un nuevo disparo vuelve a funcionar.
+    const cancel = walk(client.modals[0], []).find((n) => n.tag === "button" && n.textContent === "Cancelar");
+    assert.ok(cancel, "el modal tiene botón Cancelar");
+    cancel.onclick();
+    await client.press({ key: "Enter", ctrlKey: true });
+    await client.settle(() => client.modalCount() === 2);
+    assert.equal(client.previews.length, 2, "tras cancelar se puede volver a previsualizar");
 });

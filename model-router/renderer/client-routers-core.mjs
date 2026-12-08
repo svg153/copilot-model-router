@@ -460,18 +460,34 @@ async function fetchApplyPreview(name) {
   return payload;
 }
 
+// Issue #799: guard in-flight compartido por los dos disparos de doApplyRouter
+// (Ctrl/Cmd+Enter y el botón «Aplicar router» por tarjeta). Entre la pulsación
+// y la apertura del modal hay un await fetchApplyPreview sin proteger: el
+// modal aún no existe, shortcutModalOpen no bloquea y una segunda pulsación
+// disparaba un segundo preview que apilaba dos modales y doblegaba el
+// POST /routers/apply al confirmar ambos.
+var applyPreviewInFlight = false;
+
 async function doApplyRouter(name) {
   // Issue #772: el dry-run primero; el POST /routers/apply solo ocurre tras
   // confirmar el diff en el modal.
+  if (applyPreviewInFlight) return;
+  applyPreviewInFlight = true;
   setRoutersStatus(L("Calculando preview…", "Computing preview…"));
-  var preview;
   try {
-    preview = await fetchApplyPreview(name);
-  } catch (error) {
-    setRoutersStatus(L("No se pudo calcular el preview del router: ", "Could not compute the router preview: ") + friendlyError(error), "err");
-    return;
+    var preview;
+    try {
+      preview = await fetchApplyPreview(name);
+    } catch (error) {
+      setRoutersStatus(L("No se pudo calcular el preview del router: ", "Could not compute the router preview: ") + friendlyError(error), "err");
+      return;
+    }
+    confirmApplyPreview(preview, name);
+  } finally {
+    // Issue #799: limpiar el flag en finally — tanto si el preview resuelve
+    // como si falla — para que el siguiente disparo pueda volver a intentar.
+    applyPreviewInFlight = false;
   }
-  confirmApplyPreview(preview, name);
 }
 
 async function applyRouter(name) {
