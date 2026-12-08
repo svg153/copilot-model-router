@@ -594,6 +594,11 @@ function setStatus(text, tone) {
   var node = document.getElementById("status");
   node.textContent = text || "";
   if (tone) node.dataset.tone = tone; else delete node.dataset.tone;
+  // Issue #749: mirror the status text into the polite aria-live region
+  // (announceStatus lives in client-modal.mjs) so save/undo results are
+  // announced. Guarded because unit sandboxes evaluate this fragment without
+  // the modal fragment.
+  try { announceStatus(text || ""); } catch (_) {}
 }
 
 function markDirty() {
