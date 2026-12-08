@@ -60,7 +60,7 @@ each returning a static HTML template string. Contract details:
   nothing; they only normalize the markup shape (section → one function, tab
   order preserved).
 - **Sole consumer**: `renderer/body.mjs` imports the nine functions and joins
-  them in tab order into the exported `BODY` constant, which `renderer.mjs`
+  them in tab order into the exported `BODY` constant, which `renderer/index.mjs`
   embeds into the canvas HTML (guarded by the goldens in CI).
 - **Tests**: `model-router/test/body-strings.test.mjs` asserts one exported
   function per section, that `BODY` joins them in tab order, and that every tab
@@ -80,7 +80,7 @@ cada una devuelve un template HTML estático. Detalles del contrato:
   solo normalizan la forma del marcado (una sección → una función, orden de
   pestañas preservado).
 - **Único consumidor**: `renderer/body.mjs` importa las nueve funciones y las
-  une en orden de pestañas en la constante exportada `BODY`, que `renderer.mjs`
+  une en orden de pestañas en la constante exportada `BODY`, que `renderer/index.mjs`
   incrusta en el HTML del canvas (custodiado por los goldens en CI).
 - **Tests**: `model-router/test/body-strings.test.mjs` comprueba una función por
   sección, que `BODY` las une en orden de pestañas y que cada pestaña tiene su

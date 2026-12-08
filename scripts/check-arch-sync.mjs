@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // Issue #691: architecture↔code sync gate for the READMEs.
+// Issue #708: extends the gate to docs/architecture/*.md and adds grep-style
+// assertion checks for the structural claims those docs make about the server.
 //
-// Verifies that every module/file referenced in README.md (ES) and
-// README.en.md (EN) actually exists in the repo, and that every command the
-// READMEs mention resolves: `npm run X` must exist in package.json scripts
-// and `node scripts/Y.mjs` must exist on disk. Complements the existing
-// readme gates (scripts/check-readme.mjs — figures, scripts/check-readme-i18n.mjs
-// — ES/EN parity) with a third axis: documentation references must not drift
+// Verifies that every module/file referenced in README.md (ES),
+// README.en.md (EN) and docs/architecture/*.md actually exists in the repo,
+// that every command mentioned resolves (`npm run X` must exist in
+// package.json scripts, `node scripts/Y.mjs` on disk), and that the
+// layering claims documented for the server modules hold against the real
+// import graph. Complements the existing readme gates
+// (scripts/check-readme.mjs — figures, scripts/check-readme-i18n.mjs —
+// ES/EN parity) with a third axis: documentation references must not drift
 // away from the code they describe.
 //
 // Extraction rules (inline backtick tokens in both files):
@@ -21,15 +25,35 @@
 //      COPILOT_HOME, not in the repo.
 // Commands: `npm run X` → package.json scripts; `node <file.mjs>` → on disk.
 // Flags-only invocations (`node --check`, `node --test`) are ignored.
+//
+// docs/architecture/* additions (#708):
+//   4. path tokens resolve against the repo root first, then the doc's own
+//      directory (doc-relative links), then `model-router/` — the architecture
+//      docs cite modules relative to the package root (`renderer/`,
+//      `server/routes.mjs`, `routing/catalog.mjs`);
+//   5. relative import citations (`./http.mjs`, `../errors.mjs`) describe the
+//      intra-module import graph, not repo paths, and are skipped — the
+//      layering assertions below cover the structural claims instead;
+//   6. assertion checks (checkServerLayering) verify the cycle-free claims the
+//      docs make about server/http.mjs and server/sse.mjs against the real
+//      import statements (grep-style, injectable sources for tests).
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const README_ES_PATH = resolve(repoRoot, 'README.md');
 export const README_EN_PATH = resolve(repoRoot, 'README.en.md');
 const PACKAGE_PATH = resolve(repoRoot, 'package.json');
+
+// #708: architecture docs scope and the package-relative module root the docs
+// cite paths against (renderer/, server/routes.mjs, routing/…).
+export const ARCH_DOCS_DIR = 'docs/architecture';
+export const PACKAGE_DIR = 'model-router';
+// Relative import citations in prose (`./http.mjs`, `../errors.mjs`): they
+// name edges of the module-internal import graph, never repo paths.
+const DOC_RELATIVE_RE = /^[./]{1,2}\//;
 
 // Runtime paths the READMEs legitimately mention but that live under
 // COPILOT_HOME at runtime, never committed to the repo.
@@ -141,16 +165,29 @@ export function extractRefs(text) {
 }
 
 /**
- * Check one README text against the repo. Returns problem strings
+ * Check one text against the repo. Returns problem strings
  * (empty = green). `basenames` and `scriptNames` are injectable for tests.
+ * When `docDir` is given (docs/architecture mode, #708) path tokens also
+ * resolve against the doc's own directory and against `model-router/`
+ * (the package root the architecture docs cite), and relative import
+ * citations (`./x.mjs`, `../x.mjs`) are skipped — see DOC_RELATIVE_RE.
  */
-export function checkReadmeRefs(text, label, { root = repoRoot, basenames, scriptNames } = {}) {
+export function checkReadmeRefs(text, label, { root = repoRoot, docDir, basenames, scriptNames } = {}) {
   const problems = [];
   const names = basenames ?? collectBasenames(root);
   const scripts = scriptNames ?? readScriptNames();
+  const resolves = (value) => {
+    if (existsSync(resolve(root, value))) return true;
+    if (docDir) {
+      if (existsSync(resolve(docDir, value))) return true;
+      if (existsSync(resolve(root, PACKAGE_DIR, value))) return true;
+    }
+    return false;
+  };
   for (const ref of extractRefs(text)) {
+    if (docDir && DOC_RELATIVE_RE.test(ref.value)) continue;
     if (ref.kind === 'path' || ref.kind === 'root-file' || ref.kind === 'node-file') {
-      if (!existsSync(resolve(root, ref.value))) {
+      if (!resolves(ref.value)) {
         problems.push(`${label}:${ref.line}: ${ref.kind} «${ref.value}» no existe en el repo.`);
       }
     } else if (ref.kind === 'bare-file') {
@@ -166,11 +203,97 @@ export function checkReadmeRefs(text, label, { root = repoRoot, basenames, scrip
   return problems;
 }
 
+/** #708: every docs/architecture/*.md path under the repo root, sorted. */
+export function listArchDocs(root = repoRoot) {
+  const dir = resolve(root, ARCH_DOCS_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => join(dir, f));
+}
+
+/** #708: run the reference check over every docs/architecture/*.md file. */
+export function checkArchDocs({ root = repoRoot } = {}) {
+  const problems = [];
+  const names = collectBasenames(root);
+  const scripts = readScriptNames();
+  for (const docPath of listArchDocs(root)) {
+    const label = `${ARCH_DOCS_DIR}/${basename(docPath)}`;
+    const text = readFileSync(docPath, 'utf8');
+    problems.push(...checkReadmeRefs(text, label, {
+      root,
+      docDir: dirname(docPath),
+      basenames: names,
+      scriptNames: scripts,
+    }));
+  }
+  return problems;
+}
+
+/** Collect the module specifiers of every `import … from "…"` statement. */
+export function importedSpecifiers(text) {
+  const specs = [];
+  const re = /^\s*import\s+(?:[\w*{}\s,]*?\sfrom\s+)?["']([^"']+)["']/gm;
+  let m;
+  while ((m = re.exec(text)) !== null) specs.push(m[1]);
+  return specs;
+}
+
+// #708: grep-style assertion checks for the structural claims the
+// architecture docs make about the server layers (docs/architecture/server.md
+// and data-pipeline.md). Each rule names the module (keyed by basename under
+// model-router/server/) and asserts something about its relative imports.
+export const SERVER_LAYERING_RULES = [
+  {
+    module: 'http.mjs',
+    claim: 'http.mjs no depende de ningún otro módulo server/* (capa libre de ciclos, server.md/data-pipeline.md)',
+    // Sibling imports (`./x.mjs`) and explicit `../server/…` imports both
+    // point inside the server layer and would break the claim.
+    violates: (spec) => spec.startsWith('./') || spec.startsWith('../server/'),
+  },
+  {
+    module: 'sse.mjs',
+    claim: 'sse.mjs solo importa ./http.mjs (nunca routes ni persistence, server.md)',
+    // Any relative import other than ./http.mjs contradicts the claim.
+    violates: (spec) => spec !== './http.mjs',
+  },
+];
+
+/**
+ * Run the server-layering assertions against `sources`, an object mapping
+ * server module basenames ('http.mjs', 'sse.mjs') to file text. Injectable
+ * for tests; defaults to the real files under model-router/server/.
+ */
+export function checkServerLayering(sources, { root = repoRoot } = {}) {
+  const problems = [];
+  for (const rule of SERVER_LAYERING_RULES) {
+    let text = sources[rule.module];
+    if (text === undefined) {
+      text = readFileSync(resolve(root, PACKAGE_DIR, 'server', rule.module), 'utf8');
+    }
+    for (const spec of importedSpecifiers(text)) {
+      if (!spec.startsWith('.')) continue; // node:* imports never touch the layer
+      if (rule.violates(spec)) {
+        problems.push(`server layering: model-router/server/${rule.module} importa «${spec}», contradice: ${rule.claim}.`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** #708: assertion checks over docs/architecture claims (grep-style). */
+export function checkArchAssertions({ root = repoRoot } = {}) {
+  return checkServerLayering({}, { root });
+}
+
 /** Full check over both language files: returns problems ([] = green). */
 export function checkArchSync(esText, enText, opts = {}) {
   return [
     ...checkReadmeRefs(esText, 'README.md', opts),
     ...checkReadmeRefs(enText, 'README.en.md', opts),
+    ...checkArchDocs(opts),
+    ...checkArchAssertions(opts),
   ];
 }
 
@@ -187,10 +310,11 @@ if (isMain) {
   if (problems.length === 0) {
     const esCount = extractRefs(normalizeEol(es)).length;
     const enCount = extractRefs(normalizeEol(en)).length;
-    console.log(`OK — README ES/EN en sync con el código (${esCount} + ${enCount} referencias verificadas).`);
+    const docCount = listArchDocs(repoRoot).length;
+    console.log(`OK — README ES/EN, ${docCount} docs de ${ARCH_DOCS_DIR}/* y aserciones de server en sync con el código (${esCount} + ${enCount} referencias, ${SERVER_LAYERING_RULES.length} aserciones de layering).`);
     process.exit(0);
   }
-  console.error('ERROR: ' + problems.length + ' referencia(s) de arquitectura en drift (issue #691):');
+  console.error('ERROR: ' + problems.length + ' referencia(s)/aserción(es) de arquitectura en drift (issues #691/#708):');
   for (const p of problems) console.error('  – ' + p);
   process.exit(1);
 }

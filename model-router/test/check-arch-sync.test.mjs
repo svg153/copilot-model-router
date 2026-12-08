@@ -1,9 +1,11 @@
 // Regression gate for #691: every module/file referenced in README.md (ES)
 // and README.en.md (EN) must exist in the repo, and every command mentioned
 // (`npm run X`, `node scripts/Y.mjs`) must resolve against package.json /
-// disk. Complements check-readme.test.mjs (figures) and readme-i18n.test.mjs
-// (parity) with a third axis: documentation references must not drift from
-// the code they describe.
+// disk. Extended by #708 to docs/architecture/*.md (same reference rules,
+// package-relative resolution) plus grep-style assertions for the server
+// layering claims. Complements check-readme.test.mjs (figures) and
+// readme-i18n.test.mjs (parity) with a third axis: documentation references
+// must not drift from the code they describe.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,6 +17,12 @@ import {
   extractRefs,
   checkReadmeRefs,
   checkArchSync,
+  checkArchDocs,
+  checkArchAssertions,
+  checkServerLayering,
+  importedSpecifiers,
+  listArchDocs,
+  ARCH_DOCS_DIR,
   collectBasenames,
   readScriptNames,
 } from '../../scripts/check-arch-sync.mjs';
@@ -104,4 +112,72 @@ test('readScriptNames returns the package.json script names', () => {
   assert.ok(scripts.has('lint'));
   assert.ok(scripts.has('check:readme'));
   assert.ok(scripts.has('check:arch-sync'));
+});
+
+// ---- 5. docs/architecture scope (#708) ----------------------------------------
+test('listArchDocs discovers every docs/architecture/*.md', () => {
+  const docs = listArchDocs(repoRoot);
+  assert.ok(docs.length >= 4);
+  assert.ok(docs.every((d) => d.endsWith('.md')));
+});
+
+test('the real docs/architecture/* pass the reference gate', () => {
+  const problems = checkArchDocs({ root: repoRoot });
+  assert.deepEqual(problems, [], `broken architecture-doc references: ${problems.join('; ')}`);
+});
+
+test('architecture docs resolve package-relative paths and skip import citations', () => {
+  // `routing/` only exists under model-router/ (the package root the docs cite);
+  // `./http.mjs` is an intra-module import citation, never a repo path;
+  // a genuinely missing module must still be flagged.
+  const text = [
+    'Los módulos viven bajo `routing/` y `server/routes.mjs`.',
+    'sse.mjs importa `./http.mjs`; routing importa `../errors.mjs`.',
+    'Y `renderer/definitely-not.mjs` existiría.',
+  ].join('\n');
+  const problems = checkReadmeRefs(text, `${ARCH_DOCS_DIR}/fixture.md`, {
+    root: repoRoot,
+    docDir: resolve(repoRoot, ARCH_DOCS_DIR),
+  });
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].includes('renderer/definitely-not.mjs'));
+});
+
+// ---- 6. Server-layering assertions (#708) --------------------------------------
+test('importedSpecifiers collects static imports, including multiline ones', () => {
+  const text = [
+    'import {',
+    '  broadcastRouting,',
+    '} from "./sse.mjs";',
+    'import { createHash } from "node:crypto";',
+  ].join('\n');
+  const specs = importedSpecifiers(text);
+  assert.ok(specs.includes('./sse.mjs'));
+  assert.ok(specs.includes('node:crypto'));
+});
+
+test('checkServerLayering passes on the real server modules', () => {
+  assert.deepEqual(checkArchAssertions({ root: repoRoot }), []);
+});
+
+test('checkServerLayering detects a deliberately broken http.mjs claim', () => {
+  // server.md/data-pipeline.md claim http.mjs depends on no other server/*
+  // module; importing a sibling must be caught.
+  const problems = checkServerLayering({
+    'http.mjs': 'import { createHash } from "node:crypto";\nimport { sendJson } from "./sse.mjs";',
+    'sse.mjs': 'import { sendJson } from "./http.mjs";',
+  });
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].includes('http.mjs'));
+  assert.ok(problems[0].includes('./sse.mjs'));
+});
+
+test('checkServerLayering detects sse.mjs importing routes or persistence', () => {
+  // server.md claims sse.mjs imports only ./http.mjs (never routes/persistence).
+  const problems = checkServerLayering({
+    'http.mjs': 'import { createHash } from "node:crypto";',
+    'sse.mjs': 'import { sendJson } from "./http.mjs";\nimport { handle } from "./routes.mjs";',
+  });
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].includes('./routes.mjs'));
 });
