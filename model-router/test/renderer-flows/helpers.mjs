@@ -171,6 +171,11 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
 
     const sandbox = {
         fetch: fetchImpl,
+        // Issue #820: fetchWithTimeout vive en client-core; el harness de routers
+        // (que solo monta CLIENT_ROUTERS) siembra el envoltorio sin timeout: los
+        // flujos contra el servidor real responden rápido y el timeout se ejercita
+        // en renderer-fetch-timeout.test.mjs.
+        fetchWithTimeout: (path, options) => fetchImpl(path, options),
         console,
         document: {
             getElementById: (id) => {

@@ -1,7 +1,8 @@
 // --- actions ----------------------------------------------------------------
 
 async function post(path, body) {
-  var response = await fetch(path, {
+  // Issue #820: timeout+abort local; el código "client-timeout" lo curate friendlyError.
+  var response = await fetchWithTimeout(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Router-Token": ROUTER_TOKEN },
     body: JSON.stringify(body || {})
@@ -85,6 +86,14 @@ function errorCodeDetail(code) {
  * (impeccable P2-4: "Failed to fetch" / "HTTP 500" se mostraban crudos, sin guía.)
  */
 function friendlyError(error) {
+  // Issue #820: el timeout local (AbortController) no es un error del servidor:
+  // mensaje curado propio, no el genérico de «Error inesperado».
+  if (error && error.code === "client-timeout") {
+    return L("La petición tardó más de 15 segundos y se canceló. ",
+             "The request took more than 15 seconds and was cancelled. ") +
+           L("Comprueba que el servidor local responda e inténtalo de nuevo.",
+             "Check that the local server is responding and try again.");
+  }
   var detail = error && error.serverError ? String(error.serverError) : "";
   var message = String((error && error.message) || "");
   var status = error && error.status;

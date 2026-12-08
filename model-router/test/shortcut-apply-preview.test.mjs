@@ -135,6 +135,8 @@ function mountClient({ routers = [], activeRouter = null } = {}) {
 
     const sandbox = {
         fetch: fetchImpl,
+        // Issue #820: envoltorio sin timeout (el timeout real se ejercita en renderer-fetch-timeout.test.mjs).
+        fetchWithTimeout: (path, options) => fetchImpl(path, options),
         console,
         document: {
             addEventListener(type, fn) { listeners[type] = fn; },

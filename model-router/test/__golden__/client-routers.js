@@ -440,7 +440,7 @@ function confirmApplyPreview(preview, name) {
 }
 
 async function fetchApplyPreview(name) {
-  var response = await fetch("/routers/apply-preview?name=" + encodeURIComponent(name));
+  var response = await fetchWithTimeout("/routers/apply-preview?name=" + encodeURIComponent(name));
   var payload = null;
   try { payload = await response.json(); } catch (_) { /* sin cuerpo JSON */ }
   if (!response.ok) {
@@ -756,7 +756,7 @@ async function doSaveRouter(originalName) {
 // escribir — los routers quedan revertibles en un solo paso de «Deshacer».
 async function doExportProfile() {
   try {
-    var response = await fetch("/routers/export");
+    var response = await fetchWithTimeout("/routers/export");
     if (!response.ok) {
       var error = new Error("HTTP " + response.status);
       error.status = response.status;
@@ -1070,7 +1070,7 @@ async function applyImportProfile(profile) {
 // queda revertible en un solo paso de «Deshacer» y routing.json no se toca.
 async function doExportRouter(name) {
   try {
-    var response = await fetch("/routers/export-router?name=" + encodeURIComponent(name));
+    var response = await fetchWithTimeout("/routers/export-router?name=" + encodeURIComponent(name));
     var payload = null;
     try { payload = await response.json(); } catch (_) {}
     if (!response.ok) {
@@ -1160,7 +1160,7 @@ async function applyImportRouterProfile(profile) {
  */
 async function loadBulkExport(names) {
   var query = names.map(function (name) { return "name=" + encodeURIComponent(name); }).join("&");
-  var response = await fetch("/routers/export-bulk?" + query);
+  var response = await fetchWithTimeout("/routers/export-bulk?" + query);
   var payload = null;
   try { payload = await response.json(); } catch (_) {}
   if (!response.ok) {

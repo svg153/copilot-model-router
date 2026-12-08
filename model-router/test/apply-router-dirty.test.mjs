@@ -125,6 +125,8 @@ function mountRoutersClient({ dirty = false, routers = [], routersRevision = "ab
 
     const sandbox = {
         fetch: fetchImpl,
+        // Issue #820: envoltorio sin timeout (el timeout real se ejercita en renderer-fetch-timeout.test.mjs).
+        fetchWithTimeout: (path, options) => fetchImpl(path, options),
         console,
         document: { getElementById: (id) => (id === "routersStatus" ? statusNode : null) },
         clear: () => null,

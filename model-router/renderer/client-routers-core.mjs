@@ -446,7 +446,7 @@ function confirmApplyPreview(preview, name) {
 }
 
 async function fetchApplyPreview(name) {
-  var response = await fetch("/routers/apply-preview?name=" + encodeURIComponent(name));
+  var response = await fetchWithTimeout("/routers/apply-preview?name=" + encodeURIComponent(name));
   var payload = null;
   try { payload = await response.json(); } catch (_) { /* sin cuerpo JSON */ }
   if (!response.ok) {

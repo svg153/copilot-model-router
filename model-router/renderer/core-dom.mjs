@@ -66,4 +66,26 @@ function clear(id) {
   return node;
 }
 
+// Issue #820: timeout local (15 s) para los fetch del canvas. Con un servidor
+// colgado la UI esperaba sin feedback; ahora la petición se aborta y friendlyError
+// traduce el código propio "client-timeout" a un mensaje curado distinguible del
+// 408 del servidor. El temporizador se limpia siempre para no dejar timers vivos.
+var FETCH_TIMEOUT_MS = 15000;
+
+function fetchWithTimeout(path, options) {
+  var controller = new AbortController();
+  var opts = Object.assign({}, options || {}, { signal: controller.signal });
+  var timer = setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS);
+  return fetch(path, opts)
+    .finally(function () { clearTimeout(timer); })
+    .catch(function (error) {
+      if (controller.signal.aborted) {
+        var timeout = new Error("client-timeout");
+        timeout.code = "client-timeout";
+        throw timeout;
+      }
+      throw error;
+    });
+}
+
 `;

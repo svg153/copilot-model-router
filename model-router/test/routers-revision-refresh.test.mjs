@@ -130,6 +130,8 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
 
     const sandbox = {
         fetch: fetchImpl,
+        // Issue #820: envoltorio sin timeout (el timeout real se ejercita en renderer-fetch-timeout.test.mjs).
+        fetchWithTimeout: (path, options) => fetchImpl(path, options),
         console,
         document: { getElementById: (id) => (id === "routersStatus" ? statusNode : null) },
         // El resto del canvas: `clear` sin nodo hace que renderRouters/renderRouterEditor

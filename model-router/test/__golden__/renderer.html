@@ -908,6 +908,28 @@ function clear(id) {
   return node;
 }
 
+// Issue #820: timeout local (15 s) para los fetch del canvas. Con un servidor
+// colgado la UI esperaba sin feedback; ahora la petición se aborta y friendlyError
+// traduce el código propio "client-timeout" a un mensaje curado distinguible del
+// 408 del servidor. El temporizador se limpia siempre para no dejar timers vivos.
+var FETCH_TIMEOUT_MS = 15000;
+
+function fetchWithTimeout(path, options) {
+  var controller = new AbortController();
+  var opts = Object.assign({}, options || {}, { signal: controller.signal });
+  var timer = setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS);
+  return fetch(path, opts)
+    .finally(function () { clearTimeout(timer); })
+    .catch(function (error) {
+      if (controller.signal.aborted) {
+        var timeout = new Error("client-timeout");
+        timeout.code = "client-timeout";
+        throw timeout;
+      }
+      throw error;
+    });
+}
+
 // --- formatting -------------------------------------------------------------
 
 var CAPABILITIES = {
@@ -2562,7 +2584,7 @@ function confirmApplyPreview(preview, name) {
 }
 
 async function fetchApplyPreview(name) {
-  var response = await fetch("/routers/apply-preview?name=" + encodeURIComponent(name));
+  var response = await fetchWithTimeout("/routers/apply-preview?name=" + encodeURIComponent(name));
   var payload = null;
   try { payload = await response.json(); } catch (_) { /* sin cuerpo JSON */ }
   if (!response.ok) {
@@ -2878,7 +2900,7 @@ async function doSaveRouter(originalName) {
 // escribir — los routers quedan revertibles en un solo paso de «Deshacer».
 async function doExportProfile() {
   try {
-    var response = await fetch("/routers/export");
+    var response = await fetchWithTimeout("/routers/export");
     if (!response.ok) {
       var error = new Error("HTTP " + response.status);
       error.status = response.status;
@@ -3192,7 +3214,7 @@ async function applyImportProfile(profile) {
 // queda revertible en un solo paso de «Deshacer» y routing.json no se toca.
 async function doExportRouter(name) {
   try {
-    var response = await fetch("/routers/export-router?name=" + encodeURIComponent(name));
+    var response = await fetchWithTimeout("/routers/export-router?name=" + encodeURIComponent(name));
     var payload = null;
     try { payload = await response.json(); } catch (_) {}
     if (!response.ok) {
@@ -3282,7 +3304,7 @@ async function applyImportRouterProfile(profile) {
  */
 async function loadBulkExport(names) {
   var query = names.map(function (name) { return "name=" + encodeURIComponent(name); }).join("&");
-  var response = await fetch("/routers/export-bulk?" + query);
+  var response = await fetchWithTimeout("/routers/export-bulk?" + query);
   var payload = null;
   try { payload = await response.json(); } catch (_) {}
   if (!response.ok) {
@@ -4826,7 +4848,8 @@ document.getElementById("guideTabs").addEventListener("keydown", function (event
 // --- actions ----------------------------------------------------------------
 
 async function post(path, body) {
-  var response = await fetch(path, {
+  // Issue #820: timeout+abort local; el código "client-timeout" lo curate friendlyError.
+  var response = await fetchWithTimeout(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Router-Token": ROUTER_TOKEN },
     body: JSON.stringify(body || {})
@@ -4910,6 +4933,14 @@ function errorCodeDetail(code) {
  * (impeccable P2-4: "Failed to fetch" / "HTTP 500" se mostraban crudos, sin guía.)
  */
 function friendlyError(error) {
+  // Issue #820: el timeout local (AbortController) no es un error del servidor:
+  // mensaje curado propio, no el genérico de «Error inesperado».
+  if (error && error.code === "client-timeout") {
+    return L("La petición tardó más de 15 segundos y se canceló. ",
+             "The request took more than 15 seconds and was cancelled. ") +
+           L("Comprueba que el servidor local responda e inténtalo de nuevo.",
+             "Check that the local server is responding and try again.");
+  }
   var detail = error && error.serverError ? String(error.serverError) : "";
   var message = String((error && error.message) || "");
   var status = error && error.status;
