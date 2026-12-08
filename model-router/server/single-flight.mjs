@@ -1,5 +1,5 @@
 /**
- * server/single-flight.mjs — Single-flight (request coalescing) wrapper.
+ * server/single-flight.mjs -- Single-flight (request coalescing) wrapper.
  *
  * When multiple callers invoke the returned function concurrently, only one
  * actual invocation of the underlying async `fn` is launched. All concurrent
@@ -21,8 +21,8 @@
  * refresh arriving while a fresh read is in flight) never merge.
  *
  * @template T
- * @param {(...args: any[]) => Promise<T>} fn — async function to coalesce.
- * @param {(...args: any[]) => string} [keyFn] — derives the coalescing key
+ * @param {(...args: any[]) => Promise<T>} fn -- async function to coalesce.
+ * @param {(...args: any[]) => string} [keyFn] -- derives the coalescing key
  *     from the call arguments; defaults to a single shared key.
  * @returns {(...args: any[]) => Promise<T>} wrapped function with
  *     single-flight semantics.
