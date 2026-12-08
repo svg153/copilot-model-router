@@ -155,6 +155,14 @@ jobs:
           node scripts/check-readme.mjs
           node scripts/check-readme-i18n.mjs
 
+      - name: Verify README architecture↔code sync (#691)
+        # Every module/file referenced in README.md and README.en.md must
+        # exist in the repo, and every command mentioned (`npm run X`,
+        # `node scripts/Y.mjs`) must resolve against package.json / disk.
+        # Third readme axis after figures (#76) and ES/EN parity (#231).
+        if: matrix.os == 'ubuntu-latest'
+        run: node scripts/check-arch-sync.mjs
+
       - name: Verify internal markdown links in docs/ (#350)
         # Catches broken relative links (e.g. docs/docs/...) before merge.
         # Only checks internal links; external URLs are skipped.

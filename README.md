@@ -747,7 +747,7 @@ ES: el análisis estático se lanza con `npm run lint` (`eslint . --max-warnings
 issue #199): un conjunto de reglas de corrección — las recomendadas de JavaScript
 sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios
 del repo, dejando fuera `node_modules/`, `model-router/data/`,
-`model-router/vendor/`, los `__golden__/` generados y los fixtures del renderer.
+`model-router/vendor/`, los `model-router/test/__golden__/` generados y los fixtures del renderer.
 Un job `lint` en `.github/workflows/test.yml` lo ejecuta en cada PR. No hay
 formateador a propósito: `npm run lint` nunca se queja del estilo.
 

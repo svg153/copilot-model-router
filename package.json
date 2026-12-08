@@ -16,6 +16,7 @@
     "profile:startup:gate": "node scripts/profile-server-startup.mjs --gate",
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
+    "check:arch-sync": "node scripts/check-arch-sync.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",
     "validate:workflows": "node scripts/validate-workflows.mjs",
     "apply:branch-protection": "node scripts/apply-branch-protection.mjs",
