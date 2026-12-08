@@ -194,6 +194,9 @@ select:hover, input:hover { border-color: color-mix(in srgb, var(--text-color-mu
 }
 .panel { display: none; }
 .panel[data-active="true"] { display: block; animation: panelIn .22s ease; }
+.guide-tabpanel { display: none; }
+.guide-tabpanel[data-active="true"] { display: block; }
+.guide-tabpanel[hidden] { display: none; }
 @keyframes panelIn {
     from { opacity: 0; transform: translateY(5px); }
     to { opacity: 1; transform: none; }
@@ -749,14 +752,18 @@ h2::before {
 
 <section class="panel" data-panel="guide" id="panel-guide" role="tabpanel" aria-labelledby="tab-guide">
   <div class="section">
-    <h2><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></h2>
-    <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
-    <dl class="defs" id="guideDefs"></dl>
-  </div>
-  <div class="section">
-    <h2><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></h2>
-    <dl class="defs" id="sourceDefs"></dl>
-    <div class="note" id="sourceMeta"></div>
+    <div class="tabs guide-tabs" id="guideTabs" role="tablist">
+      <button data-guide-tab="guide" role="tab" id="guide-tab-guide" aria-controls="guide-panel-guide" aria-selected="true" tabindex="0"><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></button>
+      <button data-guide-tab="sources" role="tab" id="guide-tab-sources" aria-controls="guide-panel-sources" aria-selected="false" tabindex="-1"><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></button>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-guide" role="tabpanel" aria-labelledby="guide-tab-guide" data-active="true">
+      <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
+      <dl class="defs" id="guideDefs"></dl>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-sources" role="tabpanel" aria-labelledby="guide-tab-sources" data-active="false" hidden>
+      <dl class="defs" id="sourceDefs"></dl>
+      <div class="note" id="sourceMeta"></div>
+    </div>
   </div>
   <div class="section">
     <h2><span class="ie">Traer tu propia clave</span><span class="ien">Bring your own key</span></h2>
@@ -3994,6 +4001,53 @@ function renderSources() {
   if (repoUrl) parts.push(L("Repositorio del panel: ", "Panel repository: ") + repoUrl);
   document.getElementById("sourceMeta").textContent = parts.join(" ");
 }
+
+// Issue #737: guide tablist keyboard navigation — begin #737 block
+function activateGuideTab(name) {
+  document.querySelectorAll("#guideTabs button").forEach(function (button) {
+    var selected = button.dataset.guideTab === name;
+    button.setAttribute("aria-selected", String(selected));
+    button.setAttribute("tabindex", selected ? "0" : "-1");
+  });
+  document.querySelectorAll("#guideTabs [role=tabpanel]").forEach(function (panel) {
+    var active = panel.id === "guide-panel-" + name;
+    panel.hidden = !active;
+    panel.dataset.active = String(active);
+  });
+}
+
+document.getElementById("guideTabs").addEventListener("click", function (event) {
+  var button = event.target.closest("button[data-guide-tab]");
+  if (button) activateGuideTab(button.dataset.guideTab);
+});
+
+document.getElementById("guideTabs").addEventListener("keydown", function (event) {
+  var key = event.key;
+  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End" && key !== "Enter" && key !== " ") return;
+  var buttons = document.querySelectorAll("#guideTabs button");
+  if (!buttons.length) return;
+  var current = -1;
+  var i;
+  for (i = 0; i < buttons.length; i++) {
+    if (buttons[i] === document.activeElement) { current = i; break; }
+  }
+  if (current === -1) {
+    for (i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute("aria-selected") === "true") { current = i; break; }
+    }
+  }
+  if (current === -1) current = 0;
+  var next;
+  if (key === "ArrowRight") next = (current + 1) % buttons.length;
+  else if (key === "ArrowLeft") next = (current - 1 + buttons.length) % buttons.length;
+  else if (key === "Home") next = 0;
+  else if (key === "End") next = buttons.length - 1;
+  else next = current;
+  event.preventDefault();
+  activateGuideTab(buttons[next].dataset.guideTab);
+  buttons[next].focus();
+});
+// Issue #737: end #737 block
 
 // --- actions ----------------------------------------------------------------
 

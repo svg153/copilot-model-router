@@ -44,4 +44,51 @@ function renderSources() {
   if (repoUrl) parts.push(L("Repositorio del panel: ", "Panel repository: ") + repoUrl);
   document.getElementById("sourceMeta").textContent = parts.join(" ");
 }
+
+// Issue #737: guide tablist keyboard navigation — begin #737 block
+function activateGuideTab(name) {
+  document.querySelectorAll("#guideTabs button").forEach(function (button) {
+    var selected = button.dataset.guideTab === name;
+    button.setAttribute("aria-selected", String(selected));
+    button.setAttribute("tabindex", selected ? "0" : "-1");
+  });
+  document.querySelectorAll("#guideTabs [role=tabpanel]").forEach(function (panel) {
+    var active = panel.id === "guide-panel-" + name;
+    panel.hidden = !active;
+    panel.dataset.active = String(active);
+  });
+}
+
+document.getElementById("guideTabs").addEventListener("click", function (event) {
+  var button = event.target.closest("button[data-guide-tab]");
+  if (button) activateGuideTab(button.dataset.guideTab);
+});
+
+document.getElementById("guideTabs").addEventListener("keydown", function (event) {
+  var key = event.key;
+  if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End" && key !== "Enter" && key !== " ") return;
+  var buttons = document.querySelectorAll("#guideTabs button");
+  if (!buttons.length) return;
+  var current = -1;
+  var i;
+  for (i = 0; i < buttons.length; i++) {
+    if (buttons[i] === document.activeElement) { current = i; break; }
+  }
+  if (current === -1) {
+    for (i = 0; i < buttons.length; i++) {
+      if (buttons[i].getAttribute("aria-selected") === "true") { current = i; break; }
+    }
+  }
+  if (current === -1) current = 0;
+  var next;
+  if (key === "ArrowRight") next = (current + 1) % buttons.length;
+  else if (key === "ArrowLeft") next = (current - 1 + buttons.length) % buttons.length;
+  else if (key === "Home") next = 0;
+  else if (key === "End") next = buttons.length - 1;
+  else next = current;
+  event.preventDefault();
+  activateGuideTab(buttons[next].dataset.guideTab);
+  buttons[next].focus();
+});
+// Issue #737: end #737 block
 `;

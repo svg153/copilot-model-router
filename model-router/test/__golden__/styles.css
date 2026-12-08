@@ -172,6 +172,9 @@ select:hover, input:hover { border-color: color-mix(in srgb, var(--text-color-mu
 }
 .panel { display: none; }
 .panel[data-active="true"] { display: block; animation: panelIn .22s ease; }
+.guide-tabpanel { display: none; }
+.guide-tabpanel[data-active="true"] { display: block; }
+.guide-tabpanel[hidden] { display: none; }
 @keyframes panelIn {
     from { opacity: 0; transform: translateY(5px); }
     to { opacity: 1; transform: none; }

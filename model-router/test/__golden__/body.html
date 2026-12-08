@@ -198,14 +198,18 @@
 
 <section class="panel" data-panel="guide" id="panel-guide" role="tabpanel" aria-labelledby="tab-guide">
   <div class="section">
-    <h2><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></h2>
-    <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
-    <dl class="defs" id="guideDefs"></dl>
-  </div>
-  <div class="section">
-    <h2><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></h2>
-    <dl class="defs" id="sourceDefs"></dl>
-    <div class="note" id="sourceMeta"></div>
+    <div class="tabs guide-tabs" id="guideTabs" role="tablist">
+      <button data-guide-tab="guide" role="tab" id="guide-tab-guide" aria-controls="guide-panel-guide" aria-selected="true" tabindex="0"><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></button>
+      <button data-guide-tab="sources" role="tab" id="guide-tab-sources" aria-controls="guide-panel-sources" aria-selected="false" tabindex="-1"><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></button>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-guide" role="tabpanel" aria-labelledby="guide-tab-guide" data-active="true">
+      <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
+      <dl class="defs" id="guideDefs"></dl>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-sources" role="tabpanel" aria-labelledby="guide-tab-sources" data-active="false" hidden>
+      <dl class="defs" id="sourceDefs"></dl>
+      <div class="note" id="sourceMeta"></div>
+    </div>
   </div>
   <div class="section">
     <h2><span class="ie">Traer tu propia clave</span><span class="ien">Bring your own key</span></h2>
