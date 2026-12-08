@@ -113,7 +113,9 @@ per router) and managed from the canvas **Routers** tab.
   with the last known revision instead of silently moving forward with doubtful data. In
   the save case, the list is additionally synced with the canonical router returned by the
   save response itself, so the router you just saved is visible even if the refresh fails
-  (issue #121).
+  (issue #121). Before writing anything, the button asks `GET /routers/apply-preview` for a
+  dry run and shows a modal with the per-role diff (from → to), the active router and the
+  unconfirmed ids; nothing is persisted until you confirm (issue #772).
 - **`auto` switching + explicit decider**: if the router uses `switching: "auto"`, the
   *plan-then-execute* workflow queries a cheap model (the `execute` role) at every stage
   with a strict JSON decision prompt; the chosen route sets the model and the `effort` for

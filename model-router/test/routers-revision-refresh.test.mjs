@@ -76,6 +76,38 @@ after(async () => {
 
 const base = () => entry.url;
 
+// DOM mínimo con hijos rastreables (issue #772): el apply ahora pasa por un
+// modal de preview, así que el harness necesita localizar y pulsar su botón de
+// confirmar, igual que en apply-router-dirty.test.mjs.
+function makeNode(tag) {
+    return {
+        tag,
+        children: [],
+        style: {},
+        dataset: {},
+        append() {
+            for (const item of Array.prototype.flat.call(arguments)) {
+                if (item) this.children.push(item);
+            }
+        },
+        replaceChildren() { this.children = []; },
+        focus() {},
+        querySelector() { return null; },
+    };
+}
+
+function elShim(tag, props) {
+    const node = makeNode(tag);
+    if (props) Object.assign(node, props);
+    return node;
+}
+
+function walk(node, out) {
+    out.push(node);
+    for (const child of node.children) walk(child, out);
+    return out;
+}
+
 /**
  * Monta la sección de routers del canvas sobre el servidor real.
  * `refreshMode`: "ok" | "throw" | "dud" (respuesta sin revisión fiable).
@@ -83,6 +115,7 @@ const base = () => entry.url;
  */
 function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision = "absent", routingRevision = "absent" }) {
     const posts = [];
+    const modals = [];
     const statusNode = { textContent: "", dataset: {} };
 
     async function fetchImpl(path, init) {
@@ -100,9 +133,10 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
         console,
         document: { getElementById: (id) => (id === "routersStatus" ? statusNode : null) },
         // El resto del canvas: `clear` sin nodo hace que renderRouters/renderRouterEditor
-        // salgan por su guarda temprana; el test no necesita DOM.
+        // salgan por su guarda temprana; el test solo necesita el DOM del modal de
+        // preview (#772) con hijos rastreables.
         clear: () => null,
-        el: () => ({ append() {}, replaceChildren() {}, style: {}, dataset: {} }),
+        el: elShim,
         renderAll: () => {},
         L: (es) => es,
         friendlyError: (error) => String(error?.message ?? error),
@@ -115,6 +149,12 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
         routers,
         routersRevision,
         routingRevision,
+        // modalChrome vive en client-actions; stub que captura el modal de preview.
+        modalChrome: () => {
+            const modal = makeNode("div");
+            modals.push(modal);
+            return { modal, detach() { modal.dataset.detached = "1"; } };
+        },
     };
     sandbox.post = async (path, body) => {
         posts.push({ path, body });
@@ -141,6 +181,14 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
     createContext(sandbox);
     runInContext(CLIENT_ROUTERS, sandbox);
 
+    const findButton = (className) => {
+        for (const modal of modals) {
+            const hit = walk(modal, []).find((n) => n.tag === "button" && n.className === className);
+            if (hit) return hit;
+        }
+        return null;
+    };
+
     return {
         sandbox,
         posts,
@@ -148,6 +196,8 @@ function mountRoutersClient({ refreshMode = "ok", routers = [], routersRevision 
         get tone() { return statusNode.dataset.tone ?? ""; },
         get routersRevision() { return sandbox.routersRevision; },
         get routingRevision() { return sandbox.routingRevision; },
+        get modalCount() { return modals.length; },
+        confirmButton: () => findButton("danger"),
         setDraft(draft) { sandbox.routerEditorDraft = draft; },
         doApplyRouter: (name) => sandbox.doApplyRouter(name),
         doSaveRouter: (originalName) => sandbox.doSaveRouter(originalName),
@@ -178,6 +228,17 @@ test("el apply no contamina routersRevision: el siguiente /routers/save envía e
 
     await client.doApplyRouter("fast-lane");
 
+    // Issue #772: el apply pasa antes por el modal de preview (dry-run del
+    // servidor); nada se escribe hasta pulsar «Aplicar router».
+    assert.equal(client.modalCount, 1, "el preview debe abrir su modal");
+    assert.equal(
+        client.posts.filter((call) => call.path === "/routers/apply").length,
+        0,
+        "el preview solo lectura no escribe"
+    );
+    const confirm = client.confirmButton();
+    assert.ok(confirm, "el modal de preview debe tener botón de confirmar");
+    await confirm.onclick();
     assert.equal(
         client.routersRevision,
         before.routers,

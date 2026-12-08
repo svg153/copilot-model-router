@@ -185,6 +185,13 @@ test("aplicar un router pisa los pines de roles y no contamina routersRevision (
         state: { version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } },
     });
     await client.doApplyRouter("pin-router");
+    // Issue #772: el apply pasa antes por el modal de preview; nada se escribe
+    // hasta pulsar «Aplicar router».
+    assert.equal(client.modalCount, 1, "el preview abre su modal");
+    assert.equal(client.posts.length, 0, "el preview solo lectura no escribe");
+    const previewConfirm = walkButtons(client.modals[0]).find((b) => b.textContent === "Aplicar router");
+    assert.ok(previewConfirm, "el modal de preview debe tener botón «Aplicar router»");
+    await previewConfirm.onclick();
     assert.equal(client.posts[0].path, "/routers/apply");
     assert.deepEqual(plain(client.posts[0].body), { name: "pin-router" });
     // Rutas "planning"/"cheap-docs" matchean los hints de plan/execute.
@@ -206,6 +213,10 @@ test("un apply degradado (200 con warning) se muestra como warn sin perder la pe
         const before = await serverSnapshot();
         const client = mountRoutersClient({ routersRevision: before.revision });
         await client.doApplyRouter("pin-router");
+        // Issue #772: confirmar el preview antes del POST real.
+        const previewConfirm = walkButtons(client.modals[0]).find((b) => b.textContent === "Aplicar router");
+        assert.ok(previewConfirm);
+        await previewConfirm.onclick();
         assert.equal(client.posts[0].path, "/routers/apply");
         assert.equal(client.state.roles.plan.model, "custom/think", "el routing persistió igual (200, no 500)");
         assert.equal(client.tone, "warn");

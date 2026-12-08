@@ -216,7 +216,7 @@ test("al confirmar un apply con cambios sucios el estado queda limpio y savedRou
 
     await client.doApplyRouter("fast-lane");
     const confirm = client.confirmButton();
-    assert.ok(confirm, "debe existir el botón «Aplicar y descartar»");
+    assert.ok(confirm, "debe existir el botón «Aplicar router» del preview");
     await confirm.onclick();
 
     // El apply realmente ocurrió.
@@ -235,13 +235,24 @@ test("al confirmar un apply con cambios sucios el estado queda limpio y savedRou
     assert.notEqual(client.state.roles.plan.model, "custom/local-edit");
 });
 
-test("aplicar sin cambios sucios aplica directamente, sin modal", async () => {
+test("aplicar sin cambios sucios también muestra el preview (#772) y aplica al confirmarlo", async () => {
+    // Issue #772: el dry-run ya no depende de `dirty` — todo apply pasa por el
+    // modal de preview antes de escribir; sin cambios sucios el modal solo lleva
+    // el diff (sin el aviso de descarte), pero sigue siendo obligatorio.
     const client = mountRoutersClient({ dirty: false, routers: [FAST_LANE] });
 
     await client.doApplyRouter("fast-lane");
 
-    assert.equal(client.modalCount, 0, "sin dirty no debe pedirse confirmación");
-    assert.ok(client.posts.some((call) => call.path === "/routers/apply"), "se aplica de inmediato");
+    assert.equal(client.modalCount, 1, "el preview se muestra siempre, también sin dirty");
+    assert.equal(
+        client.posts.filter((call) => call.path === "/routers/apply").length,
+        0,
+        "el preview por sí solo no escribe nada"
+    );
+    assert.ok(client.confirmButton(), "el modal debe tener el botón de confirmar");
+
+    await client.confirmButton().onclick();
+    assert.ok(client.posts.some((call) => call.path === "/routers/apply"), "al confirmar se aplica de una vez");
     assert.equal(client.dirty, false);
     assert.deepEqual(client.savedRouting, client.state);
 });

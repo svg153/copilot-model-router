@@ -35,6 +35,8 @@ import {
 // module instance profiles.mjs uses, so setDefaultCatalogLoader state is shared.
 import { detectedCatalog } from "../routing/defaults.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
+// Issue #772: pure dry-run of POST /routers/apply (no I/O, nothing persisted).
+import { buildApplyPreview } from "./apply-preview.mjs";
 import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, importRouterProfile, exportBulkRouterProfiles, importBulkRouterProfiles } from "./profiles.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
@@ -385,6 +387,58 @@ export function createRequestHandler(ctx) {
                 revision: await routersRevision(),
                 undos: await routersUndoDepth(),
             });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers/apply-preview") {
+            // Issue #772: dry-run of POST /routers/apply. Same pure pipeline the
+            // apply path runs (applyRouterPatch + the validation/merge/
+            // normalization saveRouting would compose), but strictly read-only:
+            // no lock, no snapshot, no backup — routing.json is never touched.
+            try {
+                const all = await loadRouters();
+                const wanted = (url.searchParams.get("name") ?? "").trim();
+                const router = wanted ? all.find((r) => r.name === wanted) : all[0];
+                if (!router) {
+                    // Issue #690 + #688: never echo raw user input; the name is
+                    // only included when it passes isSafeRouterName (shape +
+                    // reserved list). Unlike the POST path's 400, the issue
+                    // specifies 404 for a named router that does not exist; an
+                    // empty registry stays a 400 like the POST path's.
+                    sendJson(
+                        res,
+                        wanted ? 404 : 400,
+                        wanted
+                            ? {
+                                error: isSafeRouterName(wanted)
+                                    ? `The router «${wanted}» does not exist.`
+                                    : "Router not found.",
+                                code: "router-not-found",
+                            }
+                            : { error: "There are no routers to apply.", code: "no-routers-to-apply" },
+                    );
+                    return;
+                }
+                // GET is read-only, so the catalog is fetched WITHOUT refresh
+                // (POST apply forces a refresh before writing; a preview must
+                // not perturb extension state).
+                const catalog = applyProviderKillSwitch(await fetchCatalog({ refresh: false }));
+                // applyRouterPatch also accepts a bare provider array (legacy
+                // loader shape); the JSDoc union keeps tsc happy either way.
+                const providers = /** @type {any} */ (catalog?.providers ?? catalog);
+                // Fidelity with the POST path (#710): validation and healing use
+                // the same detectedCatalog() snapshot saveRouting receives.
+                const saveCatalog = await detectedCatalog();
+                const current = await loadRouting(saveCatalog);
+                sendJson(res, 200, buildApplyPreview(router, providers, current, saveCatalog));
+            } catch (error) {
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
+            }
             return;
         }
 

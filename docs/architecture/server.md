@@ -184,6 +184,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | POST | `/routers/import-router` | `200 { router, revision, undos }` (issue #736) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-bulk` | `200` whitelisted bulk profile of the selected routers (issue #750) | `400` `ClientError`, `500` generic |
 | POST | `/routers/import-bulk` | `200 { results, imported, revision, undos }` (issue #750) | `412` revision conflict, `400` `ClientError` (with `items` on `bulk-router-profile-invalid-items`), `500` generic |
+| GET | `/routers/apply-preview` | `200 { preview, name, before, routing, diff, unresolved, matched }` — dry-run de `POST /routers/apply`, sin persistir nada (issue #772) | `404` `router-not-found` (nombre inexistente), `400` `no-routers-to-apply` / `ClientError`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
@@ -338,6 +339,19 @@ lock), así un guardado concurrente nunca pierde en silencio la escritura
 aplicada. Apply nunca responde **412** — su contrato es aplicar el parche; un
 timeout del lock se presenta como el `ClientError` 400 curado, igual que
 cualquier otro writer.
+
+Dry-run de apply (issue #772): `GET /routers/apply-preview?name=<router>`
+compone en memoria — en la lógica pura de `server/apply-preview.mjs` — el
+mismo pipeline que ejecutaría `saveRouting` (`applyRouterPatch` →
+`assertValidModelPins` → `mergeRouting` → `normalizeRoutingModels`) y devuelve
+`{ preview, name, before, routing, diff, unresolved, matched }`: el routing
+resultante y el diff por rol/router-activo que el canvas pinta en su modal de
+confirmación antes de escribir. Sin `name` previsualiza el primer router del
+registro; un nombre inexistente responde **404** `router-not-found` (a
+diferencia del 400 del POST, aquí es una lectura) y un registro vacío un
+**400** `no-routers-to-apply`. El endpoint no toma lock, no escribe snapshot ni
+backup y lee el catálogo con `refresh: false`: `routing.json` nunca se toca y
+el preview no perturba el estado de la extensión.
 
 Export/import de perfiles de enrutado (issue #642): `GET /routers/export`
 devuelve un documento portable `{ format: "copilot-model-router-profile",

@@ -329,33 +329,132 @@ async function persistRouterOrder() {
 // Issue #119: "Aplicar router" reemplaza todo el routing en memoria por el del
 // servidor, así que descarta sin aviso los cambios locales sin guardar y deja la
 // pestaña marcada como sucia sobre el estado del servidor (el modal de revisión
-// listaba entonces los cambios ya aplicados como pendientes). Se avisa antes de
-// sobrescribir y, tras un apply correcto, se rebasa savedRouting y se limpia
-// dirty con el mismo patrón que usan guardar/deshacer/refrescar.
-function confirmApplyOverUnsaved(name) {
-  var chrome = modalChrome(L("Cambios sin guardar", "Unsaved changes"), " rev-modal");
+// listaba entonces los cambios ya aplicados como pendientes). Issue #772: el
+// aviso ahora vive dentro del modal de preview (siempre se muestra antes de
+// escribir), y tras un apply correcto se rebasa savedRouting y se limpia dirty
+// con el mismo patrón que usan guardar/deshacer/refrescar (ver applyRouter).
+
+// Issue #772: dry-run de POST /routers/apply. El preview se calcula en el
+// servidor con la lógica pura de merge (nada se persiste) y el modal pinta el
+// diff con DOM seguro (mismo patrón que el preview de import, #747) antes de
+// confirmar; solo «Aplicar router» ejecuta el POST.
+function applyPreviewRoleLabel(role) {
+  var labels = {
+    orchestrate: L("orquestar", "orchestrate"),
+    plan: L("planificar", "plan"),
+    execute: L("ejecutar", "execute"),
+    verify: L("verificar", "verify")
+  };
+  return labels[role] || role;
+}
+
+function applyPreviewDescribePin(pin) {
+  if (!pin || typeof pin.model !== "string" || !pin.model) return L("(sin pin)", "(unpinned)");
+  var text = pin.model;
+  if (pin.effort) text += " · " + L("effort", "effort") + ": " + pin.effort;
+  return text;
+}
+
+/** Pinta el diff del apply dentro del modal de confirmación (solo DOM seguro). */
+function renderApplyPreviewDiff(preview, host) {
+  if (!host) return;
+  host.append(el("h4", { className: "tiny", textContent: L("Preview de cambios", "Change preview") }));
+  var diff = preview && preview.diff;
+  if (!diff || !diff.changed) {
+    host.append(el("p", {
+      className: "sub",
+      textContent: L(
+        "El enrutado ya coincide con lo que este router aplicaría: no cambiará nada.",
+        "The routing already matches what this router would apply: nothing will change.")
+    }));
+    return;
+  }
+  if (Array.isArray(diff.roles)) {
+    diff.roles.forEach(function (change) {
+      host.append(el("div", {
+        className: "mono tiny",
+        textContent: "· " + applyPreviewRoleLabel(change.role) + ": " +
+          applyPreviewDescribePin(change.from) + " → " + applyPreviewDescribePin(change.to)
+      }));
+    });
+  }
+  if (diff.activeRouter) {
+    host.append(el("div", {
+      className: "mono tiny",
+      textContent: "· " + L("router activo", "active router") + ": " +
+        (diff.activeRouter.from || L("(ninguno)", "(none)")) + " → " +
+        (diff.activeRouter.to || L("(ninguno)", "(none)"))
+    }));
+  }
+  var unresolved = preview && Array.isArray(preview.unresolved) ? preview.unresolved : [];
+  if (unresolved.length) {
+    host.append(el("div", {
+      className: "mono tiny muted",
+      textContent: "· " + L("sin resolver (se quedarán sin pin): ", "unresolved (will stay unpinned): ") + unresolved.join(", ")
+    }));
+  }
+}
+
+function confirmApplyPreview(preview, name) {
+  var chrome = modalChrome(L("Aplicar router", "Apply router"), " rev-modal");
   var modal = chrome.modal;
   modal.append(el("p", {
     className: "rev-warn",
     textContent: L(
-      "Aplicar el router «" + name + "» descartará los cambios sin guardar que hay en pantalla. ¿Continuar?",
-      "Applying router «" + name + "» will discard the unsaved changes shown on screen. Continue?")
+      "Revisa el preview: «Aplicar router» sobrescribe los pines de roles en el servidor. ¿Continuar?",
+      "Review the preview: \"Apply router\" overwrites the role pins on the server. Continue?")
   }));
+  // Issue #119: aplicar sustituye el routing en memoria por el del servidor, así
+  // que los cambios sin guardar de pantalla se descartan; el aviso va en este
+  // mismo modal (antes era un confirm aparte) porque el preview ya se muestra
+  // siempre antes de escribir.
+  if (dirty) {
+    modal.append(el("p", {
+      className: "rev-warn",
+      textContent: L(
+        "Además hay cambios sin guardar en pantalla: aplicar el router los descartará.",
+        "There are also unsaved changes on screen: applying the router will discard them.")
+    }));
+  }
+  var diffHost = el("div", {});
+  modal.append(diffHost);
+  renderApplyPreviewDiff(preview, diffHost);
   var actions = el("div", { className: "rev-actions" });
   actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
-  var go = el("button", { type: "button", className: "danger", textContent: L("Aplicar y descartar", "Apply and discard") });
+  var go = el("button", { type: "button", className: "danger", textContent: L("Aplicar router", "Apply router") });
   go.onclick = function () { go.disabled = true; chrome.detach(); return applyRouter(name); };
   actions.append(go);
   modal.append(actions);
   try { go.focus(); } catch (_) {}
 }
 
+async function fetchApplyPreview(name) {
+  var response = await fetch("/routers/apply-preview?name=" + encodeURIComponent(name));
+  var payload = null;
+  try { payload = await response.json(); } catch (_) { /* sin cuerpo JSON */ }
+  if (!response.ok) {
+    var error = new Error(payload && payload.error ? payload.error : "HTTP " + response.status);
+    error.status = response.status;
+    if (payload && typeof payload.error === "string") error.serverError = payload.error;
+    if (payload && typeof payload.code === "string") error.code = payload.code;
+    if (payload) error.payload = payload;
+    throw error;
+  }
+  return payload;
+}
+
 async function doApplyRouter(name) {
-  if (dirty) {
-    confirmApplyOverUnsaved(name);
+  // Issue #772: el dry-run primero; el POST /routers/apply solo ocurre tras
+  // confirmar el diff en el modal.
+  setRoutersStatus(L("Calculando preview…", "Computing preview…"));
+  var preview;
+  try {
+    preview = await fetchApplyPreview(name);
+  } catch (error) {
+    setRoutersStatus(L("No se pudo calcular el preview del router: ", "Could not compute the router preview: ") + friendlyError(error), "err");
     return;
   }
-  await applyRouter(name);
+  confirmApplyPreview(preview, name);
 }
 
 async function applyRouter(name) {
