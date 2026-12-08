@@ -312,7 +312,12 @@ DoS surface: before validating or writing anything, a profile with more than
 (`bulk-router-profile-too-many-items`) and a payload larger than
 `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (default 2 MiB, measured as UTF-8 bytes of
 the received profile) answers **400** (`bulk-router-profile-payload-too-large`);
-the rejected payload is never echoed and no router is written.
+the rejected payload is never echoed and no router is written. Issue #791: the
+2 MiB cap effectively binds only direct module invocations — over HTTP,
+`readBody` rejects bodies above `MAX_BODY_BYTES` (256 KiB) first, so
+`bulk-router-profile-payload-too-large` can never fire through the wire. The
+invariant `bulk cap >= MAX_BODY_BYTES` is intentional and locked by
+`model-router/test/bulk-cap-coherence.test.mjs`.
 
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
@@ -419,7 +424,12 @@ routers que `ROUTER_BULK_IMPORT_MAX_ITEMS` (200 por defecto) responde **400**
 (`bulk-router-profile-too-many-items`) y un payload mayor que
 `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB por defecto, medido en bytes UTF-8
 del perfil recibido) responde **400** (`bulk-router-profile-payload-too-large`);
-el payload rechazado nunca se ecoa y no se escribe ningún router.
+el payload rechazado nunca se ecoa y no se escribe ningún router. Issue #791: el
+cap de 2 MiB solo vincula de facto las invocaciones directas del módulo — por
+HTTP, `readBody` rechaza primero los cuerpos por encima de `MAX_BODY_BYTES`
+(256 KiB), así que `bulk-router-profile-payload-too-large` nunca se dispara por
+la red. La invariante «cap bulk >= MAX_BODY_BYTES» es intencional y la fija
+`model-router/test/bulk-cap-coherence.test.mjs`.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

@@ -137,7 +137,10 @@ per router) and managed from the canvas **Routers** tab.
   `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB by default, UTF-8 bytes of the
   received profile) — answering a curated `400`
   (`bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large`)
-  without ever echoing the rejected payload.
+  without ever echoing the rejected payload. The 2 MiB cap effectively binds only
+  direct module invocations: over HTTP `readBody` rejects bodies above
+  `MAX_BODY_BYTES` (256 KiB) first, and the invariant "bulk cap >= MAX_BODY_BYTES"
+  is locked by `model-router/test/bulk-cap-coherence.test.mjs` (issue #791).
 - **Known limit**: the decider is only consulted in the stages of the internal workflow
   (`planThenExecute`); its decision does not rewrite external subagent pins.
 

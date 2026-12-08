@@ -62,6 +62,15 @@ const BULK_ROUTER_PROFILE_VERSION = 1;
 // configurable (see routing/env.mjs) with safe defaults; invalid or
 // non-positive values fall back to the default (no kill-switch: a DoS surface
 // never disables its own guard).
+//
+// Issue #791: cap coherence. HTTP requests to /routers/import-bulk are already
+// bounded upstream by MAX_BODY_BYTES (256 KiB, server/http.mjs readBody), so
+// over HTTP the payload cap below can never trigger — the body is rejected
+// before the bulk module runs. The 2 MiB bulk cap therefore applies to direct
+// module invocations and bulk payloads that bypass the HTTP body limit.
+// Invariant: DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES must stay >= MAX_BODY_BYTES
+// (enforced by test/bulk-cap-coherence.test.mjs); do not lower one below the
+// other without re-reading this note.
 export const DEFAULT_BULK_IMPORT_MAX_ITEMS = 200;
 export const DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 

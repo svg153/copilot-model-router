@@ -507,7 +507,11 @@ nada, un perfil con más routers que `ROUTER_BULK_IMPORT_MAX_ITEMS` (200 por
 defecto) o un payload mayor que `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB por
 defecto, en bytes UTF-8 del perfil recibido) responde `400`
 (`bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large`),
-sin eco del payload rechazado y sin escribir ningún router. Su
+sin eco del payload rechazado y sin escribir ningún router. El cap de 2 MiB solo
+vincula de facto las invocaciones directas del módulo: por HTTP `readBody`
+rechaza primero los cuerpos por encima de `MAX_BODY_BYTES` (256 KiB), y la
+invariante «cap bulk >= MAX_BODY_BYTES» la fija `model-router/test/bulk-cap-coherence.test.mjs`
+(issue #791). Su
 modal de confirmación también enseña el **preview diff** de #747 por ítem (issue
 #765: crear/actualizar/conservar con el detalle de campos y pins que cambian)
 antes de escribir nada; el render usa solo DOM seguro (`textContent`, nunca
@@ -636,7 +640,10 @@ before validating or writing anything, a profile with more routers than
 `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB by default, UTF-8 bytes of the
 received profile) replies `400` (`bulk-router-profile-too-many-items` /
 `bulk-router-profile-payload-too-large`), without echoing the rejected payload and
-without writing any router. Its confirmation modal also renders the #747
+without writing any router. The 2 MiB cap effectively binds only direct module
+invocations: over HTTP `readBody` rejects bodies above `MAX_BODY_BYTES` (256 KiB)
+first, and the invariant "bulk cap >= MAX_BODY_BYTES" is locked by
+`model-router/test/bulk-cap-coherence.test.mjs` (issue #791). Its confirmation modal also renders the #747
 **preview diff** per item (issue #765: create/update/keep with the field-level and
 pin changes) before anything is written; the render uses only safe DOM
 (`textContent`, never `innerHTML`).

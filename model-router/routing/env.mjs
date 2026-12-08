@@ -38,7 +38,11 @@ export const ENV_SCHEMA = {
     // Issue #764: DoS caps for the bulk routers import (POST /routers/import-bulk).
     // Max items per request and max payload size in bytes; resolved per call by
     // server/profiles.mjs resolveBulkImportCaps, which falls back to the default
-    // for missing/invalid/non-positive values.
+    // for missing/invalid/non-positive values. Issue #791: the 2 MiB payload cap
+    // bounds direct module/bulk invocations — over HTTP readBody already rejects
+    // bodies above MAX_BODY_BYTES (256 KiB) first — so it must stay >=
+    // MAX_BODY_BYTES (see the note in server/profiles.mjs and
+    // test/bulk-cap-coherence.test.mjs).
     ROUTER_BULK_IMPORT_MAX_ITEMS: { default: () => "200" },
     ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES: { default: () => "2097152" },
     NODE_ENV: { default: () => "" },
