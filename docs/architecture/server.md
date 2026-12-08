@@ -49,6 +49,18 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Error sanitization: `GENERIC_INTERNAL_ERROR`, `REQUEST_TIMEOUT_ERROR`, the
   `REQUEST_TIMED_OUT` symbol, `debugStacksEnabled`, `scrubPaths`, `redactToken`,
   `formatErrorForLog`.
+- Issue #801 per-route rate limiting: `DEFAULT_ROUTE_RATE_LIMITS` freezes
+  per-path budgets for the token-free GET surface (120/min state reads, 60/min
+  `/catalog` + `/data`, 30/min exports + `/routers/apply-preview`); paths absent
+  from the map (SSE `/events`, `/vendor/*`, 404s) stay ungated.
+  `resolveRouteRateLimit(pathname)` does an own-property lookup (never an
+  inherited key) and returns 0 — "ungated" — for missing/non-positive values.
+  `createRouteRateLimiter({ limits, windowMs, maxKeys, now })` builds one inner
+  `createRateLimiter` (the #751/#761 factory) per gated pathname, lazily, so
+  every route keeps an independent budget and bucket map keyed by `rateLimitKey`.
+  The exceeded budget answers the same curated 429 as the POST gate
+  (`RATE_LIMITED_ERROR`) plus `Retry-After`, `RateLimit-Limit` and
+  `RateLimit-Remaining` headers. Memory-only, no new dependencies.
 - Imports only `node:*` and `ClientError` from `../routing.mjs`; it depends on no
   other `server/*` module, which is what keeps the layer cycle-free.
 
@@ -60,6 +72,19 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Saneo de errores: `GENERIC_INTERNAL_ERROR`, `REQUEST_TIMEOUT_ERROR`, el símbolo
   `REQUEST_TIMED_OUT`, `debugStacksEnabled`, `scrubPaths`, `redactToken`,
   `formatErrorForLog`.
+- Rate limiting por ruta (issue #801): `DEFAULT_ROUTE_RATE_LIMITS` fija
+  presupuestos por ruta para la superficie GET sin token (120/min en lecturas de
+  estado, 60/min en `/catalog` + `/data`, 30/min en exports +
+  `/routers/apply-preview`); las rutas ausentes del mapa (SSE `/events`,
+  `/vendor/*`, 404) quedan sin gate. `resolveRouteRateLimit(pathname)` busca solo
+  propiedades propias (nunca claves heredadas) y devuelve 0 — «sin gate» — para
+  valores ausentes/no positivos. `createRouteRateLimiter({ limits, windowMs,
+  maxKeys, now })` construye un `createRateLimiter` interno (la factory
+  #751/#761) por ruta gated, de forma perezosa, así cada ruta mantiene su propio
+  presupuesto y su mapa de buckets con claves `rateLimitKey`. El presupuesto
+  superado responde el mismo 429 curado que el gate de POST
+  (`RATE_LIMITED_ERROR`) más las cabeceras `Retry-After`, `RateLimit-Limit` y
+  `RateLimit-Remaining`. Solo en memoria, sin dependencias nuevas.
 - Solo importa `node:*` y `ClientError` desde `../routing.mjs`; no depende de
   ningún otro módulo de `server/*`, y eso es lo que mantiene el estrato libre de
   ciclos.

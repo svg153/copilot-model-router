@@ -915,6 +915,17 @@ Sus protecciones:
   El presupuesto se ajusta con la variable de entorno `ROUTER_RATE_LIMIT_PER_MIN`
   (valor entero positivo; los valores no válidos vuelven al valor por defecto).
   Solo en memoria, sin dependencias nuevas y sin registrar nunca el token.
+- **Rate limiter por ruta (issue #801)**: los GET sin token de la superficie HTTP
+  (`/`, `/routing`, `/defaults`, `/routers`, `/routers/metrics`, `/catalog`,
+  `/data` y los exports/`/routers/apply-preview`) llevan presupuestos
+  independientes por ruta (120/min en lecturas de estado, 60/min en catálogo y
+  datos, 30/min en exports y preview), con la misma ventana deslizante de 60 s.
+  Al superar el presupuesto de una ruta el servidor responde **429** con
+  `Retry-After`, `RateLimit-Limit` y `RateLimit-Remaining`; agotar una ruta nunca
+  estrangula a otra (buckets aislados por ruta y por cliente). El SSE `/events`
+  (propia capsula de plazas), los estáticos `/vendor/*` y las 404 quedan fuera
+  del gate, y los POST siguen bajo el presupuesto de token/IP de #751. Solo en
+  memoria, sin dependencias nuevas.
 
 EN: Sanitized error contract (issues #108/#116/#120/#688). Only curated `ClientError`
 messages reach the canvas — validation failures as 400, revision conflicts as 412
@@ -943,7 +954,17 @@ no token is supplied). Exceeding it answers **429** with a `Retry-After` header
 (seconds until the oldest request in the window expires); the window resets by
 itself after 60 s. Tune the budget with the `ROUTER_RATE_LIMIT_PER_MIN` env var
 (positive integer; invalid values fall back to the default). Memory-only, no new
-dependencies, and the token is never written to any log.
+dependencies, and the token is never written to any log. Per-route rate limiter
+(issue #801): the token-free GET surface (`/`, `/routing`, `/defaults`,
+`/routers`, `/routers/metrics`, `/catalog`, `/data` and the
+exports/`/routers/apply-preview`) carries independent per-route budgets (120/min
+on state reads, 60/min on catalog and data, 30/min on exports and preview), on
+the same 60 s sliding window. Exceeding one route's budget answers **429** with
+`Retry-After`, `RateLimit-Limit` and `RateLimit-Remaining`; exhausting a route
+never throttles another (buckets isolated per route and client). The SSE
+`/events` stream (own slot cap), the cacheable `/vendor/*` assets and 404s stay
+ungated, and POSTs remain under the #751 token/IP budget. Memory-only, no new
+dependencies.
 
 ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
 en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` temporal y recorre de

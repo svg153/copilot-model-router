@@ -23,7 +23,7 @@ await writeFile(
     JSON.stringify({ version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } })
 );
 
-const { createRoutingHistory, ROUTING_HISTORY_MAX, ROUTER_METRIC_KINDS } = await import("../persistence/history.mjs");
+const { createRoutingHistory, ROUTING_HISTORY_MAX, ROUTER_METRICS_MAX_ROUTERS, ROUTER_METRIC_KINDS } = await import("../persistence/history.mjs");
 const { createRequestHandler } = await import("../server/routes.mjs");
 const routing = await import("../routing.mjs");
 
@@ -196,6 +196,65 @@ test("un kind de métrica desconocido lanza TypeError (conjunto cerrado)", () =>
     assert.throws(() => history.record("applyExploded", "alpha"), TypeError);
 });
 
+// Issue #798: bounded per-router map with deterministic LRU eviction.
+
+test("el mapa perRouter está acotado a maxRouters por defecto (200) con eviction LRU determinista", () => {
+    const history = createRoutingHistory({ maxRouters: 3 });
+    assert.equal(ROUTER_METRICS_MAX_ROUTERS, 200);
+    history.record("applyOk", "alpha");
+    history.record("applyOk", "beta");
+    history.record("applyOk", "gamma");
+    // Touch alpha: LRU order becomes beta, gamma, alpha.
+    history.record("applyOk", "alpha");
+    history.record("applyOk", "delta");
+    const { metrics } = history.snapshot();
+    assert.deepEqual(Object.keys(metrics.routers), ["gamma", "alpha", "delta"], "beta era el LRU y fue evictado al crear delta");
+    assert.ok(!("beta" in metrics.routers));
+    assert.equal(metrics.routers.delta.applyOk, 1);
+    // Totals keep counting even after eviction: eviction only prunes buckets.
+    assert.equal(metrics.totals.applyOk, 5);
+});
+
+test("sin tocar buckets, la eviction elimina los más antiguos primero", () => {
+    const history = createRoutingHistory({ maxRouters: 2 });
+    history.record("importOk", "r1");
+    history.record("importOk", "r2");
+    history.record("importOk", "r3");
+    assert.deepEqual(Object.keys(history.snapshot().metrics.routers), ["r2", "r3"]);
+});
+
+test("maxRouters inválido (0, negativo o no entero) lanza TypeError", () => {
+    assert.throws(() => createRoutingHistory({ maxRouters: 0 }), TypeError);
+    assert.throws(() => createRoutingHistory({ maxRouters: -1 }), TypeError);
+    assert.throws(() => createRoutingHistory({ maxRouters: 2.5 }), TypeError);
+});
+
+test("forget poda el bucket del router; un nombre desconocido es no-op", () => {
+    const history = createRoutingHistory();
+    history.record("applyOk", "alpha");
+    history.record("applyOk", "beta");
+    history.forget("alpha");
+    const { metrics } = history.snapshot();
+    assert.ok(!("alpha" in metrics.routers));
+    assert.deepEqual(metrics.routers.beta, { applyOk: 1, applyFail: 0, importOk: 0 });
+    assert.equal(metrics.totals.applyOk, 2, "forget no toca totals");
+    history.forget("no-existe"); // no-op, no lanza
+    assert.equal(Object.keys(history.snapshot().metrics.routers).length, 1);
+});
+
+test("el snapshot sigue devolviendo copias frescas tras eviction y poda", () => {
+    const history = createRoutingHistory({ maxRouters: 2 });
+    history.record("applyOk", "alpha");
+    history.record("applyOk", "beta");
+    const snap = history.snapshot();
+    history.record("applyOk", "gamma"); // evicts alpha
+    history.forget("beta");
+    snap.metrics.routers.alpha.applyOk = 99;
+    const fresh = history.snapshot();
+    assert.deepEqual(Object.keys(fresh.metrics.routers), ["gamma"], "alpha fue evictado por LRU y beta podado por forget");
+    assert.equal(fresh.metrics.routers.gamma.applyOk, 1, "mutar un snapshot viejo no toca el estado vivo");
+});
+
 // ---------------------------------------------------------------------------
 // Integration: GET /routers/metrics + recording through the routes
 // ---------------------------------------------------------------------------
@@ -260,6 +319,20 @@ test("POST /routers/undo cuenta undoOk en totals y appendea router-undo", async 
     assert.equal(res.json.metrics.totals.undoOk, 1);
     assert.ok(res.json.history.some((e) => e.event === "router-undo"));
     assert.ok(res.json.history.some((e) => e.event === "router-save" && e.router === "review-router"));
+});
+
+test("POST /routers/delete exitoso poda el bucket de métricas del router borrado", async () => {
+    const ctx = baseCtx({ routingHistory: createRoutingHistory() });
+    // First apply creates the per-router bucket for review-router.
+    const applied = await invoke(ctx, post("/routers/apply", { name: "review-router" }));
+    assert.equal(applied.statusCode, 200);
+    assert.ok((await invoke(ctx, get("/routers/metrics"))).json.metrics.routers["review-router"]);
+    const deleted = await invoke(ctx, post("/routers/delete", { name: "review-router" }));
+    assert.equal(deleted.statusCode, 200);
+    const res = await invoke(ctx, get("/routers/metrics"));
+    assert.ok(!("review-router" in res.json.metrics.routers), "el bucket del router borrado se poda");
+    assert.ok(res.json.history.some((e) => e.event === "router-delete" && e.router === "review-router"));
+    assert.ok(res.json.metrics.totals.applyOk >= 1, "totals sobreviven a la poda");
 });
 
 test("POST /routing exitoso appendea routing-save al historial", async () => {

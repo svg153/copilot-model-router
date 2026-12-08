@@ -90,8 +90,12 @@ export function createRateLimiter({
     }
 
     return {
+        // Issue #801: the decision now also carries `remaining` (hits left in
+        // the window after this one) so the per-route gate can ship the
+        // RateLimit-Remaining header; additive, the #751/#766 consumers only
+        // read `allowed` and `retryAfterSeconds`.
         check(key) {
-            if (!(limitPerMinute > 0)) return { allowed: true, retryAfterSeconds: 0 };
+            if (!(limitPerMinute > 0)) return { allowed: true, retryAfterSeconds: 0, remaining: 0 };
             const t = now();
             const cutoff = t - windowMs;
             let list = hits.get(key) ?? [];
@@ -99,18 +103,102 @@ export function createRateLimiter({
             if (list.length >= limitPerMinute) {
                 hits.set(key, list);
                 const retryAfterSeconds = Math.max(1, Math.ceil((list[0] + windowMs - t) / 1000));
-                return { allowed: false, retryAfterSeconds };
+                return { allowed: false, retryAfterSeconds, remaining: 0 };
             }
             list.push(t);
             // Re-insert so Map order reflects recency (LRU); then enforce cap.
             hits.delete(key);
             hits.set(key, list);
             if (hits.size > maxKeys) evict(t);
-            return { allowed: true, retryAfterSeconds: 0 };
+            return { allowed: true, retryAfterSeconds: 0, remaining: Math.max(0, limitPerMinute - list.length) };
         },
         // Issue #761: tracked bucket count (bounded by maxKeys); used by tests.
         get size() {
             return hits.size;
+        },
+    };
+}
+
+// Issue #801: fixed neutral wire text for every 429 (both the #751 POST gate
+// and the per-route gate below), shared so the two gates can never drift.
+export const RATE_LIMITED_ERROR = "Too many requests; slow down and retry.";
+
+/**
+ * Issue #801: per-route sliding-window budgets for the token-free HTTP
+ * surface. The #751 limiter gates token-guarded POSTs under one global
+ * budget; this map adds an independent per-pathname budget for the GET
+ * endpoints that need no token (and the apply-preview dry run), so a flood
+ * on one route can never exhaust the budget of another. Paths absent from
+ * the map stay ungated: the SSE /events stream (own slot cap, #163/#197),
+ * the cacheable static /vendor/* bundles (#107 exception) and unknown 404s
+ * keep their existing behavior. Values are requests per window minute; a
+ * non-positive value (or a missing key) means "ungated" — the same
+ * kill-switch convention as limitPerMinute.
+ */
+export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
+    "/": 120,
+    "/index.html": 120,
+    "/routing": 120,
+    "/defaults": 120,
+    "/catalog": 60,
+    "/data": 60,
+    "/routers": 120,
+    "/routers/metrics": 120,
+    "/routers/export": 30,
+    "/routers/export-router": 30,
+    "/routers/export-bulk": 30,
+    "/routers/apply-preview": 30,
+});
+
+/**
+ * Issue #801: resolve the per-minute budget for a pathname. Own-property
+ * lookup only (an inherited key like "constructor" is never a budget),
+ * returning 0 — "ungated" — for anything missing or non-positive.
+ */
+export function resolveRouteRateLimit(pathname, limits = DEFAULT_ROUTE_RATE_LIMITS) {
+    const limit = limits && Object.prototype.hasOwnProperty.call(limits, pathname) ? limits[pathname] : 0;
+    return Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 0;
+}
+
+/**
+ * Issue #801: per-route limiter factory. Builds one inner sliding-window
+ * limiter (createRateLimiter, the tested #751/#761 factory) per gated
+ * pathname, lazily, so every route keeps an independent bucket map and its
+ * own budget — the isolation guarantee the issue asks for. Bucket keys are
+ * the same rateLimitKey labels as the POST gate (token hash when supplied,
+ * client address otherwise; GETs are token-free, so they bucket by address).
+ * `check(pathname, headers, remoteAddress)` returns the inner decision plus
+ * `limitPerMinute` (0 when the path is ungated) for the RateLimit-Limit
+ * header. Tests inject `limits`/`windowMs`/`now`; production uses the
+ * defaults. Same memory cap (maxKeys) per inner limiter as #761.
+ */
+export function createRouteRateLimiter({
+    limits = DEFAULT_ROUTE_RATE_LIMITS,
+    windowMs = RATE_LIMIT_WINDOW_MS,
+    maxKeys = DEFAULT_MAX_RATE_LIMIT_KEYS,
+    now = () => Date.now(),
+} = {}) {
+    const perRoute = new Map();
+    return {
+        check(pathname, headers, remoteAddress) {
+            const limitPerMinute = resolveRouteRateLimit(pathname, limits);
+            if (!(limitPerMinute > 0)) {
+                return { allowed: true, retryAfterSeconds: 0, limitPerMinute: 0, remaining: 0 };
+            }
+            let limiter = perRoute.get(pathname);
+            if (!limiter) {
+                limiter = createRateLimiter({ limitPerMinute, windowMs, maxKeys, now });
+                perRoute.set(pathname, limiter);
+            }
+            const decision = limiter.check(rateLimitKey(headers, remoteAddress));
+            return { ...decision, limitPerMinute };
+        },
+        // Total tracked buckets across every route (bounded by maxKeys each);
+        // used by tests, same convention as createRateLimiter's `size`.
+        get size() {
+            let total = 0;
+            for (const limiter of perRoute.values()) total += limiter.size;
+            return total;
         },
     };
 }

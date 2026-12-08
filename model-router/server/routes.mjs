@@ -43,10 +43,12 @@ import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, import
 import { createRoutingHistory } from "../persistence/history.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
+    RATE_LIMITED_ERROR,
     REVISION_CONFLICT_ERROR,
     REQUEST_TIMEOUT_ERROR,
     REQUEST_TIMED_OUT,
     createRateLimiter,
+    createRouteRateLimiter,
     rateLimitKey,
     readBody,
     sendJson,
@@ -85,6 +87,9 @@ function etagMatches(ifNoneMatch, etag) {
  *   rateLimiter      — optional #751 prebuilt limiter (tests inject their own
  *                      clock); otherwise one is built from `rateLimitPerMin`
  *   rateLimitPerMin  — #751 sliding-window budget for token-guarded POSTs
+ *   routeRateLimiter — optional #801 prebuilt per-route limiter (tests inject
+ *                      their own limits/clock); otherwise one is built from
+ *                      DEFAULT_ROUTE_RATE_LIMITS
  *   routingHistory   — #786 append-only history/metrics tracker (defaults to a
  *                     private createRoutingHistory() when not injected)
  * }
@@ -117,6 +122,10 @@ export function createRequestHandler(ctx) {
         // the resolved per-minute budget.
         rateLimiter,
         rateLimitPerMin,
+        // Issue #801: per-route sliding-window gate for the token-free GET
+        // surface. Tests can inject a ready limiter (own limits/clock);
+        // production builds the default per-path budgets here.
+        routeRateLimiter,
         // Issue #786: the routing history/metrics tracker. server.mjs wires the
         // production instance; tests can inject their own to assert the
         // recording contract. The default keeps a private instance so an
@@ -125,6 +134,7 @@ export function createRequestHandler(ctx) {
     } = ctx;
     const routingHistory = routingHistoryArg ?? createRoutingHistory();
     const postRateLimiter = rateLimiter ?? createRateLimiter({ limitPerMinute: rateLimitPerMin });
+    const routeRateGate = routeRateLimiter ?? createRouteRateLimiter();
 
     // Issue #770: in-memory cache for /vendor/ bundles (basename → { body,
     // etag }). The bundled third-party assets are immutable — the same
@@ -195,6 +205,36 @@ export function createRequestHandler(ctx) {
             return;
         }
 
+        // Issue #801: per-route sliding-window gate on the token-free HTTP
+        // surface (the GET reads and the apply-preview dry run). Each gated
+        // pathname in DEFAULT_ROUTE_RATE_LIMITS carries an independent budget
+        // bucketed by client address, so hammering one route can never
+        // throttle another. Exceeded -> the same sanitized 429 shape as the
+        // #751 POST gate plus RateLimit-* headers; the bucket key never
+        // reaches any log. Ungated paths (SSE /events, /vendor/*, 404s) and
+        // every POST (already under the #751 token/IP budget below) pass
+        // straight through this gate.
+        if (req.method === "GET") {
+            const routeDecision = routeRateGate.check(
+                url.pathname,
+                req.headers,
+                req.socket?.remoteAddress
+            );
+            if (!routeDecision.allowed) {
+                sendJson(
+                    res,
+                    429,
+                    { error: RATE_LIMITED_ERROR },
+                    {
+                        "Retry-After": String(routeDecision.retryAfterSeconds),
+                        "RateLimit-Limit": String(routeDecision.limitPerMinute),
+                        "RateLimit-Remaining": String(routeDecision.remaining),
+                    }
+                );
+                return;
+            }
+        }
+
         // Issue #751: in-memory sliding-window rate limit on POSTs. Bucketed by
         // token (hashed) when one is supplied, else by client address, so an
         // unauthenticated flood cannot exhaust the canvas's own bucket either.
@@ -208,7 +248,7 @@ export function createRequestHandler(ctx) {
                 sendJson(
                     res,
                     429,
-                    { error: "Too many requests; slow down and retry." },
+                    { error: RATE_LIMITED_ERROR },
                     { "Retry-After": String(decision.retryAfterSeconds) }
                 );
                 return;
@@ -374,6 +414,9 @@ export function createRequestHandler(ctx) {
                     routingHistory.append({ event: "router-save", router: typeof body?.name === "string" ? body.name : "" });
                 } else if (url.pathname === "/routers/delete") {
                     routingHistory.append({ event: "router-delete", router: typeof body?.name === "string" ? body.name : "" });
+                    // Issue #798: the router is gone — prune its metrics bucket
+                    // so the per-router map cannot retain deleted names.
+                    routingHistory.forget(typeof body?.name === "string" ? body.name : "");
                 } else if (url.pathname === "/routers/undo") {
                     routingHistory.append({ event: "router-undo" });
                     // Undo restores the whole folder: totals-only counter.

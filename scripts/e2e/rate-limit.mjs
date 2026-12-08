@@ -14,12 +14,18 @@
 //   serves POSTs again. The short window keeps the reset deterministic in CI
 //   without any long sleep; a bounded poll absorbs timer jitter.
 //
+//   Part C (issue #801): the per-route gate over real HTTP. A server booted
+//   with a prebuilt createRouteRateLimiter (small per-path budgets, short
+//   window) answers the third GET /routing with 429 + Retry-After +
+//   RateLimit-Limit/Remaining + no-store, while GET /defaults — a different
+//   route with its own budget — keeps serving 200 (route isolation).
+//
 // Like flow 15 (gaps.mjs), these are throwaway second servers over the same
 // COPILOT_HOME; the env override is restored in a finally so no other domain
 // sees it.
 
 import assert from "node:assert/strict";
-import { createRateLimiter } from "../../model-router/server/http.mjs";
+import { createRateLimiter, createRouteRateLimiter } from "../../model-router/server/http.mjs";
 import { STUB_CATALOG, closeServer } from "./helpers.mjs";
 
 // Window used by the Part B injected limiter. Short enough that the reset is
@@ -57,9 +63,9 @@ export async function run(ctx) {
         return { res, text, json: text ? JSON.parse(text) : null };
     };
 
-    // ---- Single flow: the real 429 contract + the deterministic reset -------
+    // ---- Single flow: the real 429 contracts + the deterministic reset -----
     report(
-        "24/24 429 + Retry-After reales: env de rate limit minimo -> 429 con cabecera y body curado; GETs nunca cuentan; ventana corta restablece",
+        "24/24 429 + Retry-After reales: env de rate limit minimo -> 429 con cabecera y body curado; GETs nunca cuentan; ventana corta restablece; gate por ruta (issue #801) aísla rutas",
         await check("flow 24", async () => {
             // ---- Part A: ROUTER_RATE_LIMIT_PER_MIN over real HTTP ----------
             const savedEnv = process.env.ROUTER_RATE_LIMIT_PER_MIN;
@@ -129,6 +135,43 @@ export async function run(ctx) {
                 assert.ok(after.res.status < 500, `post-reset POST is healthy, got ${after.res.status}: ${after.text}`);
             } finally {
                 await closeServer(shortEntry);
+            }
+
+            // ---- Part C (issue #801): per-route gate over real HTTP --------
+            const routeLimiter = createRouteRateLimiter({
+                limits: { "/routing": 2, "/defaults": 60 },
+                windowMs: SHORT_WINDOW_MS,
+            });
+            const routeEntry = await bootThrowaway({ routeRateLimiter: routeLimiter });
+            try {
+                // Two GETs fit /routing's budget; the third is refused.
+                for (let i = 0; i < 2; i += 1) {
+                    const allowed = await fetch(`${routeEntry.url}routing`);
+                    const allowedText = await allowed.text();
+                    assert.notEqual(allowed.status, 429, `allowed GET /routing ${i + 1}: ${allowed.status}: ${allowedText}`);
+                    assert.ok(allowed.status < 500, `allowed GET /routing ${i + 1} is healthy, got ${allowed.status}`);
+                }
+                const denied = await fetch(`${routeEntry.url}routing`);
+                const deniedText = await denied.text();
+                assert.equal(denied.status, 429, `third GET /routing inside the short window: ${denied.status}: ${deniedText}`);
+
+                const retryAfter = Number(denied.headers.get("retry-after"));
+                assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1, `positive Retry-After, got ${retryAfter}`);
+                assert.equal(denied.headers.get("ratelimit-limit"), "2", "RateLimit-Limit echoes the route budget");
+                assert.equal(denied.headers.get("ratelimit-remaining"), "0", "a denied hit reports zero remaining");
+                assert.equal(denied.headers.get("cache-control"), "no-store", "the 429 keeps no-store");
+                const deniedJson = JSON.parse(deniedText);
+                assert.equal(deniedJson.error, "Too many requests; slow down and retry.", "curated 429 message");
+                assertNoPathLeak(deniedText, "the per-route 429 body");
+
+                // Route isolation: /defaults carries its own budget and keeps
+                // serving while /routing is throttled.
+                const other = await fetch(`${routeEntry.url}defaults`);
+                const otherText = await other.text();
+                assert.notEqual(other.status, 429, `GET /defaults while /routing is throttled: ${other.status}: ${otherText}`);
+                assert.ok(other.status < 500, `GET /defaults is healthy, got ${other.status}`);
+            } finally {
+                await closeServer(routeEntry);
             }
         })
     );

@@ -1,17 +1,17 @@
 {
   "//": "Renderer-flows perf baseline (issue #789). Regenerate after an intentional renderer change with: node scripts/bench-renderer.mjs --update-baseline",
-  "generatedAt": "2026-12-08T20:37:07.383Z",
+  "generatedAt": "2026-12-08T21:06:47.980Z",
   "iters": 5,
-  "node": "v26.10.0",
+  "node": "v22.22.2",
   "flows": {
     "renderCatalog": {
-      "medianMs": 18.85799999999999
+      "medianMs": 24.351200000000006
     },
     "renderRouters": {
-      "medianMs": 0.6810999999999865
+      "medianMs": 0.8399000000000569
     },
     "computeImportProfileDiff": {
-      "medianMs": 0.46819999999999595
+      "medianMs": 0.6491999999999507
     }
   }
 }

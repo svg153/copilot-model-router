@@ -5,7 +5,10 @@
 // accumulate an unbounded log in memory. The metrics are plain counters
 // (applyOk / applyFail / importOk / undoOk) kept per router name plus a
 // totals bucket; `undoOk` is totals-only because an undo restores the whole
-// routers folder and has no single router identity.
+// routers folder and has no single router identity. Issue #798 bounds the
+// per-router map too: `forget(name)` prunes a deleted router's bucket and a
+// least-recently-used cap (default ROUTER_METRICS_MAX_ROUTERS) evicts the
+// stalest bucket when more router names are recorded than the cap allows.
 //
 // This module is pure state — no I/O, no HTTP, no secrets. The server wires
 // one instance per process (server.mjs) and the routes append/record on every
@@ -13,6 +16,13 @@
 
 /** Default rotation bound: the history keeps at most this many entries. */
 export const ROUTING_HISTORY_MAX = 50;
+
+/**
+ * Issue #798: cap on the per-router metrics map. Beyond this many router
+ * names the least-recently-used bucket is evicted, mirroring the history's
+ * rotation bound so deleting/creating routers cannot grow memory forever.
+ */
+export const ROUTER_METRICS_MAX_ROUTERS = 200;
 
 /** Closed set of metric kinds the server records (issue #786 spec). */
 export const ROUTER_METRIC_KINDS = Object.freeze(["applyOk", "applyFail", "importOk", "undoOk"]);
@@ -25,15 +35,20 @@ const PER_ROUTER_KINDS = Object.freeze(["applyOk", "applyFail", "importOk"]);
  *
  * @param {object}  [options]
  * @param {number}  [options.max=ROUTING_HISTORY_MAX]  rotation bound (positive integer)
+ * @param {number}  [options.maxRouters=ROUTER_METRICS_MAX_ROUTERS] per-router map cap (positive integer)
  * @returns {{
  *   append: (entry: { event: string, router?: string }) => void,
  *   record: (kind: string, router?: string) => void,
+ *   forget: (router: string) => void,
  *   snapshot: () => { history: object[], metrics: { totals: object, routers: object } }
  * }}
  */
-export function createRoutingHistory({ max = ROUTING_HISTORY_MAX } = {}) {
+export function createRoutingHistory({ max = ROUTING_HISTORY_MAX, maxRouters = ROUTER_METRICS_MAX_ROUTERS } = {}) {
     if (!Number.isInteger(max) || max < 1) {
         throw new TypeError("routing history max must be a positive integer");
+    }
+    if (!Number.isInteger(maxRouters) || maxRouters < 1) {
+        throw new TypeError("routing history maxRouters must be a positive integer");
     }
     /** @type {{ at: string, event: string, router: string }[]} */
     const entries = [];
@@ -68,12 +83,32 @@ export function createRoutingHistory({ max = ROUTING_HISTORY_MAX } = {}) {
         const name = String(router ?? "");
         if (name && PER_ROUTER_KINDS.includes(kind)) {
             let bucket = perRouter.get(name);
-            if (!bucket) {
+            if (bucket) {
+                // Issue #798: recording touches the bucket and moves it to the
+                // most-recently-used end of the Map, so eviction is LRU.
+                perRouter.delete(name);
+                perRouter.set(name, bucket);
+            } else {
                 bucket = { applyOk: 0, applyFail: 0, importOk: 0 };
+                // Issue #798: bounded map — evict the least-recently-used
+                // bucket (the Map's first key) before growing past the cap.
+                while (perRouter.size >= maxRouters) {
+                    const lru = perRouter.keys().next().value;
+                    perRouter.delete(lru);
+                }
                 perRouter.set(name, bucket);
             }
             bucket[kind] += 1;
         }
+    }
+
+    /**
+     * Issue #798: drops one router's bucket. The delete route calls this after
+     * a landed mutation so removing a router prunes its metrics immediately;
+     * forgetting an unknown name is a harmless no-op.
+     */
+    function forget(router = "") {
+        perRouter.delete(String(router ?? ""));
     }
 
     /**
@@ -92,5 +127,5 @@ export function createRoutingHistory({ max = ROUTING_HISTORY_MAX } = {}) {
         };
     }
 
-    return { append, record, snapshot };
+    return { append, record, forget, snapshot };
 }
