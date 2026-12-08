@@ -1,18 +1,42 @@
 /**
+ * Recursively canonicalizes a value so that structurally equal values with
+ * different nested key insertion order produce the same JSON string
+ * (issue #709). Arrays keep element order; primitives (including Date, which
+ * JSON.stringify serializes deterministically via toJSON) pass through
+ * unchanged. Circular references collapse to a stable marker instead of
+ * throwing.
+ *
+ * @param {unknown} value
+ * @param {WeakSet<object>} [seen] -- cycle guard for repeated references.
+ * @returns {unknown}
+ */
+function canonicalize(value, seen = new WeakSet()) {
+    if (!value || typeof value !== "object") return value;
+    if (value instanceof Date) return value; // serialized deterministically by JSON.stringify
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
+    if (Array.isArray(value)) return value.map((item) => canonicalize(item, seen));
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+        sorted[key] = canonicalize(value[key], seen);
+    }
+    return sorted;
+}
+
+/**
  * Stable string key for a plain-object context (e.g. provider labels), so
  * semantically distinct contexts never share a coalescing key and equal
- * contexts always do — regardless of property insertion order (issue #683).
- * Non-object values (including undefined) map to the empty string, keeping
- * callers that pass no context on the legacy shared-key behavior.
+ * contexts always do — regardless of property insertion order (issue #683,
+ * nested keys covered by issue #709). Non-object values (including undefined)
+ * map to the empty string, keeping callers that pass no context on the legacy
+ * shared-key behavior.
  *
  * @param {Record<string, unknown> | null | undefined} context
  * @returns {string}
  */
 export function stableContextKey(context) {
     if (!context || typeof context !== "object") return "";
-    const sorted = {};
-    for (const key of Object.keys(context).sort()) sorted[key] = context[key];
-    return JSON.stringify(sorted);
+    return JSON.stringify(canonicalize(context));
 }
 
 /**

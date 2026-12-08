@@ -208,6 +208,49 @@ test("stableContextKey: equal contexts with different insertion order produce eq
     assert.equal(stableContextKey(a), stableContextKey(b));
 });
 
+// Issue #709: nested objects with same keys in different insertion order
+// must produce the same key (previously only the top level was sorted).
+test("stableContextKey: nested objects with different key order produce equal keys", () => {
+    const a = { provider: "byok", meta: { region: "eu", tier: "pro" }, labels: ["x", "y"] };
+    const b = { labels: ["x", "y"], meta: { tier: "pro", region: "eu" }, provider: "byok" };
+    assert.equal(stableContextKey(a), stableContextKey(b));
+
+    const c = { provider: "byok", meta: { region: "eu", tier: "Pro" } };
+    assert.notEqual(stableContextKey(a), stableContextKey(c), "different nested values must not collide");
+});
+
+test("stableContextKey: arrays keep element order (different order → different key)", () => {
+    const a = { seq: [1, 2, 3] };
+    const b = { seq: [3, 2, 1] };
+    assert.notEqual(stableContextKey(a), stableContextKey(b));
+    assert.equal(stableContextKey(a), stableContextKey({ seq: [1, 2, 3] }));
+});
+
+test("stableContextKey: null/undefined values inside the context are canonicalized consistently", () => {
+    const a = { x: null, y: undefined, z: 0 };
+    const b = { z: 0, y: undefined, x: null };
+    assert.equal(stableContextKey(a), stableContextKey(b));
+    // undefined values are dropped by JSON, null is preserved — no throw.
+    assert.equal(stableContextKey({ onlyUndefined: undefined }), "{}");
+    assert.equal(stableContextKey({ onlyNull: null }), '{"onlyNull":null}');
+});
+
+test("stableContextKey: circular references do not throw", () => {
+    const a = { name: "loop" };
+    a.self = a;
+    const b = { name: "loop", self: { name: "loop" } };
+    assert.equal(stableContextKey(a), stableContextKey(a), "same object twice must be stable");
+    assert.doesNotThrow(() => stableContextKey(b));
+});
+
+test("stableContextKey: Date values are serialized deterministically", () => {
+    const t = new Date("2026-12-08T00:00:00.000Z");
+    const a = { at: t, b: { at: t } };
+    const b = { b: { at: t }, at: t };
+    assert.equal(stableContextKey(a), stableContextKey(b));
+    assert.ok(stableContextKey({ at: t }).includes("2026-12-08T00:00:00.000Z"));
+});
+
 test("stableContextKey: distinct contexts produce distinct keys; no context maps to empty string", () => {
     assert.notEqual(stableContextKey({ copilot: "GitHub Copilot" }), stableContextKey({ copilot: "Other" }));
     assert.equal(stableContextKey(undefined), "");
