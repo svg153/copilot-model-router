@@ -374,6 +374,9 @@ export function createRequestHandler(ctx) {
                     routingHistory.append({ event: "router-save", router: typeof body?.name === "string" ? body.name : "" });
                 } else if (url.pathname === "/routers/delete") {
                     routingHistory.append({ event: "router-delete", router: typeof body?.name === "string" ? body.name : "" });
+                    // Issue #798: the router is gone — prune its metrics bucket
+                    // so the per-router map cannot retain deleted names.
+                    routingHistory.forget(typeof body?.name === "string" ? body.name : "");
                 } else if (url.pathname === "/routers/undo") {
                     routingHistory.append({ event: "router-undo" });
                     // Undo restores the whole folder: totals-only counter.
