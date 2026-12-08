@@ -147,16 +147,75 @@ test('runs every file by default even after a failure', () => {
   }
 });
 
-test('--fail-fast stops at the first failure', () => {
+test('--fail-fast stops scheduling new files after a failure', () => {
   const dir = makeTmpDir();
   try {
-    // Sorted discovery puts a-fail first.
+    // Sorted discovery puts a-fail first. With --concurrency 1 the pool is
+    // strictly sequential, so the run stops right after the first failure.
     writeFileSync(join(dir, 'a-fail.test.mjs'), FAIL_FIXTURE);
     writeFileSync(join(dir, 'b-pass.test.mjs'), PASS_FIXTURE);
-    const res = runRunner(['--fail-fast', dir]);
+    const res = runRunner(['--concurrency', '1', '--fail-fast', dir]);
     assert.equal(res.status, 1);
     assert.match(res.stdout, /files run:\s+1\/2/);
     assert.doesNotMatch(res.stdout, /b-pass\.test\.mjs/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── Concurrency pool (issue #735) ───────────────────────────────────────────
+
+test('--concurrency 1 runs every file sequentially like the old behavior', () => {
+  const dir = makeTmpDir();
+  try {
+    writeFileSync(join(dir, 'a-pass.test.mjs'), PASS_FIXTURE);
+    writeFileSync(join(dir, 'b-fail.test.mjs'), FAIL_FIXTURE);
+    writeFileSync(join(dir, 'c-pass.test.mjs'), PASS_FIXTURE);
+    const res = runRunner(['--concurrency', '1', dir]);
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /concurrency 1/);
+    assert.match(res.stdout, /files run:\s+3\/3/);
+    assert.match(res.stdout, /passed:\s+2/);
+    assert.match(res.stdout, /failed:\s+1/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parallel runs aggregate deterministically: summary sorted by file order', () => {
+  const dir = makeTmpDir();
+  try {
+    // Three failures + one pass; the Failing files section must appear in
+    // sorted (discovery) order regardless of completion order.
+    writeFileSync(join(dir, 'z-fail.test.mjs'), FAIL_FIXTURE);
+    writeFileSync(join(dir, 'm-fail.test.mjs'), FAIL_FIXTURE);
+    writeFileSync(join(dir, 'a-fail.test.mjs'), FAIL_FIXTURE);
+    writeFileSync(join(dir, 'b-pass.test.mjs'), PASS_FIXTURE);
+    const res = runRunner(['--concurrency', '4', dir]);
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /files run:\s+4\/4/);
+    assert.match(res.stdout, /passed:\s+1/);
+    assert.match(res.stdout, /failed:\s+3/);
+    const failingSection = res.stdout.split('Failing files:')[1];
+    const posA = failingSection.indexOf('a-fail.test.mjs');
+    const posM = failingSection.indexOf('m-fail.test.mjs');
+    const posZ = failingSection.indexOf('z-fail.test.mjs');
+    assert.ok(posA >= 0 && posM >= 0 && posZ >= 0);
+    assert.ok(posA < posM && posM < posZ, 'failing files must be listed in sorted order');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejects invalid --concurrency values', () => {
+  const dir = makeTmpDir();
+  try {
+    writeFileSync(join(dir, 'pass.test.mjs'), PASS_FIXTURE);
+    for (const bad of ['0', '-2', 'abc']) {
+      const res = runRunner(['--concurrency', bad, dir]);
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /Invalid --concurrency value/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

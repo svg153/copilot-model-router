@@ -5,12 +5,16 @@
 // Test discovery mirrors `npm test` (scripts/run-tests.mjs passes the whole
 // `model-router/test/` directory to `node --test`, which recursively runs
 // every `*.test.mjs` file). This script walks the same directory and spawns
-// `node --test <file>` per file with NODE_ENV=test, sequentially.
+// `node --test <file>` per file with NODE_ENV=test, in a bounded pool of
+// concurrent workers (issue #735).
 //
-// Usage: node scripts/run-tests-isolated.mjs [--fail-fast] [file-or-dir...]
+// Usage: node scripts/run-tests-isolated.mjs [--fail-fast] [--concurrency N] [file-or-dir...]
+// Concurrency defaults to os.availableParallelism() (capped at the file
+// count); `--concurrency 1` restores the old sequential behavior.
 // Defaults to model-router/test/ when no paths are given.
 
 import { spawn } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { readdir, stat } from "node:fs/promises";
 import { resolve, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,11 +59,24 @@ function runIsolated(file) {
 
 function parseArgs(argv) {
     const failFast = argv.includes("--fail-fast");
-    const paths = argv.filter((a) => !a.startsWith("--"));
-    return { failFast, paths };
+    const paths = [];
+    let concurrency = null;
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === "--concurrency") {
+            concurrency = Number(argv[++i]);
+        } else if (arg.startsWith("--concurrency=")) {
+            concurrency = Number(arg.slice("--concurrency=".length));
+        } else if (arg.startsWith("--")) {
+            continue;
+        } else {
+            paths.push(arg);
+        }
+    }
+    return { failFast, concurrency, paths };
 }
 
-const { failFast, paths } = parseArgs(process.argv.slice(2));
+const { failFast, concurrency: concurrencyArg, paths } = parseArgs(process.argv.slice(2));
 
 // Build the target list: explicit CLI paths, or the default suite directory.
 const roots = paths.length > 0
@@ -81,28 +98,53 @@ if (files.length === 0) {
     process.exit(1);
 }
 
-console.log(`Running ${files.length} test file(s) in isolated processes (one per file)...`);
-
-const results = [];
-const failures = [];
-for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const label = relative(repoRoot, file).replaceAll("\\", "/");
-    process.stdout.write(`[${i + 1}/${files.length}] ${label} ... `);
-    const result = await runIsolated(file);
-    if (result.code === 0) {
-        console.log("pass");
-    } else {
-        console.log("FAIL");
-        failures.push({ label, output: result.output });
-    }
-    results.push({ label, code: result.code });
-    if (result.code !== 0 && failFast) {
-        // Stop at the first failure when explicitly asked; by default every
-        // file is surveyed so the summary shows the full pollution picture.
-        break;
-    }
+// Validate --concurrency before running anything.
+let concurrency = concurrencyArg;
+if (concurrency !== null && (!Number.isInteger(concurrency) || concurrency < 1)) {
+    console.error(`Invalid --concurrency value: ${concurrencyArg}. Expected a positive integer.`);
+    process.exit(1);
 }
+if (concurrency === null || concurrency > files.length) {
+    // Default: use every available core, capped at the number of files.
+    concurrency = Math.max(1, Math.min(availableParallelism(), files.length));
+}
+
+console.log(`Running ${files.length} test file(s) in isolated processes (one per file), concurrency ${concurrency}...`);
+
+// Bounded worker pool: each worker pulls the next file index until the queue
+// is empty. `--fail-fast` stops scheduling *new* files after a failure;
+// workers already spawned still finish (same spawn command per file, process
+// isolation unchanged). Aggregated output is re-sorted by file order so the
+// summary and failing-files section are deterministic regardless of
+// completion order.
+async function runPool(fileList) {
+    const results = [];
+    let nextIndex = 0;
+    let stopScheduling = false;
+
+    async function worker() {
+        while (!stopScheduling) {
+            const index = nextIndex++;
+            if (index >= fileList.length) return;
+            const label = relative(repoRoot, fileList[index]).replaceAll("\\", "/");
+            const result = await runIsolated(fileList[index]);
+            process.stdout.write(`[${index + 1}/${fileList.length}] ${label} ... ${result.code === 0 ? "pass" : "FAIL"}\n`);
+            results.push({ index, label, code: result.code, output: result.output });
+            if (result.code !== 0 && failFast) {
+                stopScheduling = true;
+            }
+        }
+    }
+
+    await Promise.all(
+        Array.from({ length: Math.min(concurrency, fileList.length) }, () => worker()),
+    );
+    results.sort((a, b) => a.index - b.index);
+    return results;
+}
+
+const results = await runPool(files);
+const failures = results.filter((r) => r.code !== 0);
 
 const passed = results.filter((r) => r.code === 0).length;
 const failed = results.filter((r) => r.code !== 0).length;
