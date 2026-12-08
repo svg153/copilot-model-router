@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { singleFlight } from "../server/single-flight.mjs";
+import { singleFlight, stableContextKey } from "../server/single-flight.mjs";
 
 test("singleFlight: 5 concurrent calls → 1 upstream fetch (counter via seam)", async () => {
     let callCount = 0;
@@ -198,4 +198,65 @@ test("singleFlight: two simultaneous fresh reads coalesce into one flight", asyn
 
     assert.equal(callCount, 1);
     assert.equal(results[0], results[1]);
+});
+
+// Issue #683: provider-label context is part of the coalescing key, so calls
+// for the same model with different labels never share one flight.
+test("stableContextKey: equal contexts with different insertion order produce equal keys", () => {
+    const a = { copilot: "GitHub Copilot", external: "BYOK" };
+    const b = { external: "BYOK", copilot: "GitHub Copilot" };
+    assert.equal(stableContextKey(a), stableContextKey(b));
+});
+
+test("stableContextKey: distinct contexts produce distinct keys; no context maps to empty string", () => {
+    assert.notEqual(stableContextKey({ copilot: "GitHub Copilot" }), stableContextKey({ copilot: "Other" }));
+    assert.equal(stableContextKey(undefined), "");
+    assert.equal(stableContextKey(null), "");
+});
+
+test("singleFlight: same model with different provider labels runs two separate flights", async () => {
+    const seen = [];
+    const upstream = async (model, labels) => {
+        seen.push({ model, label: labels.copilot });
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return { model, label: labels.copilot };
+    };
+    const coalesced = singleFlight(
+        upstream,
+        (model, labels) => `${model}|${stableContextKey(labels)}`
+    );
+
+    const labelsA = { copilot: "GitHub Copilot" };
+    const labelsB = { copilot: "Contoso Provider" };
+
+    const [resultA, resultB] = await Promise.all([
+        coalesced("claude-sonnet-4.5", labelsA),
+        coalesced("claude-sonnet-4.5", labelsB),
+    ]);
+
+    assert.equal(seen.length, 2, "different label contexts must not coalesce");
+    assert.deepEqual(resultA.label, "GitHub Copilot");
+    assert.deepEqual(resultB.label, "Contoso Provider");
+    assert.notStrictEqual(resultA, resultB);
+});
+
+test("singleFlight: same model with same provider labels coalesces into one flight", async () => {
+    let callCount = 0;
+    const upstream = async (model, labels) => {
+        callCount++;
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return { model, label: labels.copilot };
+    };
+    const coalesced = singleFlight(
+        upstream,
+        (model, labels) => `${model}|${stableContextKey(labels)}`
+    );
+
+    const results = await Promise.all([
+        coalesced("claude-sonnet-4.5", { copilot: "GitHub Copilot" }),
+        coalesced("claude-sonnet-4.5", { copilot: "GitHub Copilot" }),
+    ]);
+
+    assert.equal(callCount, 1, "identical label contexts must coalesce (legacy behavior preserved)");
+    assert.strictEqual(results[0], results[1]);
 });

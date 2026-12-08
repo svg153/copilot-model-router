@@ -37,7 +37,7 @@ import {
 } from "./enrichment.mjs";
 import { planThenExecute, routerDecide } from "./workflow.mjs";
 import { startServer as startHttpServer, formatErrorForLog } from "./server.mjs";
-import { singleFlight } from "./server/single-flight.mjs";
+import { singleFlight, stableContextKey } from "./server/single-flight.mjs";
 
 /** Machine-local copy of the downloaded snapshot, so the TTL survives restarts. */
 const ENRICHMENT_CACHE_FILE = join(ARTIFACT_DIR, "models-enriched.cache.json");
@@ -132,8 +132,10 @@ const coalescedCatalogFetch = singleFlight(
     // refresh arriving while a fresh (TTL-expired) read is in flight starts its
     // own upstream fetch instead of coalescing into the stale flight. Two
     // simultaneous refreshes still share one flight.
-    (_session, _labels, { refresh, refreshData }) =>
-        `${refresh ? "refresh" : "fresh"}|${refreshData ? "refreshData" : "cache"}`
+    // Issue #683: the provider-label context is part of the key too, so calls
+    // for the same model with different labels never coalesce onto one flight.
+    (_session, labels, { refresh, refreshData }) =>
+        `${refresh ? "refresh" : "fresh"}|${refreshData ? "refreshData" : "cache"}|${stableContextKey(labels)}`
 );
 
 async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false, killSwitch = true } = {}) {

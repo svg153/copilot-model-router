@@ -1,4 +1,21 @@
 /**
+ * Stable string key for a plain-object context (e.g. provider labels), so
+ * semantically distinct contexts never share a coalescing key and equal
+ * contexts always do — regardless of property insertion order (issue #683).
+ * Non-object values (including undefined) map to the empty string, keeping
+ * callers that pass no context on the legacy shared-key behavior.
+ *
+ * @param {Record<string, unknown> | null | undefined} context
+ * @returns {string}
+ */
+export function stableContextKey(context) {
+    if (!context || typeof context !== "object") return "";
+    const sorted = {};
+    for (const key of Object.keys(context).sort()) sorted[key] = context[key];
+    return JSON.stringify(sorted);
+}
+
+/**
  * server/single-flight.mjs -- Single-flight (request coalescing) wrapper.
  *
  * When multiple callers invoke the returned function concurrently, only one
