@@ -52,7 +52,7 @@ function renderRouters() {
         "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
     }));
   } else {
-    routers.forEach(function (router) {
+    routers.forEach(function (router, index) {
       var card = el("div", { className: "card" });
       card.append(el("strong", { textContent: router.displayName || router.name }));
       if (router.displayName) {
@@ -85,6 +85,25 @@ function renderRouters() {
         card.append(bits);
       });
       card.append(el("div", { style: { marginTop: "10px", display: "flex", gap: "6px" } }, [
+        (function () {
+          // Issue #746: los botones ▲/▼ reordenan la prioridad de la lista;
+          // solo se pintan cuando hay más de un router y se desactivan en
+          // los extremos. El orden local se persiste vía persistRouterOrder().
+          var nav = [];
+          if (routers.length > 1) {
+            nav.push(el("button", {
+              className: "mini", textContent: L("▲ Subir", "▲ Move up"),
+              disabled: index === 0,
+              onclick: function () { moveRouter(index, -1); }
+            }));
+            nav.push(el("button", {
+              className: "mini", textContent: L("▼ Bajar", "▼ Move down"),
+              disabled: index === routers.length - 1,
+              onclick: function () { moveRouter(index, 1); }
+            }));
+          }
+          return el("span", { style: { display: "flex", gap: "6px" } }, nav);
+        })(),
         el("button", { className: "primary mini", textContent: L("Aplicar router", "Apply router"), onclick: function () { doApplyRouter(router.name); } }),
         el("button", { className: "mini", textContent: L("Editar", "Edit"), onclick: function () { renderRouterEditor(router); } }),
         el("button", { className: "mini", textContent: L("Exportar", "Export"), onclick: function () { doExportRouter(router.name); } }),
@@ -164,6 +183,82 @@ function mergeSavedRouterIntoRouters(saved) {
     }
   }
   routers.splice(insertAt, 0, router);
+}
+
+// --- Issue #746: reordenación de prioridad con botones ▲/▼ -------------------
+//
+// El orden de la lista se materializa como un campo "priority" (entero >= 0)
+// en cada documento de router. Al mover una fila, la lista local se reordena
+// y persistRouterOrder() renumera las prioridades a 1..N y guarda SOLO los
+// routers cuyo priority cambió, encadenando baseRevision igual que
+// doSaveRouter (412 → adoptRoutersConflict). El servidor (loadRouters) ya
+// ordena por priority, así que el orden viaja ida y vuelta save → reload.
+
+/** La prioridad explícita del router, o -1 cuando el documento no la trae. */
+function routerPriorityOf(router) {
+  return router && Number.isSafeInteger(router.priority) && router.priority >= 0 ? router.priority : -1;
+}
+
+/**
+ * Intercambia la fila "index" una posición (delta -1 subir / +1 bajar),
+ * repinta la lista y persiste el nuevo orden. Fuera de límites es un no-op.
+ */
+function moveRouter(index, delta) {
+  var target = index + delta;
+  if (index < 0 || index >= routers.length || target < 0 || target >= routers.length) return Promise.resolve("");
+  var moved = routers.splice(index, 1)[0];
+  routers.splice(target, 0, moved);
+  renderRouters();
+  return persistRouterOrder();
+}
+
+/**
+ * Renumbra las prioridades a 1..N según el orden local y guarda los routers
+ * desincronizados uno a uno por /routers/save (mismo flujo de baseRevision
+ * que doSaveRouter: el 412 se adopta con adoptRoutersConflict). Devuelve el
+ * texto de aviso del refresco posterior (cadena vacía cuando todo es correcto).
+ */
+async function persistRouterOrder() {
+  var changed = [];
+  for (var i = 0; i < routers.length; i += 1) {
+    if (routerPriorityOf(routers[i]) !== i + 1) {
+      changed.push({ router: routers[i], priority: i + 1 });
+    }
+  }
+  if (!changed.length) return "";
+  var warning = "";
+  try {
+    for (var c = 0; c < changed.length; c += 1) {
+      var entry = changed[c];
+      var doc = {
+        version: 1,
+        name: entry.router.name,
+        switching: entry.router.switching === "auto" ? "auto" : "manual",
+        priority: entry.priority,
+        routes: Array.isArray(entry.router.routes) ? entry.router.routes : []
+      };
+      if (entry.router.displayName) doc.displayName = entry.router.displayName;
+      if (entry.router.description) doc.description = entry.router.description;
+      // Issue #146: preserve the rename hint so a reorder can never orphan
+      // or rename a router file behind the user's back.
+      doc.baseRevision = routersRevision;
+      var saved = await post("/routers/save", doc);
+      if (saved && typeof saved.revision === "string" && saved.revision) routersRevision = saved.revision;
+      rememberRoutersUndos(saved);
+    }
+    warning = await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(L("Orden de routers guardado.", "Router order saved.") + warning, warning ? "warn" : "ok");
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Conflicto de revisión en routers; recarga la página.", "Routers revision conflict; reload the page."), "err");
+      return "";
+    }
+    setRoutersStatus(L("No se pudo guardar el orden de routers: ", "Could not save the router order: ") + friendlyError(error), "err");
+    return "";
+  }
+  return warning;
 }
 
 // Issue #119: "Aplicar router" reemplaza todo el routing en memoria por el del
@@ -284,7 +379,7 @@ function blankRouterRoute() {
 }
 
 function cloneRouterForEditor(router) {
-  return {
+  var copy = {
     name: router.name,
     displayName: router.displayName || "",
     description: router.description || "",
@@ -300,6 +395,9 @@ function cloneRouterForEditor(router) {
       };
     })
   };
+  // Issue #746: la edición no debe perder la prioridad que dan los botones ▲/▼.
+  if (Number.isSafeInteger(router.priority)) copy.priority = router.priority;
+  return copy;
 }
 
 function renderRouterEditor(router) {
@@ -415,6 +513,8 @@ async function doSaveRouter(originalName) {
   var doc = { version: 1, name: name, switching: draft.switching === "auto" ? "auto" : "manual" };
   if (draft.displayName && draft.displayName.trim()) doc.displayName = draft.displayName.trim();
   if (draft.description && draft.description.trim()) doc.description = draft.description.trim();
+  // Issue #746: conserva la prioridad del reorder para que editar no la pierda.
+  if (Number.isSafeInteger(draft.priority) && draft.priority >= 0) doc.priority = draft.priority;
   doc.routes = draft.routes
     .filter(function (route) { return (route.name || "").trim(); })
     .map(function (route) {

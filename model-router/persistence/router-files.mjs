@@ -38,9 +38,11 @@ export async function readRouterFiles(dir) {
 }
 
 /**
- * Valid router definitions, sorted by filename. Structurally invalid files are
- * skipped rather than breaking the whole tab; model ids are kept as written
- * (strictModels off) so catalog drift cannot hide a router the user saved.
+ * Valid router definitions ordered by explicit priority (issue #746), with
+ * routers that carry no priority keeping the filename order after every
+ * prioritized router. Structurally invalid files are skipped rather than
+ * breaking the whole tab; model ids are kept as written (strictModels off) so
+ * catalog drift cannot hide a router the user saved.
  *
  * @returns {Promise<import("../routing/types.mjs").RouterDoc[]>}
  */
@@ -55,6 +57,15 @@ export async function loadRouters() {
             /* broken router file: skipped */
         }
     }
+    // Issue #746: the routers tab persists the reorder buttons as an explicit
+    // `priority` on each router document, so the list order round-trips
+    // through save → reload instead of being re-derived from filenames.
+    out.sort((a, b) => {
+        const pa = Number.isSafeInteger(a.priority) ? a.priority : Number.MAX_SAFE_INTEGER;
+        const pb = Number.isSafeInteger(b.priority) ? b.priority : Number.MAX_SAFE_INTEGER;
+        if (pa !== pb) return pa - pb;
+        return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+    });
     return out;
 }
 

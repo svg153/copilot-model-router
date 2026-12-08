@@ -56,6 +56,20 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
                         "invalid-router-name"
         );
     }
+    // Issue #746: optional explicit priority that decides the routers-list
+    // order (the reorder buttons in the routers tab). Must be a non-negative
+    // safe integer so the loader can always sort on it; routers without a
+    // priority keep the filename order after every prioritized router.
+    let priority;
+    if (doc.priority !== undefined) {
+        priority = doc.priority;
+        if (!Number.isSafeInteger(priority) || priority < 0) {
+            throw new ClientError(
+                `El router «${name}»:                 priority debe ser un entero >= 0.`,
+                "invalid-router-doc"
+            );
+        }
+    }
     const switching = doc.switching === undefined ? "manual" : doc.switching;
     if (switching !== "auto" && switching !== "manual") {
         throw new ClientError(`El router «${name}»: switching debe ser "auto" o "manual".`, "invalid-router-doc");
@@ -126,5 +140,6 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
     const out = { version: 1, name, switching, routes };
     if (typeof doc.displayName === "string" && doc.displayName.trim()) out.displayName = doc.displayName.trim();
     if (typeof doc.description === "string" && doc.description.trim()) out.description = doc.description.trim();
+    if (priority !== undefined) out.priority = priority;
     return out;
 }

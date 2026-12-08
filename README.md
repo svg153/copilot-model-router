@@ -95,6 +95,13 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   que salte el conflicto (límite documentado en #182; ver
   *Seguridad del servidor loopback*). El `baseRevision` que se envía es siempre la revisión de
   `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
+- **Reordenar la prioridad (issue #746)**: los botones **▲ Subir** / **▼ Bajar** de cada
+  tarjeta cambian el orden de la lista y lo persisten: cada router guarda un campo opcional
+  `priority` (entero ≥ 0) y `GET /routers` ordena por él — los routers sin `priority`
+  (los creados antes de esta feature o nunca reordenados) quedan después, en orden de
+  fichero. El reorder se persiste por el mismo `POST /routers/save` con `baseRevision`
+  encadenada (412 como siempre), así que solo se re-graban los routers cuyo orden cambió
+  y cada paso queda en la pila de *undo*. Editar un router conserva su `priority`.
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
@@ -532,6 +539,14 @@ the rename restores the old name and deletes the new one in the same step. The
 server leaves a `.last-rename` sidecar (no `.json` extension, so invisible to the
 listing) in `routers.bak/`; a later snapshot clears it, so it can never delete a
 file it did not create.
+
+EN: Reordering router priority (issue #746): the **▲ Move up** / **▼ Move down**
+buttons on each router card change the list order and persist it — every router
+carries an optional `priority` field (integer ≥ 0) and `GET /routers` sorts by it,
+with routers lacking `priority` keeping the filename order afterwards. The reorder
+reuses the existing `POST /routers/save` flow with the chained `baseRevision` (412
+conflicts as always), so only routers whose order changed are rewritten and every
+step lands in the undo stack. Editing a router preserves its `priority`.
 
 EN: Optionally, `COPILOT_ROUTER_FSYNC=1` hardens every atomic write: the tmp file
 is synced to disk (`FlushFileBuffers` on Windows) before the rename, so a power

@@ -113,6 +113,8 @@
  * @property {string} [displayName]
  * @property {"auto" | "manual"} [switching]
  * @property {RouterRoute[]} routes
+ * @property {number} [priority] - explicit list order written by the routers-tab
+ * reorder buttons (issue #746); routers without it sort after prioritized ones.
  */
 
 /**

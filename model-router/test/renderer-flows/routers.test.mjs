@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import {
+    base,
     flags,
     mountRoutersClient,
     plain,
@@ -256,4 +257,59 @@ test("el indicador de deshaceres disponibles sigue la pila de snapshots (#166)",
     assert.equal(describe(), 0, "un undo deshace solo el último paso");
     const restored = await serverSnapshot();
     assert.ok(!restored.names.includes("undo-indicator"), "el router creado desaparece al deshacer");
+});
+
+// Issue #746: los botones ▲/▼ reordenan la prioridad y la persisten por el
+// flujo de guardado existente (/routers/save con baseRevision encadenada).
+// Último test del fichero: siembra routers propios y no depende del estado
+// que dejan los tests previos más allá de la posición de la lista.
+test("moveRouter reordena la lista y persiste la prioridad (#746)", async () => {
+    // Ficheros sembrados en orden alfabético INVERSO a la prioridad: la lista
+    // debe seguir el priority, no el nombre del fichero.
+    const route = [{ name: "solo", models: ["custom/flash"] }];
+    await seedRouter({ version: 1, name: "re-c", priority: 1, switching: "manual", routes: route });
+    await seedRouter({ version: 1, name: "re-b", priority: 2, switching: "manual", routes: route });
+    await seedRouter({ version: 1, name: "re-a", priority: 3, switching: "manual", routes: route });
+
+    const payload = await (await fetch(`${base()}routers`)).json();
+    assert.deepEqual(payload.routers.slice(0, 3).map((r) => r.name), ["re-c", "re-b", "re-a"],
+        "GET /routers ordena por priority explícito");
+
+    const client = mountRoutersClient({
+        routers: plain(payload.routers),
+        routersRevision: payload.revision,
+        routersUndos: payload.undos,
+    });
+    const names = () => client.routers.map((r) => r.name);
+    assert.deepEqual(names().slice(0, 3), ["re-c", "re-b", "re-a"]);
+
+    // Subir "re-a" (índice 2) la intercambia con "re-b" y persiste el orden.
+    await client.moveRouter(2, -1);
+    assert.deepEqual(names().slice(0, 3), ["re-c", "re-a", "re-b"]);
+    assert.match(client.status, /Orden de routers guardado/);
+    assert.equal(client.tone, "ok");
+
+    // Persistencia vía el save existente: solo se re-graban los que cambiaron.
+    const saves = client.posts.filter((p) => p.path === "/routers/save");
+    assert.ok(saves.length >= 2, "el reorder usa /routers/save encadenando baseRevision");
+    const byName = Object.fromEntries(saves.map((p) => [p.body.name, p.body.priority]));
+    assert.equal(byName["re-a"], 2);
+    assert.equal(byName["re-b"], 3);
+    assert.equal(byName["re-c"], undefined, "un router sin cambio de prioridad no se re-graba");
+    for (const post of saves) {
+        assert.equal(typeof post.body.baseRevision, "string", "cada save lleva la revisión encadenada");
+    }
+
+    // Mover fuera de límites es un no-op: sin peticiones ni cambios.
+    client.posts.length = 0;
+    await client.moveRouter(0, -1);
+    assert.equal(client.posts.length, 0);
+    await client.moveRouter(client.routers.length - 1, 1);
+    assert.equal(client.posts.length, 0, "el último de la lista no baja");
+    assert.deepEqual(names().slice(0, 3), ["re-c", "re-a", "re-b"]);
+
+    // Round-trip: tras recargar, el servidor devuelve el mismo orden.
+    const reloaded = await (await fetch(`${base()}routers`)).json();
+    assert.deepEqual(reloaded.routers.slice(0, 3).map((r) => r.name), ["re-c", "re-a", "re-b"]);
+    assert.deepEqual(reloaded.routers.slice(0, 3).map((r) => r.priority), [1, 2, 3]);
 });

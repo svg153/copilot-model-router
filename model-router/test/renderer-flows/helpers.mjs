@@ -250,6 +250,7 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
         doUndoRouters: () => sandbox.doUndoRouters(),
         doDeleteRouter: (name) => sandbox.doDeleteRouter(name),
         doApplyRouter: (name) => sandbox.doApplyRouter(name),
+        moveRouter: (index, delta) => sandbox.moveRouter(index, delta),
     };
 }
 

@@ -14,7 +14,7 @@ const CLIENT_ROUTERS_EDITOR = String.raw`function blankRouterRoute() {
 }
 
 function cloneRouterForEditor(router) {
-  return {
+  var copy = {
     name: router.name,
     displayName: router.displayName || "",
     description: router.description || "",
@@ -30,6 +30,9 @@ function cloneRouterForEditor(router) {
       };
     })
   };
+  // Issue #746: la edición no debe perder la prioridad que dan los botones ▲/▼.
+  if (Number.isSafeInteger(router.priority)) copy.priority = router.priority;
+  return copy;
 }
 
 function renderRouterEditor(router) {
@@ -145,6 +148,8 @@ async function doSaveRouter(originalName) {
   var doc = { version: 1, name: name, switching: draft.switching === "auto" ? "auto" : "manual" };
   if (draft.displayName && draft.displayName.trim()) doc.displayName = draft.displayName.trim();
   if (draft.description && draft.description.trim()) doc.description = draft.description.trim();
+  // Issue #746: conserva la prioridad del reorder para que editar no la pierda.
+  if (Number.isSafeInteger(draft.priority) && draft.priority >= 0) doc.priority = draft.priority;
   doc.routes = draft.routes
     .filter(function (route) { return (route.name || "").trim(); })
     .map(function (route) {
