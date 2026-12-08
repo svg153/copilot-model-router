@@ -413,6 +413,11 @@ scripts reales (issue #589):
 | `npm run check:prepush` | Gate rápido y 100% offline (lint + comandos de docs + checks del README); se ejecuta tras el hook pre-push opt-in, nunca la suite completa (issue #788). |
 | `npm run hooks` | Instalador opt-in de los git hooks (`core.hooksPath=.githooks`); nada se instala automáticamente (issue #788). |
 | `npm run check:release` | Comprueba la integridad de los releases. |
+| `npm run check:docs:commands` | Gate de docs: prosa obsoleta de tests y paridad de las tablas de comandos con `package.json` (issues #768/#818). |
+| `npm run check:arch-sync` | Verifica que los docs de arquitectura sigan sincronizados con el código (issues #691/#708). |
+| `npm run validate:workflows` | Valida el YAML estricto de los workflows de GitHub Actions (issue #660). |
+| `npm run bench:server` | Benchmark del servidor loopback (`scripts/bench-server.mjs`). |
+| `npm run bench:renderer` | Benchmark de los flujos del renderer (`scripts/bench-renderer.mjs`). |
 
 Si algún comando falla de forma recurrente (reintentos de `npm audit` en CI, fallos del
 gate de performance de arranque o conflictos de lock 412), el runbook es el manual
