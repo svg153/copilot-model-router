@@ -254,8 +254,10 @@ export const SERVER_LAYERING_RULES = [
   },
   {
     module: 'sse.mjs',
-    claim: 'sse.mjs solo importa ./http.mjs (nunca routes ni persistence, server.md)',
-    // Any relative import other than ./http.mjs contradicts the claim.
+    claim: 'sse.mjs solo importa ./http.mjs; cualquier otro import relativo viola la regla (server.md)',
+    // Any relative import other than ./http.mjs contradicts the claim (the
+    // rule is stricter than "never routes/persistence": even ../routing.mjs is
+    // rejected, as documented in server.md — issue #724).
     violates: (spec) => spec !== './http.mjs',
   },
 ];

@@ -75,7 +75,9 @@ Part of [`docs/architecture.md`](../architecture.md).
   `text/event-stream` with a `retry:` hint and a periodic `: ping` heartbeat.
 - Defaults: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
   `SSE_RETRY_MS = 3000`.
-- Imports only `./http.mjs` (never routes or persistence), so there is no cycle.
+- Imports only `./http.mjs`; the layering gate (`scripts/check-arch-sync.mjs`,
+  `npm run check:arch-sync`) rejects **any** other relative import — including
+  `../routing.mjs`, not just routes/persistence — so the stratum stays cycle-free.
 
 - `broadcastRouting(entry, routing, revision, routersUndos)` — escribe un frame
   `event: routing` a cada cliente vivo; un write que lanza elimina solo el socket
@@ -87,7 +89,9 @@ Part of [`docs/architecture.md`](../architecture.md).
   `text/event-stream` con una pista `retry:` y un heartbeat `: ping` periódico.
 - Valores por defecto: `SSE_MAX_CONNECTIONS = 4`, `SSE_HEARTBEAT_MS = 20000`,
   `SSE_RETRY_MS = 3000`.
-- Solo importa `./http.mjs` (nunca routes ni persistence), así no hay ciclo.
+- Solo importa `./http.mjs`; el gate de layering (`scripts/check-arch-sync.mjs`,
+  `npm run check:arch-sync`) rechaza **cualquier** otro import relativo — incluso
+  `../routing.mjs`, no solo routes/persistence — así el estrato queda sin ciclos.
 
 ### `model-router/server/persistence.mjs` — post-persistence orchestration
 
