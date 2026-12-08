@@ -24,10 +24,17 @@
 //      both stores exactly as they were — routing.json restored byte-for-byte
 //      and no imported router file on disk (#663 rollback, #687 in-lock).
 //
+// Issue #748 extends the suite with the /routers/import-router error flows
+// (flows 6-12): malformed JSON body, oversized body (> MAX_BODY_BYTES), the
+// POST token guard (403), duplicate router name on import (in-place overwrite
+// contract), unknown router name on the profile/apply paths, curated 400s for
+// bad pins / malformed docs, and the 412 conflict shape on a stale
+// baseRevision. Every new flow asserts status codes AND response shapes.
+//
 // Same harness and conventions as the main suite (issue #430 split): real
 // loopback server, throwaway COPILOT_HOME, masked token, best-effort teardown
 // (#143) and a wall-clock budget guard overridable with E2E_TIMEOUT_MS (#584
-// pattern). Acceptance: prints `ok 5/5` and exits non-zero on any failure.
+// pattern). Acceptance: prints `ok 12/12` and exits non-zero on any failure.
 
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -58,7 +65,7 @@ await writeFile(
 
 // Resilient teardown + leak regex shared with the main suite and unit tests (#143).
 const { closeServer, removeTempDir, createHarness, mask, STUB_CATALOG, ROUTER } = await import(e2eUrl("helpers.mjs"));
-const { GENERIC_INTERNAL_ERROR } = await import(
+const { GENERIC_INTERNAL_ERROR, MAX_BODY_BYTES, REVISION_CONFLICT_ERROR } = await import(
     pathToFileURL(join(repoRoot, "model-router", "server", "http.mjs")).href
 );
 
@@ -113,7 +120,7 @@ console.log(`e2e:errors: server on ${entry.url} (token ${mask(entry.token)}), da
 
 // ---- flow 1: 412 precondition on stale revisions -----------------------------
 report(
-    "1/5 stale baseRevision -> 412 conflict (routers/save and /routing), nothing written, fresh revision passes",
+    "1/12 stale baseRevision -> 412 conflict (routers/save and /routing), nothing written, fresh revision passes",
     await check("flow 1 (412 precondition)", async () => {
         const rev0 = (await get("routers")).json.revision;
 
@@ -155,7 +162,7 @@ report(
 
 // ---- flow 2: undo after apply restores ---------------------------------------
 report(
-    "2/5 /routers/apply lands the pins and POST /undo restores the exact pre-apply routing",
+    "2/12 /routers/apply lands the pins and POST /undo restores the exact pre-apply routing",
     await check("flow 2 (undo after apply)", async () => {
         // Distinctive pre-apply state so the restore is unambiguous.
         const parked = await post("routing", { roles: { plan: { model: "custom/strong", effort: "high" } } });
@@ -179,7 +186,7 @@ report(
 
 // ---- flow 3: catalog down degrades without crashing --------------------------
 report(
-    "3/5 catalog down: sanitized 500 + server alive; empty catalog keeps pins verbatim (no crash, no healing)",
+    "3/12 catalog down: sanitized 500 + server alive; empty catalog keeps pins verbatim (no crash, no healing)",
     await check("flow 3 (catalog down)", async () => {
         // Part A: a throwaway server whose fetchCatalog throws. The client gets
         // ONLY the generic sanitized error (#108), no path/token leak, and the
@@ -232,7 +239,7 @@ report(
 
 // ---- flow 4: concurrent applies serialize under the lock ---------------------
 report(
-    "4/5 concurrent /routers/apply + apply racing POST /routing: all 200, every pin lands (no lost update)",
+    "4/12 concurrent /routers/apply + apply racing POST /routing: all 200, every pin lands (no lost update)",
     await check("flow 4 (apply under lock)", async () => {
         // Two routers patching DISJOINT roles (plan vs execute): concurrent
         // applies of the same role are last-writer-wins by design, so disjoint
@@ -292,7 +299,7 @@ report(
 
 // ---- flow 5: profile import fails mid-write and rolls both stores back ------
 report(
-    "5/5 /routers/import failing on the SECOND router write restores routing.json and routers exactly (in-lock rollback)",
+    "5/12 /routers/import failing on the SECOND router write restores routing.json and routers exactly (in-lock rollback)",
     await check("flow 5 (import rollback)", async () => {
         // Issue #689 (covers #663/#687 end-to-end): inject a deterministic
         // failure on the SECOND router file's rename via the double-gated
@@ -387,13 +394,260 @@ report(
     })
 );
 
+// ---- flow 6: malformed JSON payload on /routers/import-router (#748) ---------
+report(
+    "6/12 /routers/import-router with a malformed JSON body -> curated 400 invalid-json-body, nothing written",
+    await check("flow 6 (invalid JSON payload)", async () => {
+        const before = (await get("routers")).json.revision;
+        // Raw non-JSON body over the wire: readBody's JSON.parse failure is a
+        // curated ClientError, so the client gets the stable code — never a 500.
+        const res = await fetch(`${entry.url}routers/import-router`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+            body: '{"format": "copilot-model-router-router-profile", "version": ',
+        });
+        const text = await res.text();
+        assert.equal(res.status, 400, `malformed JSON -> 400, got ${res.status}: ${text}`);
+        const body = JSON.parse(text);
+        assert.deepEqual(Object.keys(body).sort(), ["code", "error"], "the 400 body carries only the wire text and its code");
+        assert.equal(typeof body.error, "string", "the 400 carries a wire message");
+        assert.equal(body.code, "invalid-json-body");
+        assert.equal(res.headers.get("cache-control"), "no-store", "the 400 is no-store");
+        assertNoPathLeak(text, "the malformed-JSON 400 body");
+        assert.equal((await get("routers")).json.revision, before, "the refused import wrote nothing");
+    })
+);
+
+// ---- flow 7: oversized body on /routers/import-router (#748) ------------------
+report(
+    "7/12 /routers/import-router over MAX_BODY_BYTES is rejected without any partial write",
+    await check("flow 7 (oversized body)", async () => {
+        const before = await get("routers");
+        // The server destroys the socket mid-upload, so the client either sees
+        // a connection failure or (if the 400 wins the race) the body-too-large
+        // reply — same contract as http-body-limit.test.mjs over the wire.
+        const padded = JSON.stringify({
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: { version: 1, name: "e2e748-oversized", switching: "manual", routes: [{ name: "lane", models: ["custom/plan"] }] },
+            padding: "x".repeat(MAX_BODY_BYTES + 4096),
+        });
+        let status = null;
+        let text = null;
+        try {
+            const res = await fetch(`${entry.url}routers/import-router`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Router-Token": entry.token },
+                body: padded,
+            });
+            status = res.status;
+            text = await res.text();
+        } catch {
+            // fetch failed: the socket was destroyed before the reply landed.
+        }
+        assert.notEqual(status, 200, "an oversized body must never be accepted");
+        if (status !== null) {
+            assert.equal(status, 400, `oversized body -> 400, got ${status}: ${text}`);
+            const body = JSON.parse(text);
+            assert.deepEqual(Object.keys(body).sort(), ["code", "error"], "the 400 body carries only the wire text and its code");
+            assert.equal(body.error, "request body too large");
+            assert.equal(body.code, "body-too-large");
+            assertNoPathLeak(text, "the oversized-body 400");
+        }
+        const after = await get("routers");
+        assert.equal(after.json.revision, before.json.revision, "the rejected upload did not move the routers revision");
+        assert.deepEqual(
+            after.json.routers.map((r) => r.name),
+            before.json.routers.map((r) => r.name),
+            "no partial router landed from the rejected upload"
+        );
+    })
+);
+
+// ---- flow 8: POST token guard on /routers/import-router (#748) ----------------
+report(
+    "8/12 /routers/import-router without or with a wrong token -> 403 guard shape, nothing written",
+    await check("flow 8 (token guard)", async () => {
+        const before = (await get("routers")).json.revision;
+        const profile = {
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: { version: 1, name: "e2e748-notoken", switching: "manual", routes: [{ name: "lane", models: ["custom/plan"] }] },
+        };
+        const attempts = [
+            ["no token header", { "Content-Type": "application/json" }],
+            ["wrong token header", { "Content-Type": "application/json", "X-Router-Token": "e2e748-wrong-token" }],
+        ];
+        for (const [label, headers] of attempts) {
+            const res = await fetch(`${entry.url}routers/import-router`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(profile),
+            });
+            const text = await res.text();
+            assert.equal(res.status, 403, `${label}: guard -> 403, got ${res.status}: ${text}`);
+            const body = JSON.parse(text);
+            assert.deepEqual(Object.keys(body), ["error"], `${label}: the 403 body carries only the guard text`);
+            assert.equal(body.error, "missing or invalid X-Router-Token", `${label}: fixed neutral guard text`);
+            assertNoPathLeak(text, `the ${label} 403 body`);
+        }
+        assert.equal((await get("routers")).json.revision, before, "the refused posts wrote nothing");
+    })
+);
+
+// ---- flow 9: duplicate router name on import (#748) ---------------------------
+report(
+    "9/12 importing a router whose name already exists overwrites in place (unique name, undo restores)",
+    await check("flow 9 (duplicate name import)", async () => {
+        // The import contract for a colliding name is an idempotent in-place
+        // overwrite (saveRouter writes <name>.json), never a duplicate file or
+        // a 5xx: the store keeps exactly one router with that name and one
+        // undo step reverts the import.
+        const original = {
+            version: 1,
+            name: "e2e748-dup",
+            switching: "manual",
+            routes: [{ name: "lane", models: ["custom/plan"] }],
+        };
+        const seeded = await post("routers/save", original);
+        assert.equal(seeded.res.status, 200, `seed save: ${seeded.text}`);
+        const countBefore = (await get("routers")).json.routers.length;
+
+        const imported = await post("routers/import-router", {
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: {
+                version: 1,
+                name: "e2e748-dup",
+                switching: "manual",
+                routes: [{ name: "lane", models: ["custom/flash"] }],
+            },
+        });
+        assert.equal(imported.res.status, 200, `duplicate-name import: ${imported.text}`);
+        assert.equal(imported.json.router.name, "e2e748-dup", "the import answers with the landed router");
+        const list = (await get("routers")).json.routers;
+        const dupes = list.filter((r) => r.name === "e2e748-dup");
+        assert.equal(dupes.length, 1, "the name stays unique — import is an in-place overwrite");
+        assert.equal(list.length, countBefore, "the router count did not grow");
+        assert.deepEqual(dupes[0].routes[0].models, ["custom/flash"], "the new pins replaced the old ones");
+        assertNoPathLeak(imported.text, "the duplicate-name import 200 body");
+
+        // One undo step reverts the whole import back to the seeded document.
+        const undone = await post("routers/undo", {});
+        assert.equal(undone.res.status, 200, `undo: ${undone.text}`);
+        const restored = (await get("routers")).json.routers.find((r) => r.name === "e2e748-dup");
+        assert.ok(restored, "the router still exists after the undo");
+        assert.deepEqual(restored.routes[0].models, ["custom/plan"], "undo brought back the pre-import pins");
+    })
+);
+
+// ---- flow 10: unknown router name on the profile/apply paths (#748) -----------
+report(
+    "10/12 unknown router name on export-router / delete / apply -> curated 400 router-not-found",
+    await check("flow 10 (unknown router name)", async () => {
+        // Export of a router that does not exist is a curated 400 with the
+        // stable code — never a 500 and never a path echo.
+        const missing = await get("routers/export-router?name=e2e748-absent");
+        assert.equal(missing.res.status, 400, `export unknown -> 400, got ${missing.res.status}: ${missing.text}`);
+        assert.equal(missing.json.code, "router-not-found");
+        assertNoPathLeak(missing.text, "the export-router 400 body");
+
+        // Deleting an unknown router: same curated shape, nothing removed.
+        const deleted = await post("routers/delete", { name: "e2e748-absent" });
+        assert.equal(deleted.res.status, 400, `delete unknown -> 400, got ${deleted.res.status}: ${deleted.text}`);
+        assert.equal(deleted.json.code, "router-not-found");
+        assertNoPathLeak(deleted.text, "the delete 400 body");
+
+        // Applying an unknown router: curated 400, routing.json untouched.
+        const routingBefore = await get("routing");
+        const applied = await post("routers/apply", { name: "e2e748-absent" });
+        assert.equal(applied.res.status, 400, `apply unknown -> 400, got ${applied.res.status}: ${applied.text}`);
+        assert.equal(applied.json.code, "router-not-found");
+        assertNoPathLeak(applied.text, "the apply 400 body");
+        const routingAfter = await get("routing");
+        assert.equal(routingAfter.json.revision, routingBefore.json.revision, "the refused apply wrote nothing");
+    })
+);
+
+// ---- flow 11: bad pins / malformed doc on /routers/import-router (#748) -------
+report(
+    "11/12 /routers/import-router: unresolvable pin -> 400 pins-unconfirmed; malformed doc -> 400 invalid-router-doc",
+    await check("flow 11 (import validation)", async () => {
+        const before = (await get("routers")).json.revision;
+        // Pin validation is strict for router profiles: an id the live catalog
+        // cannot confirm is rejected with the stable code, never a silent write.
+        // The unresolvable pin must be a bare id: resolveOrNull always accepts
+        // provider-prefixed ids ("custom/x" passes regardless of the catalog,
+        // since remapping providers would change who is billed), so only a bare
+        // id with no unique basename match in the catalog fails strict validation.
+        const badPin = await post("routers/import-router", {
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: { version: 1, name: "e2e748-badpin", switching: "manual", routes: [{ name: "lane", models: ["no-such-model-748"] }] },
+        });
+        assert.equal(badPin.res.status, 400, `bad pin -> 400, got ${badPin.res.status}: ${badPin.text}`);
+        assert.equal(badPin.json.code, "pins-unconfirmed");
+        assert.equal(typeof badPin.json.error, "string", "the 400 carries a wire message");
+        assertNoPathLeak(badPin.text, "the pins-unconfirmed 400 body");
+
+        // A document with no routes fails the router-doc validation.
+        const noRoutes = await post("routers/import-router", {
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: { version: 1, name: "e2e748-noroutes", switching: "manual", routes: [] },
+        });
+        assert.equal(noRoutes.res.status, 400, `malformed doc -> 400, got ${noRoutes.res.status}: ${noRoutes.text}`);
+        assert.equal(noRoutes.json.code, "invalid-router-doc");
+        assertNoPathLeak(noRoutes.text, "the invalid-router-doc 400 body");
+
+        assert.equal((await get("routers")).json.revision, before, "the refused imports wrote nothing");
+        const alive = await get("routing");
+        assert.equal(alive.res.status, 200, "the server keeps serving after the refused imports");
+    })
+);
+
+// ---- flow 12: 412 conflict shape on /routers/import-router (#748) -------------
+report(
+    "12/12 /routers/import-router with a stale baseRevision -> 412 conflict shape; fresh revision lands",
+    await check("flow 12 (import 412)", async () => {
+        const rev0 = (await get("routers")).json.revision;
+        const profile = {
+            format: "copilot-model-router-router-profile",
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            router: { version: 1, name: "e2e748-conflict", switching: "manual", routes: [{ name: "lane", models: ["custom/plan"] }] },
+        };
+
+        // Stale routers revision -> 412 with the full conflict shape.
+        const stale = await post("routers/import-router", { ...profile, baseRevision: `${rev0}deadbeef` });
+        assert.equal(stale.res.status, 412, `stale import -> 412, got ${stale.res.status}: ${stale.text}`);
+        assert.equal(stale.json.error, REVISION_CONFLICT_ERROR, "the fixed neutral conflict text");
+        assert.equal(stale.json.code, "revision-conflict");
+        assert.equal(stale.json.conflict, true, "the 412 body flags the conflict");
+        assert.equal(stale.json.revision, rev0, "the 412 carries the current routers revision");
+        assert.ok(Array.isArray(stale.json.routers), "the 412 carries the routers snapshot");
+        assertNoPathLeak(stale.text, "the import 412 body");
+        assert.ok(!(await get("routers")).json.routers.some((r) => r.name === "e2e748-conflict"), "the refused import wrote nothing");
+
+        // The same profile with the fresh revision lands through saveRouter.
+        const fresh = await post("routers/import-router", { ...profile, baseRevision: rev0 });
+        assert.equal(fresh.res.status, 200, `fresh import: ${fresh.text}`);
+        assert.equal(fresh.json.router.name, "e2e748-conflict", "the fresh import landed the router");
+    })
+);
+
 // ---- teardown -----------------------------------------------------------------
 clearTimeout(budgetTimer);
 await closeServer(entry);
 const cleanedUp = await removeTempDir(home);
 if (!cleanedUp && existsSync(home)) console.warn(`e2e:errors: warning: temp home still present after cleanup: ${home}`);
 
-const total = 5;
+const total = 12;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e:errors: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);
