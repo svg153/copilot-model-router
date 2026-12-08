@@ -8,7 +8,7 @@
 // so the test never needs the Copilot SDK.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
@@ -190,6 +190,73 @@ test("GET /vendor rejects traversal and reports unbundled files as 404", async (
     assert.equal(missing.statusCode, 404);
     assert.equal(missing.json.error, "nope.js is not bundled");
     assert.equal(missing.json.code, "vendor-not-bundled");
+});
+
+// Issue #770: the /vendor/ handler must read each bundle from disk once and
+// serve subsequent requests from the in-memory cache (the files are
+// immutable, so the cache lifetime is one server process).
+test("GET /vendor caches bundles in memory: single disk read, hit, miss, invalidation", async () => {
+    const bundleName = "cache-bundle-770.js";
+    const bundlePath = join(artifacts, bundleName);
+    const original = "export const marker = 770;\n";
+    await writeFile(bundlePath, original);
+
+    const { ctx } = baseCtx();
+    // One handler instance is the cache scope — production builds exactly one
+    // per server, so requests share its cache.
+    const handler = createRequestHandler(ctx);
+    const serve = async (reqOpts) => {
+        const req = new MockReq(reqOpts);
+        const res = new MockRes();
+        await handler(req, res);
+        return res;
+    };
+
+    // First serve: cache miss — disk read plus the immutable-asset headers.
+    const first = await serve({ url: `/vendor/${bundleName}` });
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.headers["Content-Type"], "text/javascript; charset=utf-8");
+    assert.equal(first.headers["Cache-Control"], "public, max-age=86400");
+    assert.match(first.headers.ETag, /^W\/"[0-9a-f]{32}"$/);
+    assert.equal(first.body, original);
+
+    // Cache hit: replace the file on disk, but the cache must keep serving the
+    // original bytes — proof the second serve never re-read the disk.
+    await writeFile(bundlePath, "export const marker = 999;\n");
+    const hit = await serve({ url: `/vendor/${bundleName}` });
+    assert.equal(hit.statusCode, 200);
+    assert.equal(hit.body, original);
+    assert.equal(hit.headers.ETag, first.headers.ETag);
+
+    // Conditional GET: the cached ETag revalidates as a bodyless 304.
+    const revalidated = await serve({
+        url: `/vendor/${bundleName}`,
+        headers: { "if-none-match": first.headers.ETag },
+    });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(revalidated.body, "");
+
+    // Cache miss: another basename must not reuse a cached entry.
+    const other = await serve({ url: "/vendor/absent-770.js" });
+    assert.equal(other.statusCode, 404);
+    assert.equal(other.json.code, "vendor-not-bundled");
+
+    // Misses are never cached: a bundle that appears later starts serving.
+    await writeFile(join(artifacts, "absent-770.js"), "export const late = true;\n");
+    const appeared = await serve({ url: "/vendor/absent-770.js" });
+    assert.equal(appeared.statusCode, 200);
+    assert.equal(appeared.body, "export const late = true;\n");
+
+    // Invalidation boundary: a fresh handler instance starts cold, so it picks
+    // up the on-disk change (an extension update arrives with a restart).
+    const freshReq = new MockReq({ url: `/vendor/${bundleName}` });
+    const freshRes = new MockRes();
+    await createRequestHandler(ctx)(freshReq, freshRes);
+    assert.equal(freshRes.statusCode, 200);
+    assert.equal(freshRes.body, "export const marker = 999;\n");
+
+    await unlink(bundlePath);
+    await unlink(join(artifacts, "absent-770.js"));
 });
 
 test("GET /events delegates to the SSE stream and opens it for a valid token", async () => {

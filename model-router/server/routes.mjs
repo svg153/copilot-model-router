@@ -5,6 +5,7 @@
 // injected dependencies through a context object built by the entry point, so
 // the same handler can be exercised in tests without the Copilot SDK runtime.
 
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -50,6 +51,21 @@ import {
 import { connect } from "./sse.mjs";
 
 /**
+ * Issue #770: RFC 9110 §8.8.3.2 If-None-Match match for the /vendor/ route.
+ * Accepts the `*` wildcard and compares entity tags ignoring the weak
+ * (`W/`) validator flag, which is exactly the comparison a cache revalidation
+ * needs. Only reached with an already-cached etag, so the inputs are ours.
+ */
+function etagMatches(ifNoneMatch, etag) {
+    const bare = etag.startsWith("W/") ? etag.slice(2) : etag;
+    return ifNoneMatch.split(",").some((candidate) => {
+        const token = candidate.trim();
+        if (token === "*") return true;
+        return (token.startsWith("W/") ? token.slice(2) : token) === bare;
+    });
+}
+
+/**
  * Builds the per-request handler.
  *
  * ctx: {
@@ -93,6 +109,18 @@ export function createRequestHandler(ctx) {
         rateLimitPerMin,
     } = ctx;
     const postRateLimiter = rateLimiter ?? createRateLimiter({ limitPerMinute: rateLimitPerMin });
+
+    // Issue #770: in-memory cache for /vendor/ bundles (basename → { body,
+    // etag }). The bundled third-party assets are immutable — the same
+    // premise as their public, max-age=86400 header and the #107 no-store
+    // exception — and vendorDir ships with the installed extension, so a
+    // bundle change arrives only via extension update/reinstall, which
+    // restarts this process. The cache lifetime is therefore exactly one
+    // server process: entries are populated on first serve and never
+    // revalidated against disk. Scope is this handler instance, so every
+    // createRequestHandler (production server, test fixture) starts cold.
+    // Failed reads are never cached, so a later bundle drop still serves.
+    const vendorCache = new Map();
 
     return async function handle(req, res) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -481,14 +509,38 @@ export function createRequestHandler(ctx) {
                 return;
             }
             try {
-                const source = await readFile(join(vendorDir, name));
+                // Issue #770: serve from the in-memory cache after the first
+                // disk read instead of re-reading a 300+ KB bundle per request.
+                let cached = vendorCache.get(name);
+                if (!cached) {
+                    const source = await readFile(join(vendorDir, name));
+                    cached = {
+                        body: source,
+                        etag: `W/"${createHash("sha256").update(source).digest("hex").slice(0, 32)}"`,
+                    };
+                    vendorCache.set(name, cached);
+                }
+                // Issue #770: conditional GET on the immutable bundle — a
+                // cached client revalidates with a bodyless 304 instead of
+                // re-downloading the full asset. Weak-tag comparison per
+                // RFC 9110 §8.8.3.2.
+                const ifNoneMatch = req.headers["if-none-match"];
+                if (ifNoneMatch && etagMatches(ifNoneMatch, cached.etag)) {
+                    res.writeHead(304, {
+                        ETag: cached.etag,
+                        "Cache-Control": "public, max-age=86400",
+                    });
+                    res.end();
+                    return;
+                }
                 // Deliberate exception to the no-store rule (issue #107):
                 // immutable third-party bundle, contains no routing data.
                 res.writeHead(200, {
                     "Content-Type": "text/javascript; charset=utf-8",
                     "Cache-Control": "public, max-age=86400",
+                    ETag: cached.etag,
                 });
-                res.end(source);
+                res.end(cached.body);
             } catch {
                 sendJson(res, 404, { error: `${name} is not bundled`, code: "vendor-not-bundled" });
             }
