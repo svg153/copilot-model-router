@@ -85,3 +85,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - fix(server): single-flight key includes refresh flag (#662) ([#674](https://github.com/svg153/copilot-model-router/pull/674))
 - fix(server): align pin validation with unfiltered catalog under kill-switch ([#681](https://github.com/svg153/copilot-model-router/pull/681))
 - test(e2e): dedicated error-path suite (412, undo, catalog outage, apply under lock) ([#679](https://github.com/svg153/copilot-model-router/pull/679))
+
+
+
