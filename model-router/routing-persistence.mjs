@@ -224,13 +224,17 @@ export function resetInvalidPinWarnings() {
 }
 
 /**
+ * @param {import("./routing/types.mjs").CatalogProvider[]} [catalog] - a catalog
+ *   resolved by the caller (issue #710). Resolving it here means the routing
+ *   lock's critical section can block on the extension's catalog loader (real
+ *   I/O); callers that hold withRoutingLock should pre-resolve and pass it in.
  * @returns {Promise<import("./routing/types.mjs").RoutingConfig>} the healed routing document.
  */
-export async function loadRouting() {
+export async function loadRouting(catalog) {
     // Healing happens in memory only: the read path never writes the file, so a
     // pre-existing routing.json with bare ids works again without being touched.
-    const catalog = await detectedCatalog();
-    const models = modelsFromCatalog(catalog);
+    const cat = catalog !== undefined ? catalog : await detectedCatalog();
+    const models = modelsFromCatalog(cat);
     const heal = (routing) => {
         const healed = normalizeRoutingModels(routing, models);
         // Issue #388: after healing, any pin the catalog still cannot confirm
@@ -254,7 +258,7 @@ export async function loadRouting() {
             const recovered = await loadBackupRouting();
             if (recovered) return heal(recovered);
         }
-        return heal(mergeRouting(defaultRoutingFor(catalog), null));
+        return heal(mergeRouting(defaultRoutingFor(cat), null));
     }
     try {
         return heal(mergeRouting(DEFAULT_ROUTING, parseRouting(raw), { replaceAgentEntries: true }));
@@ -262,17 +266,23 @@ export async function loadRouting() {
         // Corrupt on disk: prefer the last known-good config over generated defaults.
         const recovered = await loadBackupRouting();
         if (recovered) return heal(recovered);
-        return heal(mergeRouting(defaultRoutingFor(catalog), null));
+        return heal(mergeRouting(defaultRoutingFor(cat), null));
     }
 }
 
-export async function saveRouting(patch) {
-    const models = modelsFromCatalog(await detectedCatalog());
+/**
+ * @param {object} patch - the routing patch to merge on top of the current state.
+ * @param {import("./routing/types.mjs").CatalogProvider[]} [catalog] - a catalog
+ *   resolved by the caller outside the routing lock (issue #710); see loadRouting.
+ */
+export async function saveRouting(patch, catalog) {
+    const cat = catalog !== undefined ? catalog : await detectedCatalog();
+    const models = modelsFromCatalog(cat);
     // Issue #388: only the incoming patch is validated, so invalid new pins are
     // rejected with a clear error while pre-existing invalid pins on disk keep
     // loading (warned) instead of blocking every unrelated save.
     assertValidModelPins(patch, models);
-    const merged = mergeRouting(await loadRouting(), patch);
+    const merged = mergeRouting(await loadRouting(cat), patch);
     const next = normalizeRoutingModels(merged, models);
     const json = `${JSON.stringify(next, null, 2)}\n`;
     await backupRouting(json);
@@ -281,9 +291,13 @@ export async function saveRouting(patch) {
     return next;
 }
 
-export async function resetRouting() {
-    const catalog = await detectedCatalog();
-    const defaults = normalizeRoutingModels(defaultRoutingFor(catalog), modelsFromCatalog(catalog));
+/**
+ * @param {import("./routing/types.mjs").CatalogProvider[]} [catalog] - a catalog
+ *   resolved by the caller outside the routing lock (issue #710); see loadRouting.
+ */
+export async function resetRouting(catalog) {
+    const cat = catalog !== undefined ? catalog : await detectedCatalog();
+    const defaults = normalizeRoutingModels(defaultRoutingFor(cat), modelsFromCatalog(cat));
     const json = `${JSON.stringify(defaults, null, 2)}\n`;
     await backupRouting(json);
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
@@ -297,10 +311,13 @@ export async function resetRouting() {
  * verbatim rather than being merged field-by-field into the current state.
  *
  * @param {import("./routing/types.mjs").RoutingConfig} document - the full routing config to write.
+ * @param {import("./routing/types.mjs").CatalogProvider[]} [catalog] - a catalog
+ *   resolved by the caller outside the routing lock (issue #710); see loadRouting.
  * @returns {Promise<import("./routing/types.mjs").RoutingConfig>} the written document (merged with null = identity).
  */
-export async function writeRoutingDocument(document) {
-    const models = modelsFromCatalog(await detectedCatalog());
+export async function writeRoutingDocument(document, catalog) {
+    const cat = catalog !== undefined ? catalog : await detectedCatalog();
+    const models = modelsFromCatalog(cat);
     const normalized = normalizeRoutingModels(document, models);
     const json = `${JSON.stringify(normalized, null, 2)}\n`;
     await backupRouting(json);
@@ -342,8 +359,12 @@ export async function routingRevision() {
  * to undo. That no-op now raises a ClientError (surfaced as 400) instead of
  * silently returning 200 with an unchanged document, aligning undoRouting with
  * undoRouters and the repo's ClientError policy (#118/#124).
+ *
+ * @param {import("./routing/types.mjs").CatalogProvider[]} [catalog] - a catalog
+ *   resolved by the caller outside the routing lock (issue #710); it only feeds
+ *   the final healing read — the swap itself is catalog-independent.
  */
-export async function undoRouting() {
+export async function undoRouting(catalog) {
     let prevRaw;
     try {
         prevRaw = await readFile(ROUTING_BAK_FILE, "utf8");
@@ -371,7 +392,7 @@ export async function undoRouting() {
     // of a truncated file that would corrupt the next undo's restore.
     if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});
     else await writeAtomic(ROUTING_BAK_FILE, curRaw);
-    return loadRouting();
+    return loadRouting(catalog);
 }
 
 // The availability-table diagnostics live in routing-diagnostics.mjs; the

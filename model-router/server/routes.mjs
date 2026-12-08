@@ -30,6 +30,10 @@ import {
     applyProviderKillSwitch,
     isSafeRouterName,
 } from "../routing.mjs";
+// Issue #710: resolve the catalog OUTSIDE the routing lock's critical section
+// so a slow extension catalog loader can never block concurrent writers. Same
+// module instance profiles.mjs uses, so setDefaultCatalogLoader state is shared.
+import { detectedCatalog } from "../routing/defaults.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import { exportRoutingProfile, importRoutingProfile } from "./profiles.mjs";
 import {
@@ -216,7 +220,13 @@ export function createRequestHandler(ctx) {
                     // unchanged — it applies the patch and never answers 412 for
                     // conflicts; a lock timeout surfaces as the curated ClientError
                     // 400 like every other writer.
-                    const routing = await withRoutingLock(() => saveRouting(patch));
+                    // Issue #710: the catalog is resolved BEFORE the lock is
+                    // acquired — it feeds saveRouting's pin validation and the
+                    // healed read inside the critical section, and resolving it
+                    // there would hold the cross-process lock on the extension's
+                    // catalog loader (real I/O). Lock order is unchanged.
+                    const saveCatalog = await detectedCatalog();
+                    const routing = await withRoutingLock(() => saveRouting(patch, saveCatalog));
                     const revision = await routingRevision();
                     // Issue #120: routing.json already changed, so a subagent-settings
                     // or broadcast failure degrades to a 200 carrying the new revision.
@@ -301,6 +311,13 @@ export function createRequestHandler(ctx) {
                 // HTTP contract (412 body, no-store headers) is unchanged.
                 let replied = false;
                 let routing;
+                // Issue #710: resolve the catalog once, outside the critical
+                // section, and hand it to every routing call under the lock.
+                // The catalog only feeds pin validation and healing normalisation;
+                // a stale snapshot cannot corrupt the write, and the previous
+                // behaviour (resolve inside the lock) blocked concurrent writers
+                // on the extension's catalog loader.
+                const catalog = await detectedCatalog();
                 await withRoutingLock(async () => {
                     const baseRevision = typeof body?.baseRevision === "string" ? body.baseRevision : "";
                     if (baseRevision) {
@@ -317,7 +334,7 @@ export function createRequestHandler(ctx) {
                                 error: "Another write saved changes before you; reload and retry.",
                                 code: "revision-conflict",
                                 conflict: true,
-                                routing: await loadRouting(),
+                                routing: await loadRouting(catalog),
                                 revision: current,
                             });
                             replied = true;
@@ -325,12 +342,12 @@ export function createRequestHandler(ctx) {
                         }
                     }
                     if (url.pathname === "/undo") {
-                        routing = await undoRouting();
+                        routing = await undoRouting(catalog);
                     } else if (url.pathname === "/reset") {
-                        routing = await resetRouting();
+                        routing = await resetRouting(catalog);
                     } else {
                         const { baseRevision: _base, ...patch } = body;
-                        routing = await saveRouting(patch);
+                        routing = await saveRouting(patch, catalog);
                     }
                 });
                 if (replied) return;

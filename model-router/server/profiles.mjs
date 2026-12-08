@@ -113,7 +113,10 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
     }
 
     // --- Pin validation against live catalog ---
-    const models = modelsFromCatalog(await detectedCatalog());
+    // Issue #710: resolve the catalog once, outside any lock, and reuse it
+    // inside the withRoutingLock critical section instead of resolving again there.
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
     assertValidModelPins(profile.routing, models);
 
     // --- Router document validation ---
@@ -146,11 +149,11 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
                 );
                 error.status = 412;
                 error.revision = current;
-                error.routing = await loadRouting();
+                error.routing = await loadRouting(catalog);
                 throw error;
             }
         }
-        routingResult = await writeRoutingDocument(profile.routing);
+        routingResult = await writeRoutingDocument(profile.routing, catalog);
 
         // --- Write routers under routers lock with a single undo snapshot ---
         // Issue #663: payloads are serialized and integrity-checked BEFORE any
