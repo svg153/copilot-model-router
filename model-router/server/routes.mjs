@@ -39,6 +39,8 @@ import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 // Issue #772: pure dry-run of POST /routers/apply (no I/O, nothing persisted).
 import { buildApplyPreview } from "./apply-preview.mjs";
 import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, importRouterProfile, exportBulkRouterProfiles, importBulkRouterProfiles } from "./profiles.mjs";
+// Issue #786: append-only routing-change history + in-memory per-router metrics.
+import { createRoutingHistory } from "../persistence/history.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REVISION_CONFLICT_ERROR,
@@ -83,6 +85,8 @@ function etagMatches(ifNoneMatch, etag) {
  *   rateLimiter      — optional #751 prebuilt limiter (tests inject their own
  *                      clock); otherwise one is built from `rateLimitPerMin`
  *   rateLimitPerMin  — #751 sliding-window budget for token-guarded POSTs
+ *   routingHistory   — #786 append-only history/metrics tracker (defaults to a
+ *                     private createRoutingHistory() when not injected)
  * }
  */
 export function createRequestHandler(ctx) {
@@ -113,7 +117,13 @@ export function createRequestHandler(ctx) {
         // the resolved per-minute budget.
         rateLimiter,
         rateLimitPerMin,
+        // Issue #786: the routing history/metrics tracker. server.mjs wires the
+        // production instance; tests can inject their own to assert the
+        // recording contract. The default keeps a private instance so an
+        // unwired ctx still works.
+        routingHistory: routingHistoryArg,
     } = ctx;
+    const routingHistory = routingHistoryArg ?? createRoutingHistory();
     const postRateLimiter = rateLimiter ?? createRateLimiter({ limitPerMinute: rateLimitPerMin });
 
     // Issue #770: in-memory cache for /vendor/ bundles (basename → { body,
@@ -248,6 +258,9 @@ export function createRequestHandler(ctx) {
         // the check above; save/delete/undo carry the same optimistic
         // concurrency as routing.json, via routersRevision.
         if (req.method === "POST" && url.pathname.startsWith("/routers/")) {
+            // Issue #786: the router an apply resolved to, so the catch below can
+            // count an applyFail against the right bucket. "" until resolved.
+            let appliedRouterName = "";
             try {
                 const body = await readBody(req);
                 let result;
@@ -308,6 +321,9 @@ export function createRequestHandler(ctx) {
                         );
                         return;
                     }
+                    // Issue #786: from here on any throw counts as an applyFail
+                    // against this router (the not-found 400 above returns first).
+                    appliedRouterName = router.name;
                     const catalog = applyProviderKillSwitch(await fetchCatalog({ refresh: true }));
                     // applyRouterPatch also accepts a bare provider array (legacy
                     // loader shape); the JSDoc union keeps tsc happy either way.
@@ -350,8 +366,43 @@ export function createRequestHandler(ctx) {
                 if (url.pathname !== "/routers/apply" && url.pathname !== "/routers/import") {
                     await broadcastRoutersDepth(result?.undos);
                 }
+                // Issue #786: the write landed — append it to the routing history
+                // (append-only, rotated) and record the per-router metrics. Only
+                // successful mutations reach here; failures are counted in the
+                // catch below (applyFail) and never appended to the history.
+                if (url.pathname === "/routers/save") {
+                    routingHistory.append({ event: "router-save", router: typeof body?.name === "string" ? body.name : "" });
+                } else if (url.pathname === "/routers/delete") {
+                    routingHistory.append({ event: "router-delete", router: typeof body?.name === "string" ? body.name : "" });
+                } else if (url.pathname === "/routers/undo") {
+                    routingHistory.append({ event: "router-undo" });
+                    // Undo restores the whole folder: totals-only counter.
+                    routingHistory.record("undoOk");
+                } else if (url.pathname === "/routers/import") {
+                    routingHistory.append({ event: "router-import" });
+                    for (const imported of result?.routers ?? []) {
+                        routingHistory.record("importOk", imported?.name ?? "");
+                    }
+                } else if (url.pathname === "/routers/import-router") {
+                    routingHistory.append({ event: "router-import-router" });
+                    routingHistory.record("importOk", result?.router?.name ?? "");
+                } else if (url.pathname === "/routers/import-bulk") {
+                    routingHistory.append({ event: "router-import-bulk" });
+                    for (const item of result?.results ?? []) {
+                        routingHistory.record("importOk", item?.name ?? "");
+                    }
+                } else if (url.pathname === "/routers/apply") {
+                    routingHistory.append({ event: "router-apply", router: appliedRouterName });
+                    routingHistory.record("applyOk", appliedRouterName);
+                }
                 sendJson(res, 200, result);
             } catch (error) {
+                // Issue #786: an apply that threw after resolving its router is an
+                // applyFail for that router; nothing is appended to the history
+                // because routing.json never changed.
+                if (url.pathname === "/routers/apply" && appliedRouterName) {
+                    routingHistory.record("applyFail", appliedRouterName);
+                }
                 if (error && typeof error === "object" && error.status === 412) {
                     // Issue #682: ship the stable code too, same as the #666 400
                     // bodies, so the canvas maps "revision-conflict" to localized text.
@@ -437,6 +488,21 @@ export function createRequestHandler(ctx) {
                 revision: await routersRevision(),
                 undos: await routersUndoDepth(),
             });
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers/metrics") {
+            // Issue #786: read-only snapshot of the append-only routing history
+            // and the in-memory per-router metrics. Unlike the other token-free
+            // GETs (/routing, /routers, …) this one is token-guarded per spec:
+            // a missing/invalid X-Router-Token is a 401 (the POST guard above
+            // only covers POSTs), and the snapshot leaves no cacheable trace
+            // (sendJson adds no-store like every dynamic reply).
+            if (!tokenMatches(req.headers["x-router-token"], entry.token)) {
+                sendJson(res, 401, { error: "missing or invalid X-Router-Token", code: "invalid-router-token" });
+                return;
+            }
+            sendJson(res, 200, routingHistory.snapshot());
             return;
         }
 
@@ -563,6 +629,13 @@ export function createRequestHandler(ctx) {
                     if (warningCode) payload.warningCode = warningCode;
                 }
                 sendJson(res, 200, payload);
+                // Issue #786: routing.json changed — append the mutation to the
+                // append-only history (metrics stay routers-scoped, per spec).
+                routingHistory.append({
+                    event: url.pathname === "/undo" ? "routing-undo"
+                        : url.pathname === "/reset" ? "routing-reset"
+                        : "routing-save",
+                });
             } catch (error) {
                 // Issue #108: only curated ClientError messages reach the client.
                                 // Issue #666: ship the stable code too so the canvas can localize.

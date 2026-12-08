@@ -178,6 +178,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/catalog` | `200 { catalog, diagnostics }` | `500` generic |
 | GET | `/data` | `200` benchmarks | `500` generic |
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
+| GET | `/routers/metrics` | `200 { history, metrics }` — append-only routing-change history + in-memory per-router metrics, read-only (issue #786) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |
@@ -320,6 +321,21 @@ conflict to the user (since issue #703 the canvas localizes both flows via the
 `revision-conflict` code: "Conflict: another window saved first." /
 "Conflicto: otra ventana guardó antes.").
 
+Routing-change history and per-router metrics (issue #786):
+`persistence/history.mjs` (`createRoutingHistory`) keeps an append-only,
+in-memory log of every *successful* routing change — router save/delete/undo,
+routing-profile and single/bulk imports, apply, and routing save/reset/undo —
+with bounded rotation: once the log exceeds `ROUTING_HISTORY_MAX` entries
+(default 50) the oldest are dropped. Failed mutations are counted as metrics but
+never appended. Alongside the log it counts in-memory metrics: `applyOk`,
+`applyFail` and `importOk` per router plus `totals`, where `undoOk` lives only in
+totals because undo has no router identity. `GET /routers/metrics` exposes the
+`snapshot()` read-only as `{ history, metrics }` and deliberately requires
+`X-Router-Token` — an exception to the token-free GET convention — answering
+`401 { error: "missing or invalid X-Router-Token", code:
+"invalid-router-token" }` without it. The reply carries `Cache-Control: no-store`
+like every dynamic response.
+
 Cuando un POST lleva `baseRevision` — la huella de contenido de `routing.json` /
 routers (primeros 16 caracteres hex del sha256 del contenido del fichero) que el
 canvas obtuvo en su último GET — el servidor la revalida antes de escribir; si no
@@ -426,5 +442,21 @@ como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar
 el conflicto al usuario (desde el issue #703 el canvas traduce ambos flujos vía
 el código `revision-conflict`: «Conflicto: otra ventana guardó antes.» /
 "Conflict: another window saved first.").
+
+Historial de cambios de routing y métricas por router (issue #786):
+`persistence/history.mjs` (`createRoutingHistory`) mantiene un registro
+append-only en memoria de cada cambio de routing *exitoso* — guardar/eliminar/
+deshacer routers, import de perfiles de enrutado y de routers (individual/bulk),
+aplicar y guardar/resetear/deshacer el routing — con rotación acotada: al
+superar `ROUTING_HISTORY_MAX` entradas (50 por defecto) se descartan las más
+antiguas. Los cambios fallidos cuentan como métricas pero nunca se appendean.
+Junto al registro cuenta métricas en memoria: `applyOk`, `applyFail` e
+`importOk` por router más `totals`, donde `undoOk` vive solo en totales porque
+undo no tiene identidad de router. `GET /routers/metrics` expone el `snapshot()`
+de forma read-only como `{ history, metrics }` y exige deliberadamente
+`X-Router-Token` — excepción a la convención de GETs sin token — respondiendo
+`401 { error: "missing or invalid X-Router-Token", code: "invalid-router-token" }`
+si falta. La respuesta lleva `Cache-Control: no-store` como toda respuesta
+dinámica.
 
 See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).

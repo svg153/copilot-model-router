@@ -91,6 +91,15 @@ per router) and managed from the canvas **Routers** tab.
   the conflict firing (documented limit in #182; see *Loopback server security*). The
   `baseRevision` that is sent is always the revision of `routers/`: applying a router,
   which only touches `routing.json`, does not change it.
+- **Append-only history and per-router metrics (issue #786)**: the server keeps an append-only
+  in-memory log of every successful routing change (router save/delete/undo, profile import,
+  applying a router, and routing save/reset/undo) with bounded rotation: past 50 entries
+  (`ROUTING_HISTORY_MAX`) the oldest are dropped; failed changes never enter the history.
+  Alongside the log it counts per-router metrics (`applyOk`, `applyFail`, `importOk`) plus
+  totals, where `undoOk` lives only in totals because undo has no router identity.
+  `GET /routers/metrics` exposes them read-only as `{ history, metrics }` and, unlike the rest
+  of the GETs, requires `X-Router-Token`: without a valid token it answers `401`, and the reply
+  carries `Cache-Control: no-store`.
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`

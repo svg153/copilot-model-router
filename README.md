@@ -102,6 +102,15 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   fichero. El reorder se persiste por el mismo `POST /routers/save` con `baseRevision`
   encadenada (412 como siempre), así que solo se re-graban los routers cuyo orden cambió
   y cada paso queda en la pila de *undo*. Editar un router conserva su `priority`.
+- **Historial append-only y métricas por router (issue #786)**: el servidor mantiene un
+  registro append-only en memoria de cada cambio de routing exitoso (guardar/eliminar/deshacer
+  routers, importación de perfiles, aplicar router y guardar/resetear/deshacer el routing) con
+  rotación acotada: al superar 50 entradas (`ROUTING_HISTORY_MAX`) se descartan las más antiguas;
+  los cambios fallidos nunca entran en el historial. Junto al registro cuenta métricas por router
+  (`applyOk`, `applyFail`, `importOk`) más totales, donde `undoOk` solo vive en totales porque el
+  *undo* no tiene identidad de router. `GET /routers/metrics` las expone de forma read-only como
+  `{ history, metrics }` y, a diferencia del resto de GETs, exige `X-Router-Token`: sin token
+  válido responde `401` y la respuesta lleva `Cache-Control: no-store`.
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
