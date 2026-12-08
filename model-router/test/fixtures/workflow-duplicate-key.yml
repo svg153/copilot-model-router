@@ -1,0 +1,7 @@
+# Fixture for issue #660 (gate scripts/validate-workflows.mjs): the `name:`
+# key appears twice. Strict js-yaml (uniqueKeys) must reject this file — the
+# exact regression class of #647/#656, where a duplicated key merged silently.
+# Never "fix" this file: model-router/test/validate-workflows.test.mjs depends
+# on it failing.
+name: broken-duplicate-name
+name: broken-duplicate-name-again

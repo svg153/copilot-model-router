@@ -1,0 +1,6 @@
+# Fixture for issue #660 (gate scripts/validate-workflows.mjs): invalid YAML
+# syntax — an unterminated flow mapping. The strict gate must reject it.
+# Never "fix" this file: model-router/test/validate-workflows.test.mjs depends
+# on it failing.
+name: broken-syntax
+jobs: { build: runs-on: ubuntu-latest

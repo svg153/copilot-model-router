@@ -76,6 +76,35 @@ jobs:
         # itself there), so this is where the guard actually executes.
         run: node --test model-router/test/renderer-no-innerhtml.test.mjs
 
+  workflow-yaml-gate:
+    # Issue #660: strict YAML validation gate for every workflow file.
+    # scripts/validate-workflows.mjs parses all .github/workflows/*.yml with
+    # js-yaml in strict mode (uniqueKeys) and fails on duplicate keys or
+    # invalid syntax — the regression class of #647/#656, where a broken
+    # workflow YAML merged silently and only surfaced on the next run.
+    # js-yaml is a devDependency, so this job runs `npm ci` first; the unit
+    # test matrix skips validate-workflows.test.mjs when js-yaml is absent
+    # (same convention as the lint job's renderer-no-innerhtml run).
+    # Blocking by design: no continue-on-error.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install devDependencies (js-yaml)
+        run: npm ci
+
+      - name: Strict YAML validation of workflows (#660)
+        run: npm run validate:workflows
+
+      - name: Duplicate-key / invalid-syntax regression tests (#660)
+        run: node scripts/run-tests.mjs --test model-router/test/validate-workflows.test.mjs
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:

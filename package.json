@@ -17,6 +17,7 @@
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",
+    "validate:workflows": "node scripts/validate-workflows.mjs",
     "apply:branch-protection": "node scripts/apply-branch-protection.mjs",
     "regen-golden": "node scripts/regen-golden.mjs",
     "goldens:update": "node scripts/update-goldens.mjs",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "eslint": "^10.16.0",
+    "js-yaml": "^5.5.1",
     "typescript": "^7.0.2"
   }
 }

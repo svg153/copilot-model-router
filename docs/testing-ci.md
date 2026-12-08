@@ -244,9 +244,9 @@ Los dos README se comprueban automáticamente, así que la documentación no pue
 
 ## 3. What CI runs / Qué ejecuta CI
 
-`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). A dedicated `startup-perf-gate` job runs the server startup performance gate `npm run profile:startup:gate` (issue #544, section 10 below): worst-of-3 cold boots must stay under the documented budget or the build fails. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. A dedicated `install-backup-restore` job (issue #605) runs `model-router/test/install-backup-restore.test.mjs` on windows-latest: it drives the real `install.ps1` against a throwaway `COPILOT_HOME` — never the user's real tree or the browser registration — and asserts a saved `routing.json` is restored byte-for-byte across a reinstall; the same file also runs inside the `test` matrix on ubuntu-latest, so install.ps1's platform-neutral path handling is verified on both OS. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
+`.github/workflows/test.yml` runs, in order: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, both README gates, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` and `node scripts/check-release-integrity.mjs`. The `lint` job additionally runs the dependency audit gate `npm run audit` (`npm audit --audit-level=high`, issue #542, section 9 below). A dedicated `startup-perf-gate` job runs the server startup performance gate `npm run profile:startup:gate` (issue #544, section 10 below): worst-of-3 cold boots must stay under the documented budget or the build fails. The coverage regression gate (issues #374 + #403, section 4 below) also runs, pinned to the ubuntu + Node 22 leg, and fails the build when coverage drops below the documented floors. A dedicated `coverage-node-gate` job additionally runs the same coverage script on Node 26 and, since #429, is **blocking**: a regression on that runtime fails the build. A dedicated `install-backup-restore` job (issue #605) runs `model-router/test/install-backup-restore.test.mjs` on windows-latest: it drives the real `install.ps1` against a throwaway `COPILOT_HOME` — never the user's real tree or the browser registration — and asserts a saved `routing.json` is restored byte-for-byte across a reinstall; the same file also runs inside the `test` matrix on ubuntu-latest, so install.ps1's platform-neutral path handling is verified on both OS. A dedicated `workflow-yaml-gate` job (issue #660, section 11 below) parses every `.github/workflows/*.yml` with js-yaml in strict mode and fails the build on duplicate keys or invalid syntax before merge. Historical note: it started as the informational `coverage-node-info` job (#414), gained visible failure diagnostics in #425, and was promoted to a gate in #429 after stable three-run measurements (section 4 below).
 
-`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `startup-perf-gate` ejecuta el gate de performance de arranque del servidor `npm run profile:startup:gate` (issue #544, sección 10 más abajo): la peor de 3 corridas de cold boot debe quedarse bajo el presupuesto documentado o el build falla. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Un job dedicado `install-backup-restore` (issue #605) ejecuta `model-router/test/install-backup-restore.test.mjs` en windows-latest: arranca el auténtico `install.ps1` contra un `COPILOT_HOME` desechable — nunca el árbol real del usuario ni el registro del navegador — y comprueba que un `routing.json` guardado se restaura byte a byte tras una reinstalación; el mismo fichero también se ejecuta dentro del matrix `test` en ubuntu-latest, así que el manejo de rutas neutral entre plataformas de install.ps1 se verifica en ambos SO. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
+`.github/workflows/test.yml` ejecuta, en orden: `node scripts/smoke.mjs`, `node scripts/test-packaging.mjs`, `node scripts/build-data.mjs --verify`, ambos gates del README, `npm run goldens:check`, `node --test model-router/test/*.test.mjs`, `npm run e2e`, `npm run e2e:renderer` y `node scripts/check-release-integrity.mjs`. También corre el gate de cobertura (issues #374 + #403, sección 4 más abajo), fijado a la pierna ubuntu + Node 22, y falla el build cuando la cobertura cae por debajo de los pisos documentados. Un job dedicado `startup-perf-gate` ejecuta el gate de performance de arranque del servidor `npm run profile:startup:gate` (issue #544, sección 10 más abajo): la peor de 3 corridas de cold boot debe quedarse bajo el presupuesto documentado o el build falla. Un job dedicado `coverage-node-gate` ejecuta además el mismo script de cobertura sobre Node 26 y, desde #429, es **bloqueante**: una regresión en ese runtime falla el build. Un job dedicado `install-backup-restore` (issue #605) ejecuta `model-router/test/install-backup-restore.test.mjs` en windows-latest: arranca el auténtico `install.ps1` contra un `COPILOT_HOME` desechable — nunca el árbol real del usuario ni el registro del navegador — y comprueba que un `routing.json` guardado se restaura byte a byte tras una reinstalación; el mismo fichero también se ejecuta dentro del matrix `test` en ubuntu-latest, así que el manejo de rutas neutral entre plataformas de install.ps1 se verifica en ambos SO. Un job dedicado `workflow-yaml-gate` (issue #660, sección 11 más abajo) parsea todos los `.github/workflows/*.yml` con js-yaml en modo estricto y falla el build ante duplicate keys o sintaxis inválida antes del merge. Nota histórica: nació como el job informativo `coverage-node-info` (#414), ganó diagnósticos de fallo visibles en #425 y fue promovido a gate en #429 tras mediciones estables de tres corridas (sección 4 más abajo).
 
 ## 4. Test coverage (regression gate) / Cobertura de tests (gate de no-regresión)
 
@@ -570,3 +570,43 @@ fallar de verdad el gate.
 > is machine-checked against `.github/workflows/test.yml`, `package.json` and
 > `scripts/profile-server-startup.mjs` by
 > `model-router/test/startup-perf-gate-policy.test.mjs` — update them together.
+
+## 11. Workflow YAML validation gate / Gate de validación YAML de workflows (issue #660)
+
+EN: A dedicated `workflow-yaml-gate` job in `.github/workflows/test.yml` runs
+`npm run validate:workflows` (`scripts/validate-workflows.mjs`, issue #660) on
+every push and PR. The script parses **every** `.github/workflows/*.yml` with
+js-yaml in strict mode (`uniqueKeys: true`) and fails the build on duplicate
+mapping keys or invalid YAML syntax — the regression class of #647/#656, where
+a workflow YAML with a duplicated key merged silently and the breakage only
+surfaced on the next scheduled run. js-yaml is a **devDependency** (the repo
+runtime stays zero-dependency), so the job runs `npm ci` before the gate. The
+unit test `model-router/test/validate-workflows.test.mjs` pins both halves:
+the real workflows parse cleanly, and the fixtures
+`model-router/test/fixtures/workflow-duplicate-key.yml` /
+`workflow-invalid-syntax.yml` make the CLI exit non-zero with a readable
+finding. The fixtures are intentionally broken — do not "fix" them; the test
+matrix skips the file when js-yaml is absent (the matrix runs without
+`npm ci`), exactly like the lint job's `renderer-no-innerhtml` run. The gate
+is **blocking**: no `continue-on-error`. Exit codes follow the #275
+convention: 0 clean, 1 findings, 2 usage error.
+
+ES: un job dedicado `workflow-yaml-gate` en `.github/workflows/test.yml`
+ejecuta `npm run validate:workflows` (`scripts/validate-workflows.mjs`,
+issue #660) en cada push y PR. El script parsea **todos** los
+`.github/workflows/*.yml` con js-yaml en modo estricto (`uniqueKeys: true`) y
+falla el build ante duplicate mapping keys o sintaxis YAML inválida — la clase
+de regresión de #647/#656, donde un workflow YAML con una clave duplicada se
+mergeó en silencio y el daño solo salió en la siguiente corrida programada.
+js-yaml es una **devDependency** (el runtime del repo sigue sin dependencias),
+así que el job ejecuta `npm ci` antes del gate. El test unitario
+`model-router/test/validate-workflows.test.mjs` fija ambas mitades: los
+workflows reales parsean limpio, y los fixtures
+`model-router/test/fixtures/workflow-duplicate-key.yml` /
+`workflow-invalid-syntax.yml` hacen que el CLI salga con código distinto de
+cero con un hallazgo legible. Los fixtures están rotos a propósito — no los
+"arregles"; el matrix de tests salta el fichero cuando js-yaml no está
+instalado (el matrix corre sin `npm ci`), igual que la corrida
+`renderer-no-innerhtml` del job lint. El gate es **bloqueante**: sin
+`continue-on-error`. Los códigos de salida siguen la convención de #275: 0
+limpio, 1 hallazgos, 2 error de uso.
