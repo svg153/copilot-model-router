@@ -35,7 +35,7 @@ import {
 // module instance profiles.mjs uses, so setDefaultCatalogLoader state is shared.
 import { detectedCatalog } from "../routing/defaults.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
-import { exportRoutingProfile, importRoutingProfile } from "./profiles.mjs";
+import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, importRouterProfile } from "./profiles.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REVISION_CONFLICT_ERROR,
@@ -184,6 +184,14 @@ export function createRequestHandler(ctx) {
                         result.warning = warning;
                         if (warningCode) result.warningCode = warningCode;
                     }
+                } else if (url.pathname === "/routers/import-router") {
+                    // Issue #736: import a single-router profile (strict field
+                    // whitelist + pin validation against the live catalog). The
+                    // write lands through saveRouter: one undo snapshot and a 412
+                    // on a stale baseRevision. routing.json is untouched, so no
+                    // notifyAfterPersist here — the depth broadcast below syncs
+                    // other tabs like every other routers mutation.
+                    result = await importRouterProfile(body, { baseRevision: body?.baseRevision });
                 } else if (url.pathname === "/routers/apply") {
                     const all = await loadRouters();
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
@@ -283,6 +291,24 @@ export function createRequestHandler(ctx) {
             // Issue #642: portable profile export — routing config + router
             // definitions, sanitized so no secret ever leaves the machine.
             sendJson(res, 200, await exportRoutingProfile());
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers/export-router") {
+            // Issue #736: export a single router as a portable JSON profile —
+            // strict field whitelist, sanitized so no secret ever leaves the
+            // machine. Unknown or missing routers are curated 400s, never 500s.
+            const wanted = url.searchParams.get("name") ?? "";
+            try {
+                sendJson(res, 200, await exportRouterProfile(wanted));
+            } catch (error) {
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
+            }
             return;
         }
 

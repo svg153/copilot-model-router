@@ -121,6 +121,14 @@ per router) and managed from the canvas **Routers** tab.
   role's model without interrupting the workflow. There is also the **`router-decide`**
   workflow (registered as a tool) to ask a single decision to the active router or one
   given by name, without executing anything.
+- **Per-router export/import (issue #736)**: **Export** on a router card downloads a
+  portable single-router profile (`GET /routers/export-router`) built from strict field
+  whitelists, so no secret-like key can ever leave the machine. Importing a JSON file
+  with that format (`POST /routers/import-router`) validates it strictly — shape,
+  `format`, `version` (never echoed back), unknown fields, injected secrets and model
+  pins against the live catalog — and answers a curated `400` on anything malformed;
+  the write honors `baseRevision` (**412** on conflict) and reverts through the usual
+  **Undo** stack.
 - **Known limit**: the decider is only consulted in the stages of the internal workflow
   (`planThenExecute`); its decision does not rewrite external subagent pins.
 

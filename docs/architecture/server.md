@@ -180,6 +180,8 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
+| GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |
+| POST | `/routers/import-router` | `200 { router, revision, undos }` (issue #736) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
@@ -266,6 +268,20 @@ optional `baseRevision` with **412** on conflict — and writes each router
 behind a single undo snapshot, so the whole import reverts in one
 `POST /routers/undo` step.
 
+Single-router export/import (issue #736): `GET /routers/export-router?name=<router>`
+returns `{ format: "copilot-model-router-router-profile", version: 1, exportedAt,
+router }` built from strict field whitelists (top-level, router document and each
+route), so nothing but documented keys — and never anything secret-like — can leave
+the machine. `POST /routers/import-router` validates the profile in a fixed order
+(shape → `format` → `version` (never echoed back) → unknown top-level fields →
+router document and route keys → model pins against the live catalog), answers a
+curated `ClientError` 400 on anything malformed (`router-profile-invalid`,
+`router-profile-bad-format`, `router-profile-bad-version`,
+`router-profile-missing-router`, `router-profile-unknown-fields`,
+`router-not-found`, `invalid-router-name`, `pins-unconfirmed`) and writes the
+router behind `saveRouter` — honoring `baseRevision` with **412** on conflict and
+reverting through the usual routers undo stack.
+
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
 conflict to the user (since issue #703 the canvas localizes both flows via the
@@ -316,6 +332,23 @@ verbatim dentro de `withRoutingLock` — honrando un `baseRevision` opcional con
 **412** en conflicto — y escribe cada router detrás de un único snapshot de
 undo, de modo que la importación completa se revierte en un solo
 `POST /routers/undo`.
+
+Export/import por router individual (issue #736): `GET
+/routers/export-router?name=<router>` devuelve `{ format:
+"copilot-model-router-router-profile", version: 1, exportedAt, router }`
+construido con whitelists estrictos de campos (nivel superior, documento del
+router y cada ruta), de modo que solo pueden salir de la máquina claves
+documentadas — y nunca nada parecido a un secreto. `POST
+/routers/import-router` valida el perfil en un orden fijo (shape → `format` →
+`version` (nunca se eco) → campos desconocidos de nivel superior → claves del
+documento y de las rutas → pines de modelo contra el catálogo vivo), responde
+`400` con `ClientError` curado ante cualquier dato malformado
+(`router-profile-invalid`, `router-profile-bad-format`,
+`router-profile-bad-version`, `router-profile-missing-router`,
+`router-profile-unknown-fields`, `router-not-found`, `invalid-router-name`,
+`pins-unconfirmed`) y escribe el router vía `saveRouter` — honrando
+`baseRevision` con **412** en conflicto y revirtiendo por la pila de undo de
+routers de siempre.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

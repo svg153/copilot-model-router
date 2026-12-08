@@ -93,6 +93,7 @@ function renderRouters() {
       card.append(el("div", { style: { marginTop: "10px", display: "flex", gap: "6px" } }, [
         el("button", { className: "primary mini", textContent: L("Aplicar router", "Apply router"), onclick: function () { doApplyRouter(router.name); } }),
         el("button", { className: "mini", textContent: L("Editar", "Edit"), onclick: function () { renderRouterEditor(router); } }),
+        el("button", { className: "mini", textContent: L("Exportar", "Export"), onclick: function () { doExportRouter(router.name); } }),
         el("button", { className: "danger mini", textContent: L("Borrar", "Delete"), onclick: function (event) { confirmDeleteRouter(event.currentTarget, router.name); } })
       ]));
       host.append(card);

@@ -437,6 +437,19 @@ reemplaza la configuración entera en un solo paso y queda revertible con un ún
 **Deshacer**. El canvas añade los botones **Exportar** y **Importar** (con modal de
 confirmación) junto a **Deshacer**.
 
+Export/import por router individual (`GET /routers/export-router`, `POST
+/routers/import-router`, issue #736): `GET /routers/export-router?name=<router>`
+devuelve `{ format: "copilot-model-router-router-profile", version: 1, exportedAt,
+router }` construido con whitelists estrictos de campos (nivel superior, documento
+del router y cada ruta), así solo salen de la máquina claves documentadas — nunca
+nada parecido a un secreto. `POST /routers/import-router` valida el perfil en un
+orden fijo (shape → `format` → `version` (nunca se eco) → campos desconocidos →
+claves del documento y de las rutas → pines contra el catálogo vivo), responde `400`
+con un `ClientError` curado ante cualquier dato malformado y escribe el router vía
+`saveRouter`: honra `baseRevision` con `412` en conflicto y queda revertible por la
+pila de **Deshacer** de routers. El canvas añade un botón **Exportar** por tarjeta de
+router y reconoce este formato al importar.
+
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
 validan con el mismo regex que cualquier guardado antes de cualquier
@@ -491,6 +504,19 @@ routing revision changed since the export (`baseRevision`), replies `412` instea
 overwriting local state. Import replaces the whole configuration in a single step and
 is revertible with one **Undo**. The canvas adds **Export** and **Import** buttons
 (with a confirmation modal) next to **Undo**.
+
+EN: Per-router export/import (`GET /routers/export-router`, `POST
+/routers/import-router`, issue #736): `GET /routers/export-router?name=<router>`
+returns `{ format: "copilot-model-router-router-profile", version: 1, exportedAt,
+router }` built from strict field whitelists (top level, router document and each
+route), so only documented keys — and never anything secret-like — can leave the
+machine. `POST /routers/import-router` validates the profile in a fixed order
+(shape → `format` → `version` (never echoed back) → unknown fields → router
+document and route keys → model pins against the live catalog), replies `400` with
+a curated `ClientError` on anything malformed and writes the router via
+`saveRouter`: it honors `baseRevision` with `412` on conflict and is revertible
+through the usual routers **Undo** stack. The canvas adds an **Export** button on
+every router card and recognizes this format on import.
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are

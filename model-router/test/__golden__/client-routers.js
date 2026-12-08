@@ -87,6 +87,7 @@ function renderRouters() {
       card.append(el("div", { style: { marginTop: "10px", display: "flex", gap: "6px" } }, [
         el("button", { className: "primary mini", textContent: L("Aplicar router", "Apply router"), onclick: function () { doApplyRouter(router.name); } }),
         el("button", { className: "mini", textContent: L("Editar", "Edit"), onclick: function () { renderRouterEditor(router); } }),
+        el("button", { className: "mini", textContent: L("Exportar", "Export"), onclick: function () { doExportRouter(router.name); } }),
         el("button", { className: "danger mini", textContent: L("Borrar", "Delete"), onclick: function (event) { confirmDeleteRouter(event.currentTarget, router.name); } })
       ]));
       host.append(card);
@@ -501,6 +502,12 @@ function doImportProfile() {
         setRoutersStatus(L("El fichero no contiene un JSON válido.", "The file does not contain valid JSON."), "err");
         return;
       }
+      // Issue #736: a single-router profile takes a narrower confirm flow —
+      // it only adds/replaces one router, never touches routing.json.
+      if (profile && profile.format === "copilot-model-router-router-profile") {
+        confirmImportRouterProfile(profile);
+        return;
+      }
       confirmImportProfile(profile);
     }).catch(function () {
       setRoutersStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
@@ -551,6 +558,82 @@ async function applyImportProfile(profile) {
       return;
     }
     setRoutersStatus(L("No se pudo importar el perfil: ", "Could not import the profile: ") + friendlyError(error), "err");
+  }
+}
+
+// Issue #736: export/import de un router suelto. El export descarga solo ese
+// router (whitelist estricta, sin secretos); el import pasa por un modal de
+// confirmación y el servidor valida el perfil antes de escribir — el router
+// queda revertible en un solo paso de «Deshacer» y routing.json no se toca.
+async function doExportRouter(name) {
+  try {
+    var response = await fetch("/routers/export-router?name=" + encodeURIComponent(name));
+    var payload = null;
+    try { payload = await response.json(); } catch (_) {}
+    if (!response.ok) {
+      var error = new Error(payload && payload.error ? payload.error : "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    var blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "router-" + name + ".json";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setRoutersStatus(L("Router exportado a «router-", "Router exported to «router-") + name + L(".json» (sin secretos).", ".json» (no secrets)."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo exportar el router: ", "Could not export the router: ") + friendlyError(error), "err");
+  }
+}
+
+function confirmImportRouterProfile(profile) {
+  var routerName = profile && profile.router && typeof profile.router.name === "string" ? profile.router.name : "";
+  var chrome = modalChrome(L("Importar router", "Import router"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Importar este perfil añade o reemplaza solo el router «",
+      "Importing this profile adds or replaces only the router «") +
+      routerName + L("». El enrutado actual no se toca y «Deshacer» revierte el cambio en un solo paso. ¿Continuar?",
+      "». The current routing is untouched and \"Undo\" reverts the change in a single step. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Importar router", "Import router") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return applyImportRouterProfile(profile); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
+async function applyImportRouterProfile(profile) {
+  setRoutersStatus(L("Importando router…", "Importing router…"));
+  try {
+    var payload = await post("/routers/import-router", Object.assign({}, profile, { baseRevision: routersRevision }));
+    // La respuesta de /routers/import-router trae la revisión nueva de routers/:
+    // es fiable, así que no depende del refresco posterior para acertarla.
+    if (payload && typeof payload.revision === "string" && payload.revision) routersRevision = payload.revision;
+    rememberRoutersUndos(payload);
+    routerEditorDraft = null;
+    var refreshWarning = await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(
+      L("Router importado. Quedan ", "Router imported. ") +
+        payload.undos + L(" deshacer(es) de routers disponibles.", " routers undo(s) available.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Otra escritura cambió los routers antes que tú; recarga y reintenta.", "Another write changed the routers before you; reload and retry."), "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo importar el router: ", "Could not import the router: ") + friendlyError(error), "err");
   }
 }
 

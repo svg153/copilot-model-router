@@ -20,7 +20,9 @@ import { join } from "node:path";
 import {
     ClientError,
     assertValidModelPins,
+    isSafeRouterName,
     normalizeRouterDoc,
+    saveRouter,
     ROUTING_FILE,
     loadRouting,
     loadRouters,
@@ -39,6 +41,19 @@ import { ROUTERS_DIR } from "../persistence/paths.mjs";
 
 const PROFILE_FORMAT = "copilot-model-router-profile";
 const PROFILE_VERSION = 1;
+
+// Issue #736: single-router profile format. Distinct format string so a
+// router profile handed to /routers/import (or vice versa) fails the format
+// check instead of being misread.
+const ROUTER_PROFILE_FORMAT = "copilot-model-router-router-profile";
+const ROUTER_PROFILE_VERSION = 1;
+
+// Strict field whitelists (issue #736). Export picks only these keys, and
+// import rejects any unknown key — which is also what makes an injected
+// secret (token, api_key, …) a curated 400 instead of persisted data.
+const ROUTER_PROFILE_TOP_KEYS = ["format", "version", "exportedAt", "router"];
+const ROUTER_DOC_KEYS = ["version", "name", "displayName", "description", "switching", "routes"];
+const ROUTER_ROUTE_KEYS = ["name", "models", "effort", "when", "guidance", "enforcement"];
 
 // Keys that must never appear in an exported profile (case-insensitive match).
 const SECRET_KEY_RE = /(token|secret|passw(or)?d|api[_-]?key|authorization|credential)/i;
@@ -207,4 +222,125 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
         routers: await loadRouters(),
         undos: await routersUndoDepth(),
     };
+}
+
+// ---------------------------------------------------------------------------
+// Issue #736: single-router export/import ("perfiles de router").
+// ---------------------------------------------------------------------------
+
+/**
+ * Picks the strict whitelist of a route object for the router profile.
+ * Only known keys are copied; anything else (injected secrets included) is
+ * dropped even before the sanitize pass.
+ *
+ * @param {object} route
+ * @returns {object} the whitelisted copy
+ */
+function pickRouterRouteFields(route) {
+    const out = { name: route.name, models: Array.isArray(route.models) ? [...route.models] : [] };
+    if (route.effort !== undefined) out.effort = route.effort;
+    if (typeof route.when === "string" && route.when) out.when = route.when;
+    if (typeof route.guidance === "string" && route.guidance) out.guidance = route.guidance;
+    if (route.enforcement !== undefined) out.enforcement = route.enforcement;
+    return out;
+}
+
+/**
+ * Picks the strict whitelist of a router document for the router profile.
+ *
+ * @param {object} router - a router document (already normalized by loadRouters)
+ * @returns {object} the whitelisted copy
+ */
+function pickRouterProfileFields(router) {
+    const out = {};
+    if (router.version !== undefined) out.version = router.version;
+    out.name = router.name;
+    if (typeof router.displayName === "string" && router.displayName) out.displayName = router.displayName;
+    if (typeof router.description === "string" && router.description) out.description = router.description;
+    out.switching = router.switching === "auto" ? "auto" : "manual";
+    out.routes = (Array.isArray(router.routes) ? router.routes : []).map(pickRouterRouteFields);
+    return out;
+}
+
+/**
+ * Exports a single router as a portable, secret-free profile (issue #736).
+ *
+ * @param {string} rawName - the router name (validated with isSafeRouterName)
+ * @returns {Promise<object>} the profile document
+ */
+export async function exportRouterProfile(rawName) {
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!isSafeRouterName(name)) {
+        throw new ClientError("Nombre de router inválido.", "invalid-router-name");
+    }
+    const router = (await loadRouters()).find((entry) => entry.name === name);
+    if (!router) {
+        throw new ClientError("Ese router no existe.", "router-not-found");
+    }
+    return sanitizeProfileValue({
+        format: ROUTER_PROFILE_FORMAT,
+        version: ROUTER_PROFILE_VERSION,
+        exportedAt: new Date().toISOString(),
+        router: pickRouterProfileFields(router),
+    });
+}
+
+/**
+ * Imports a single-router profile with strict validation (issue #736):
+ * unknown keys anywhere in the document are rejected (that is also what turns
+ * an injected secret into a curated 400), the router document goes through
+ * normalizeRouterDoc against the live catalog (bad pins → "pins-unconfirmed"),
+ * and the write lands through saveRouter — one undo snapshot, 412 on a stale
+ * baseRevision. routing.json is never touched.
+ *
+ * @param {any} profile - the profile document (format, version, exportedAt, router)
+ * @param {{ baseRevision?: string }} [options] - optional routers revision for 412 conflict detection.
+ * @returns {Promise<object>} { router, revision, undos }
+ */
+export async function importRouterProfile(profile, { baseRevision } = {}) {
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+        throw new ClientError("El perfil de router importado debe ser un objeto JSON.", "router-profile-invalid");
+    }
+    if (profile.format !== ROUTER_PROFILE_FORMAT) {
+        throw new ClientError(`Formato de perfil no reconocido: se espera "${ROUTER_PROFILE_FORMAT}".`, "router-profile-bad-format");
+    }
+    if (profile.version !== ROUTER_PROFILE_VERSION) {
+        // Issue #705 pattern: never echo the raw version value back — a
+        // malicious string or control-character payload would bounce verbatim
+        // through the response. Positive integer only; anything else becomes a
+        // neutral placeholder.
+        const got = Number.isInteger(profile.version) && profile.version >= 1 ? profile.version : "invalid";
+        throw new ClientError(`Versión de perfil no compatible: se espera version ${ROUTER_PROFILE_VERSION}, got ${got}.`, "router-profile-bad-version");
+    }
+    // Top-level whitelist: exportedAt is informational, everything else is
+    // structural; anything unknown (an injected "token" at top level included)
+    // is rejected before anything is read further. "baseRevision" is the only
+    // extra key allowed — the canvas merges it into the profile payload (same
+    // contract as /routers/import).
+    if (Object.keys(profile).some((key) => key !== "baseRevision" && !ROUTER_PROFILE_TOP_KEYS.includes(key))) {
+        throw new ClientError("El perfil de router incluye campos desconocidos.", "router-profile-unknown-fields");
+    }
+    if (!profile.router || typeof profile.router !== "object" || Array.isArray(profile.router)) {
+        throw new ClientError("El perfil no incluye un objeto router válido.", "router-profile-missing-router");
+    }
+    const doc = profile.router;
+    if (Object.keys(doc).some((key) => !ROUTER_DOC_KEYS.includes(key))) {
+        throw new ClientError("El router del perfil incluye campos desconocidos.", "router-profile-unknown-fields");
+    }
+    if (Array.isArray(doc.routes)) {
+        for (const route of doc.routes) {
+            if (route && typeof route === "object" && !Array.isArray(route)
+                && Object.keys(route).some((key) => !ROUTER_ROUTE_KEYS.includes(key))) {
+                throw new ClientError("Las rutas del router incluyen campos desconocidos.", "router-profile-unknown-fields");
+            }
+        }
+    }
+    // Pin validation against the live catalog: strict mode, so an id the
+    // catalog cannot confirm is "pins-unconfirmed", never a silent write.
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const routerDoc = normalizeRouterDoc(doc, models);
+    // saveRouter re-validates under the routers lock and honors baseRevision
+    // with the 412 conflict, so the import is revertible in one undo step.
+    return saveRouter(routerDoc, { baseRevision });
 }

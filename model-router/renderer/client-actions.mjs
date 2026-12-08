@@ -62,6 +62,11 @@ function errorCodeDetail(code) {
     case "profile-missing-routing": return L("El perfil no incluye un objeto routing válido.", "The profile does not include a valid routing object.");
     case "profile-missing-routers": return L("El perfil debe incluir un array routers.", "The profile must include a routers array.");
     case "profile-router-invalid": return L("El documento del router no pasó la validación de integridad; import cancelado.", "The router document failed integrity validation; import cancelled.");
+    case "router-profile-invalid": return L("El perfil de router importado debe ser un objeto JSON.", "The imported router profile must be a JSON object.");
+    case "router-profile-bad-format": return L("El perfil de router no tiene el formato esperado.", "The router profile does not have the expected format.");
+    case "router-profile-bad-version": return L("La versión del perfil de router no es compatible.", "The router profile version is not compatible.");
+    case "router-profile-missing-router": return L("El perfil de router no incluye un router válido.", "The router profile does not include a valid router.");
+    case "router-profile-unknown-fields": return L("El perfil de router incluye campos desconocidos; import cancelado.", "The router profile includes unknown fields; import cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     default: return "";
   }
