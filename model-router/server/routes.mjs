@@ -103,6 +103,10 @@ export function createRequestHandler(ctx) {
         sseHeartbeatMs,
         sseRetryMs,
         vendorDir,
+        // Issue #787: the root-document renderer is injectable (same pattern as
+        // computeInlineHashes below) so tests can count renders to prove the
+        // cache-hit path; production keeps the deferred renderer wrapper.
+        renderHtml: renderHtmlFn = renderHtmlLater,
         computeInlineHashes: computeInlineHashesFn = computeInlineHashesLater,
         // Issue #751: sliding-window rate limit for token-guarded POSTs. Tests
         // can inject a ready limiter (own clock); production builds it here from
@@ -123,6 +127,24 @@ export function createRequestHandler(ctx) {
     // createRequestHandler (production server, test fixture) starts cold.
     // Failed reads are never cached, so a later bundle drop still serves.
     const vendorCache = new Map();
+
+    // Issue #787: in-process cache for the rendered root document and its
+    // precomputed CSP hashes. Unlike the immutable /vendor/ bundles above, the
+    // root page is rebuilt from live state (routing, catalog, benchmarks,
+    // routers, revisions and the per-instance token are all embedded in BOOT),
+    // so this cache is keyed on a SHA-256 fingerprint of the exact renderHtml
+    // inputs instead of assuming the document never changes. A hit means the
+    // inputs are byte-identical, so reusing the rendered HTML and hashes is
+    // safe; any input change produces a new fingerprint and a miss. Single
+    // entry (the last served state) keeps memory bounded — the page has one
+    // current shape. This cache is INTERNAL only: the HTTP response still
+    // carries Cache-Control: no-store (issue #107), because the document
+    // embeds the per-instance router token and must never be served as
+    // cacheable. Failed renders (empty CSP hashes, issue #484) are never
+    // cached, so a later healthy render still serves. Scope is this handler
+    // instance, so every createRequestHandler (production server, test
+    // fixture) starts cold.
+    let rootHtmlCache = null;
 
     return async function handle(req, res) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -608,7 +630,7 @@ export function createRequestHandler(ctx) {
             // Issue #309: renderHtml resolves through the deferred renderer
             // import; doing it before writeHead means a load failure still
             // reaches the sanitized 500 instead of a truncated HTML stream.
-            const html = await renderHtmlLater({
+            const renderOptions = {
                 routing,
                 catalog,
                 catalogDiagnostics: withDegraded(catalogDiagnostics(routing, catalog)),
@@ -621,27 +643,50 @@ export function createRequestHandler(ctx) {
                 routers: await loadRouters(),
                 routersRevision: await routersRevision(),
                 routersUndos: await routersUndoDepth(),
-            });
-            // Issue #464: replace 'unsafe-inline' with SHA-256 hashes of the
-            // inline <script> and <style> blocks emitted by renderHtml.
-            // Issue #484: fail-closed — if the hash pipeline produces no hashes
-            // (e.g. regex regression after a renderer split), return a sanitized
-            // 500 rather than silently falling back to 'unsafe-inline'.
-            const { scriptHashes, styleHashes } = await computeInlineHashesFn(html);
-            if (!scriptHashes.length || !styleHashes.length) {
-                reportUnexpected(new Error(
-                    "CSP hash computation produced empty results — refusing to serve 'unsafe-inline' (issue #484)"
-                ));
-                // Issue #688: the generic 500 also ships its stable code.
-                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
-                return;
+            };
+            // Issue #787: serve the root document from the in-process cache when
+            // the render inputs are byte-identical to the last served state,
+            // instead of re-rendering the ~250KB document and re-hashing every
+            // inline <script>/<style> block on each request. The key is a
+            // SHA-256 fingerprint of the exact options handed to renderHtml
+            // (content-keyed, like the /vendor/ ETag): a hit guarantees the
+            // inputs are unchanged, so reusing the rendered HTML and the
+            // precomputed CSP hashes is safe; any change to routing, catalog,
+            // benchmarks, routers, revisions or the token yields a new
+            // fingerprint and a miss.
+            const fingerprint = createHash("sha256")
+                .update(JSON.stringify(renderOptions))
+                .digest("hex");
+            let cached = rootHtmlCache;
+            if (!cached || cached.fingerprint !== fingerprint) {
+                const rendered = await renderHtmlFn(renderOptions);
+                // Issue #464: replace 'unsafe-inline' with SHA-256 hashes of the
+                // inline <script> and <style> blocks emitted by renderHtml.
+                // Issue #484: fail-closed — if the hash pipeline produces no hashes
+                // (e.g. regex regression after a renderer split), return a sanitized
+                // 500 rather than silently falling back to 'unsafe-inline'. Failed
+                // renders are never cached, so a later healthy render still serves.
+                const hashes = await computeInlineHashesFn(rendered);
+                if (!hashes.scriptHashes.length || !hashes.styleHashes.length) {
+                    reportUnexpected(new Error(
+                        "CSP hash computation produced empty results — refusing to serve 'unsafe-inline' (issue #484)"
+                    ));
+                    // Issue #688: the generic 500 also ships its stable code.
+                    sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
+                    return;
+                }
+                cached = { fingerprint, html: rendered, scriptHashes: hashes.scriptHashes, styleHashes: hashes.styleHashes };
+                rootHtmlCache = cached;
             }
+            const { html, scriptHashes, styleHashes } = cached;
             const scriptSrc = "'self' " + scriptHashes.join(" ");
             const styleSrc = "'self' " + styleHashes.join(" ");
             res.writeHead(200, {
                 "Content-Type": "text/html; charset=utf-8",
                 // The page embeds the per-instance router token: caching it
-                // would outlive the server that minted it (issue #107).
+                // would outlive the server that minted it (issue #107). The
+                // #787 cache above is process-internal only — this response
+                // stays no-store and is never served as cacheable.
                 "Cache-Control": "no-store",
                 // frame-ancestors 'none': an external page that guesses the
                 // ephemeral loopback port must not iframe the canvas and drive

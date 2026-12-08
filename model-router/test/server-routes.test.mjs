@@ -284,3 +284,129 @@ test("CSP fails closed when hash computation returns empty hashes", async () => 
     assert.ok(logged.length > 0, "the CSP failure detail must be logged");
     assert.match(String(logged[0].message), /CSP hash/i);
 });
+
+// Issue #787: the root HTML document and its precomputed CSP hashes are cached
+// in-process, keyed on a fingerprint of the renderHtml inputs. Two consecutive
+// requests with unchanged state must trigger exactly ONE render and ONE hash
+// computation, and the served bytes must be identical.
+test("GET / caches root HTML: two identical requests render and hash once", async () => {
+    const counters = { renders: 0, hashes: 0 };
+    const { ctx } = baseCtx({
+        renderHtml: async (options) => {
+            counters.renders += 1;
+            return `<html><body>${options.catalog.providers[0].models[0].id}</body></html>`;
+        },
+        computeInlineHashes: async (html) => {
+            counters.hashes += 1;
+            return {
+                scriptHashes: [`'sha256-${Buffer.from(html).toString("base64")}'`],
+                styleHashes: ["'sha256-style-787'"],
+            };
+        },
+    });
+    // One handler instance is the cache scope (same as the #770 vendor cache).
+    const handler = createRequestHandler(ctx);
+    const serve = async () => {
+        const res = new MockRes();
+        await handler(new MockReq({ url: "/" }), res);
+        return res;
+    };
+
+    const first = await serve();
+    const second = await serve();
+    assert.equal(first.statusCode, 200);
+    assert.equal(second.statusCode, 200);
+    assert.equal(counters.renders, 1, "the second request must be served from the cache");
+    assert.equal(counters.hashes, 1, "CSP hashes must be precomputed only once");
+    assert.equal(second.body, first.body);
+    assert.equal(second.headers["Content-Security-Policy"], first.headers["Content-Security-Policy"]);
+    // The cache is internal only: responses stay no-store (issue #107).
+    assert.equal(first.headers["Cache-Control"], "no-store");
+    assert.equal(second.headers["Cache-Control"], "no-store");
+});
+
+// Issue #787: the cache is content-keyed. When a render input changes (here:
+// the catalog), the fingerprint changes, the cache misses, and the new state
+// is served — never stale HTML.
+test("GET / invalidates the cached root HTML when render inputs change", async () => {
+    let catalogState = { providers: [{ id: "custom", models: [{ id: "custom/plan" }] }] };
+    const counters = { renders: 0, hashes: 0 };
+    const { ctx } = baseCtx({
+        fetchCatalog: async () => catalogState,
+        renderHtml: async (options) => {
+            counters.renders += 1;
+            const models = options.catalog.providers[0].models.map((m) => m.id).join(",");
+            return `<html><body>${models}</body></html>`;
+        },
+        computeInlineHashes: async () => {
+            counters.hashes += 1;
+            return { scriptHashes: ["'sha256-a'"], styleHashes: ["'sha256-b'"] };
+        },
+    });
+    const handler = createRequestHandler(ctx);
+    const serve = async () => {
+        const res = new MockRes();
+        await handler(new MockReq({ url: "/" }), res);
+        return res;
+    };
+
+    const first = await serve();
+    assert.ok(first.body.includes("custom/plan"));
+
+    // Same inputs → cache hit, no extra render/hash work.
+    const hit = await serve();
+    assert.equal(counters.renders, 1);
+    assert.equal(counters.hashes, 1);
+    assert.equal(hit.body, first.body);
+
+    // Change a render input: the fingerprint changes → miss → re-render.
+    catalogState = { providers: [{ id: "custom", models: [{ id: "custom/plan" }, { id: "custom/second" }] }] };
+    const afterChange = await serve();
+    assert.equal(afterChange.statusCode, 200);
+    assert.ok(afterChange.body.includes("custom/second"), "the new state must be served, not stale HTML");
+    assert.notEqual(afterChange.body, first.body);
+    assert.equal(counters.renders, 2);
+    assert.equal(counters.hashes, 2);
+
+    // The new state is now the cached entry: the next request hits again.
+    await serve();
+    assert.equal(counters.renders, 2);
+});
+
+// Issue #787: caching must not change the served bytes. A cold handler, a warm
+// cache hit and a fresh cold handler must all serve byte-identical HTML and the
+// same CSP header carrying the real renderer's SHA-256 hashes (no
+// 'unsafe-inline'), with no-store preserved on every response.
+test("GET / cached output is byte-identical to uncached output with real CSP hashes", async () => {
+    const { computeInlineHashes } = await import("../renderer/index.mjs");
+    const { ctx } = baseCtx();
+    const serveWith = async (handler) => {
+        const res = new MockRes();
+        await handler(new MockReq({ url: "/" }), res);
+        return res;
+    };
+
+    const warmHandler = createRequestHandler(ctx);
+    const cold = await serveWith(warmHandler);                  // miss: real render + real hashes
+    const warm = await serveWith(warmHandler);                  // hit: served from cache
+    const freshCold = await serveWith(createRequestHandler(ctx)); // fresh handler starts cold
+
+    for (const res of [cold, warm, freshCold]) {
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.headers["Cache-Control"], "no-store");
+        assert.doesNotMatch(res.headers["Content-Security-Policy"], /unsafe-inline/);
+    }
+    assert.equal(warm.body, cold.body);
+    assert.equal(freshCold.body, cold.body);
+    assert.equal(warm.headers["Content-Security-Policy"], cold.headers["Content-Security-Policy"]);
+    assert.equal(freshCold.headers["Content-Security-Policy"], cold.headers["Content-Security-Policy"]);
+
+    // The CSP pins must be the renderer's real SHA-256 hashes of the served
+    // inline <script>/<style> blocks.
+    const { scriptHashes, styleHashes } = await computeInlineHashes(cold.body);
+    assert.ok(scriptHashes.length > 0 && styleHashes.length > 0);
+    for (const hash of [...scriptHashes, ...styleHashes]) {
+        assert.ok(cold.headers["Content-Security-Policy"].includes(hash),
+            `the CSP header must pin ${hash}`);
+    }
+});
