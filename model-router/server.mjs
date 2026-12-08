@@ -24,6 +24,7 @@ import {
     debugStacksEnabled,
     formatErrorForLog,
     redactToken,
+    resolveRateLimitPerMin,
     scrubPaths,
     sendJson,
 } from "./server/http.mjs";
@@ -73,7 +74,8 @@ export { debugStacksEnabled, formatErrorForLog, redactToken, scrubPaths };
  *
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
  *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, reconcileRouters,
- *         requestTimeoutMs, headersTimeoutMs, keepAliveTimeoutMs } —
+ *         requestTimeoutMs, headersTimeoutMs, keepAliveTimeoutMs,
+ *         rateLimitPerMin } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
@@ -81,7 +83,9 @@ export { debugStacksEnabled, formatErrorForLog, redactToken, scrubPaths };
  *   policy documented in the README; reconcileRouters (issue #178) is the
  *   rename-recovery hook run before the server can serve a single routers
  *   read, overridable so tests can simulate a failing recovery; the *TimeoutMs
- *   overrides (issue #278) tune the anti slow-client limits for tests.
+ *   overrides (issue #278) tune the anti slow-client limits for tests;
+ *   rateLimitPerMin (issue #751) overrides the sliding-window POST budget
+ *   (default: ROUTER_RATE_LIMIT_PER_MIN env var, else 300/minute).
  */
 export async function startServer(deps) {
     // Issue #309: opt-in boot-stage timings (COPILOT_ROUTER_PROFILE_STARTUP=1).
@@ -147,6 +151,8 @@ export async function startServer(deps) {
         withDegraded: persistence.withDegraded,
         broadcastRoutersDepth: persistence.broadcastRoutersDepth,
         requestTimeoutMs,
+        // Issue #751: sliding-window budget for token-guarded POSTs.
+        rateLimitPerMin: resolveRateLimitPerMin(deps.rateLimitPerMin),
         sseMaxConnections,
         sseHeartbeatMs,
         sseRetryMs,

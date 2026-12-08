@@ -746,6 +746,14 @@ Sus protecciones:
   revisión nueva** y un `degradedWarning` bilingüe (un código estable más un texto ES
   de respaldo que el canvas traduce al idioma de la UI), y registra el fallo en los
   **diagnósticos de enrutado**.
+- **Rate limit de ventana deslizante (issue #751)**: todos los POST protegidos
+  por token llevan un límite en memoria de **300 peticiones por minuto por
+  token** (o por IP del cliente si no trae token). Al superarlo el servidor
+  responde **429** con cabecera `Retry-After` (segundos hasta que expira la
+  petición más antigua de la ventana); la ventana se reinicia sola a los 60 s.
+  El presupuesto se ajusta con la variable de entorno `ROUTER_RATE_LIMIT_PER_MIN`
+  (valor entero positivo; los valores no válidos vuelven al valor por defecto).
+  Solo en memoria, sin dependencias nuevas y sin registrar nunca el token.
 
 EN: Sanitized error contract (issues #108/#116/#120/#688). Only curated `ClientError`
 messages reach the canvas — validation failures as 400, revision conflicts as 412
@@ -763,6 +771,13 @@ NOT answer 500 — it returns **200 with the fresh revision** plus a bilingual
 `degradedWarning` (a stable code and a Spanish fallback the canvas renders in the UI
 language), and records the failure in the routing diagnostics. Test command note: run
 the suite with `npm test` (`node --test model-router/test/`).
+Sliding-window rate limit (issue #751): every token-guarded POST carries an
+in-memory budget of **300 requests per minute per token** (or per client IP when
+no token is supplied). Exceeding it answers **429** with a `Retry-After` header
+(seconds until the oldest request in the window expires); the window resets by
+itself after 60 s. Tune the budget with the `ROUTER_RATE_LIMIT_PER_MIN` env var
+(positive integer; invalid values fall back to the default). Memory-only, no new
+dependencies, and the token is never written to any log.
 
 ES: además de las pruebas unitarias, `npm run e2e` arranca el **servidor real**
 en un puerto efímero `127.0.0.1` con un `COPILOT_HOME` temporal y recorre de

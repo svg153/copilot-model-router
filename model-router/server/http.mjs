@@ -5,9 +5,75 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ClientError } from "../routing.mjs";
-import { readFlag } from "../routing/env.mjs";
+import { readEnv, readFlag } from "../routing/env.mjs";
 
 export const MAX_BODY_BYTES = 256 * 1024;
+
+// Issue #751: in-memory sliding-window rate limit for token-guarded POSTs.
+export const RATE_LIMIT_WINDOW_MS = 60_000;
+export const DEFAULT_RATE_LIMIT_PER_MIN = 300;
+
+/**
+ * Issue #751: resolve the effective per-minute budget. A numeric deps override
+ * (tests, future tuning) wins when positive; otherwise the env var
+ * ROUTER_RATE_LIMIT_PER_MIN is parsed, falling back to the default for
+ * missing/invalid/non-positive values (the schema default is "300", so the
+ * practical floor is one request per minute at the low end).
+ */
+export function resolveRateLimitPerMin(override) {
+    if (typeof override === "number" && Number.isFinite(override) && override > 0) {
+        return Math.floor(override);
+    }
+    const parsed = Number.parseInt(readEnv("ROUTER_RATE_LIMIT_PER_MIN"), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RATE_LIMIT_PER_MIN;
+}
+
+/**
+ * Issue #751: bucket key for a request. A supplied token hashes to a stable,
+ * non-reversible label (the secret never sits in the map); without one the
+ * client socket address buckets the request. Never logged anywhere.
+ */
+export function rateLimitKey(headers, remoteAddress) {
+    const token = headers?.["x-router-token"];
+    if (typeof token === "string" && token) {
+        return `token:${createHash("sha256").update(token).digest("hex").slice(0, 16)}`;
+    }
+    return `ip:${remoteAddress ?? "unknown"}`;
+}
+
+/**
+ * Issue #751: sliding-window limiter factory (kept as a pure factory so tests
+ * can inject the clock). Tracks a timestamp per hit per bucket key; a request
+ * is allowed while fewer than `limitPerMinute` hits sit inside the trailing
+ * `windowMs`. A non-positive limit disables the gate entirely (kill-switch
+ * semantics, same convention as requestTimeoutMs). `check` returns
+ * { allowed, retryAfterSeconds } — retryAfterSeconds is how long until the
+ * oldest hit in the window expires (minimum 1 so the header is never "0").
+ */
+export function createRateLimiter({
+    limitPerMinute = DEFAULT_RATE_LIMIT_PER_MIN,
+    windowMs = RATE_LIMIT_WINDOW_MS,
+    now = () => Date.now(),
+} = {}) {
+    const hits = new Map();
+    return {
+        check(key) {
+            if (!(limitPerMinute > 0)) return { allowed: true, retryAfterSeconds: 0 };
+            const t = now();
+            const cutoff = t - windowMs;
+            let list = hits.get(key) ?? [];
+            list = list.filter((ts) => ts > cutoff);
+            if (list.length >= limitPerMinute) {
+                hits.set(key, list);
+                const retryAfterSeconds = Math.max(1, Math.ceil((list[0] + windowMs - t) / 1000));
+                return { allowed: false, retryAfterSeconds };
+            }
+            list.push(t);
+            hits.set(key, list);
+            return { allowed: true, retryAfterSeconds: 0 };
+        },
+    };
+}
 
 // Issue #108: raw Node/SDK errors (absolute paths, env-dependent text, stack
 // frames) must never reach the canvas JSON. Anything outside the closed set of
@@ -46,11 +112,12 @@ export const REQUEST_TIMED_OUT = Symbol("requestTimedOut");
 // Host allow-list, no CORS, CSP frame-ancestors and the POST token guard stay
 // as-is; only /vendor/* (static third-party assets, no sensitive data) remains
 // cacheable.
-export function sendJson(res, status, payload) {
+export function sendJson(res, status, payload, extraHeaders) {
     const body = JSON.stringify(payload);
     res.writeHead(status, {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
+        ...extraHeaders,
     });
     res.end(body);
 }

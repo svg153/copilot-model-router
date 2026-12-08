@@ -30,6 +30,11 @@ export const ENV_SCHEMA = {
     COPILOT_ROUTER_FSYNC: { default: () => "0" },
     COPILOT_ROUTER_FS_INJECTION: { default: () => "0" },
     COPILOT_ROUTER_TMP_GC_MS: { default: () => "120000" },
+    // Issue #751: sliding-window budget (requests per minute) applied to every
+    // token-guarded POST. Parsed by http.mjs resolveRateLimitPerMin; an invalid
+    // or non-positive value falls back to the default. Read per call so tests
+    // can flip it between boots.
+    ROUTER_RATE_LIMIT_PER_MIN: { default: () => "300" },
     NODE_ENV: { default: () => "" },
 };
 

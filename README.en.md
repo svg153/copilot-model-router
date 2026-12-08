@@ -531,6 +531,13 @@ Its protections:
   500 — it returns **200 with the fresh revision** plus a bilingual `degradedWarning` (a
   stable code and a Spanish fallback the canvas renders in the UI language), and records the
   failure in the routing diagnostics.
+- **Sliding-window rate limit (issue #751)**: every token-guarded POST carries an
+  in-memory budget of **300 requests per minute per token** (or per client IP when no
+  token is supplied). Exceeding it answers **429** with a `Retry-After` header (seconds
+  until the oldest request in the window expires); the window resets by itself after
+  60 s. Tune the budget with the `ROUTER_RATE_LIMIT_PER_MIN` env var (positive
+  integer; invalid values fall back to the default). Memory-only, no new dependencies,
+  and the token is never written to any log.
 
 Test command note: run the suite with `npm test` (`node --test model-router/test/`). Beyond
 the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0.1` port with

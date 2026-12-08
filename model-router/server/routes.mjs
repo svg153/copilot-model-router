@@ -41,6 +41,8 @@ import {
     REVISION_CONFLICT_ERROR,
     REQUEST_TIMEOUT_ERROR,
     REQUEST_TIMED_OUT,
+    createRateLimiter,
+    rateLimitKey,
     readBody,
     sendJson,
     tokenMatches,
@@ -60,6 +62,9 @@ import { connect } from "./sse.mjs";
  *                     scheduler; defaults to req.setTimeout (production)
  *   sseMaxConnections, sseHeartbeatMs, sseRetryMs — #163/#197 SSE tuning
  *   vendorDir        — absolute path to the bundled third-party assets
+ *   rateLimiter      — optional #751 prebuilt limiter (tests inject their own
+ *                      clock); otherwise one is built from `rateLimitPerMin`
+ *   rateLimitPerMin  — #751 sliding-window budget for token-guarded POSTs
  * }
  */
 export function createRequestHandler(ctx) {
@@ -81,7 +86,13 @@ export function createRequestHandler(ctx) {
         sseRetryMs,
         vendorDir,
         computeInlineHashes: computeInlineHashesFn = computeInlineHashesLater,
+        // Issue #751: sliding-window rate limit for token-guarded POSTs. Tests
+        // can inject a ready limiter (own clock); production builds it here from
+        // the resolved per-minute budget.
+        rateLimiter,
+        rateLimitPerMin,
     } = ctx;
+    const postRateLimiter = rateLimiter ?? createRateLimiter({ limitPerMinute: rateLimitPerMin });
 
     return async function handle(req, res) {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -118,6 +129,26 @@ export function createRequestHandler(ctx) {
         if (entry.boundPort && host !== `127.0.0.1:${entry.boundPort}`) {
             sendJson(res, 403, { error: "unexpected Host" });
             return;
+        }
+
+        // Issue #751: in-memory sliding-window rate limit on POSTs. Bucketed by
+        // token (hashed) when one is supplied, else by client address, so an
+        // unauthenticated flood cannot exhaust the canvas's own bucket either.
+        // Exceeded -> sanitized 429 with a Retry-After header (seconds); the
+        // bucket key never reaches any log.
+        if (req.method === "POST") {
+            const decision = postRateLimiter.check(
+                rateLimitKey(req.headers, req.socket?.remoteAddress)
+            );
+            if (!decision.allowed) {
+                sendJson(
+                    res,
+                    429,
+                    { error: "Too many requests; slow down and retry." },
+                    { "Retry-After": String(decision.retryAfterSeconds) }
+                );
+                return;
+            }
         }
 
         if (req.method === "POST" && !tokenMatches(req.headers["x-router-token"], entry.token)) {
