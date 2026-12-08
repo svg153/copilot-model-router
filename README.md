@@ -695,13 +695,15 @@ Sus protecciones:
   `127.0.0.1:<puerto>`. **Sin CORS**: ninguna página de otro origen puede leer
   respuestas. **CSP** con `frame-ancestors 'none'`: el canvas no puede ser
   incrustado por páginas externas.
-- **Contrato de errores sanado (issues #108/#116/#120)**: al canvas solo llegan los
+- **Contrato de errores sanado (issues #108/#116/#120/#688)**: al canvas solo llegan los
   mensajes del conjunto cerrado `ClientError` (validación → 400; conflicto de
   revisión → 412 con `conflict: true` y el estado actual). Un fallo inesperado en el
-  propio guardado responde un **500 genérico** —«Error interno del servidor. Revisa el
-  registro de la extensión.»— y el detalle va **solo** al log de la extensión
-  (`logError`), nunca al JSON del canvas: no se filtran rutas absolutas, códigos
-  errno ni configuración interna. Ese log queda **recortado por defecto** a
+  propio guardado responde un **500 genérico** —«Internal server error; check the
+  extension log.» con `code: "internal-error"`— y el detalle va **solo** al log de la
+  extensión (`logError`), nunca al JSON del canvas: no se filtran rutas absolutas,
+  códigos errno ni configuración interna. Desde el issue #688 todo error con `code`
+  viaja con **texto neutro en el cable** y el canvas lo traduce a ES/EN
+  (`errorCodeDetail`). Ese log queda **recortado por defecto** a
   `nombre: mensaje` con las rutas absolutas saneadas (issue #144); define
   `MODEL_ROUTER_DEBUG_STACK=1` para restaurar el stack completo en el log local
   (opt-in explícito, solo para diagnóstico).
@@ -712,13 +714,14 @@ Sus protecciones:
   de respaldo que el canvas traduce al idioma de la UI), y registra el fallo en los
   **diagnósticos de enrutado**.
 
-EN: Sanitized error contract (issues #108/#116/#120). Only curated `ClientError`
+EN: Sanitized error contract (issues #108/#116/#120/#688). Only curated `ClientError`
 messages reach the canvas — validation failures as 400, revision conflicts as 412
 with `conflict: true` plus the current state. An unexpected failure during the save
-itself replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
-extensión.") while the detail goes **only** to the machine-local extension log via
+itself replies with a generic 500 ("Internal server error; check the extension log."
+carrying `code: "internal-error"`) while the detail goes **only** to the machine-local extension log via
 `logError`, never into the canvas JSON: absolute paths, errno codes and internal
-configuration never leak. That log is **truncated by default** to `Name: message`
+configuration never leak. Since issue #688 every code-tagged error ships **neutral
+wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. That log is **truncated by default** to `Name: message`
 with absolute paths scrubbed (issue #144); set `MODEL_ROUTER_DEBUG_STACK=1` to
 restore the full stack in the local log (explicit opt-in, diagnostics only). Deliberate exception (issue
 #120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing

@@ -408,7 +408,9 @@ test("POST /routers/apply sin routers devuelve 400", async () => {
     await postJson("routers/delete", { name: "broken-lane" });
     const res = await postJson("routers/apply", {});
     assert.equal(res.status, 400);
-    assert.match(res.body.error, /No hay routers/);
+    // Issue #688: neutral wire text + stable code; the canvas localizes it.
+    assert.equal(res.body.code, "no-routers-to-apply");
+    assert.match(res.body.error, /There are no routers to apply/);
 });
 
 test("POST /routers/delete y /routers/undo v\u00eda HTTP", async () => {

@@ -184,22 +184,21 @@ export function createRequestHandler(ctx) {
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
                     const router = wanted ? all.find((r) => r.name === wanted) : all[0];
                     if (!router) {
-                        // Issue #690: never echo raw user input. The name is only
-                        // included when it passes the router-name validation
-                        // (isSafeRouterName: shape + reserved list), so control
-                        // characters, oversized strings or markup cannot flow
-                        // into the response; anything else gets a generic message.
+                        // Issue #690 + #688: never echo raw user input; the name is
+                        // only included when it passes isSafeRouterName (shape +
+                        // reserved list). Neutral wire text + stable code; the canvas
+                        // localizes via errorCodeDetail.
                         sendJson(
                             res,
                             400,
                             wanted
                                 ? {
                                     error: isSafeRouterName(wanted)
-                                        ? `No existe el router «${wanted}».`
+                                        ? `The router «${wanted}» does not exist.`
                                         : "No existe el router.",
                                     code: "router-not-found",
                                 }
-                                : { error: "No hay routers que aplicar.", code: "no-routers-to-apply" },
+                                : { error: "There are no routers to apply.", code: "no-routers-to-apply" },
                         );
                         return;
                     }
@@ -260,7 +259,8 @@ export function createRequestHandler(ctx) {
                     return;
                 }
                 reportUnexpected(error);
-                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+                // Issue #688: the generic 500 also ships its stable code.
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
             }
             return;
         }
@@ -312,8 +312,9 @@ export function createRequestHandler(ctx) {
                             // reload and retry. No internals, same HTTP contract.
                             // Issue #682: same stable code as the #666 400 bodies so
                             // the renderer's errorCodeDetail can localize this message.
+                            // Issue #688: neutral wire text, localized by the code.
                             sendJson(res, 412, {
-                                error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
+                                error: "Another write saved changes before you; reload and retry.",
                                 code: "revision-conflict",
                                 conflict: true,
                                 routing: await loadRouting(),
@@ -353,7 +354,8 @@ export function createRequestHandler(ctx) {
                     return;
                 }
                 reportUnexpected(error);
-                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+                // Issue #688: the generic 500 also ships its stable code.
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
             }
             return;
         }
@@ -411,7 +413,8 @@ export function createRequestHandler(ctx) {
                 reportUnexpected(new Error(
                     "CSP hash computation produced empty results — refusing to serve 'unsafe-inline' (issue #484)"
                 ));
-                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+                // Issue #688: the generic 500 also ships its stable code.
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
                 return;
             }
             const scriptSrc = "'self' " + scriptHashes.join(" ");

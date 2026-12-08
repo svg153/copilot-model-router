@@ -29,7 +29,8 @@ const routing = await import("../routing.mjs");
 // Stand-in for a raw internal failure: a filesystem path and an SDK-shaped
 // message that must never appear in an HTTP response.
 const LEAK_MARKER = "ENOENT: no such file or directory, open 'C:\\Users\\tester\\secrets\\router-token.json'";
-const GENERIC_PATTERN = /^Error interno/;
+// Issue #688: the generic 500 ships neutral EN text + a stable code.
+const GENERIC_PATTERN = /^Internal server error/;
 
 const stubCatalog = {
     providers: [
@@ -87,7 +88,10 @@ async function postJson(path, body) {
 /** The reply must carry only the generic message and none of the internals. */
 function assertSanitized500({ res, text, body }) {
     assert.equal(res.status, 500);
-    assert.deepEqual(Object.keys(body), ["error"], "the 500 body must hold nothing but the generic error");
+    // Issue #688: the generic 500 now also carries its stable code next to the
+    // neutral text, and nothing else.
+    assert.deepEqual(Object.keys(body), ["error", "code"], "the 500 body must hold nothing but the generic error and its code");
+    assert.equal(body.code, "internal-error");
     assert.match(body.error, GENERIC_PATTERN);
     assert.ok(!text.includes(LEAK_MARKER), "raw internal message leaked to the client");
     assertNoPathLeak(text, "the error body", [home]);
@@ -218,13 +222,17 @@ test("POST /routing with a stale baseRevision keeps its controlled 412", async (
     assert.equal(body.conflict, true);
     // Issue #537: cross-process detection is reliable now (withRoutingLock);
     // the message must not claim it is best-effort anymore.
-    assert.equal(body.error, "Otra escritura guardó cambios antes que tú; recarga y reintenta.");
+    // Issue #688: neutral wire text, localized by the canvas via the code.
+    assert.equal(body.code, "revision-conflict");
+    assert.equal(body.error, "Another write saved changes before you; reload and retry.");
 });
 
 test("POST /routers/apply for an unknown router keeps its controlled 400", async () => {
     const { res, body } = await postJson("routers/apply", { name: "inexistent" });
     assert.equal(res.status, 400);
-    assert.equal(body.error, "No existe el router «inexistent».");
+    // Issue #688: neutral wire text + stable code; the canvas localizes it.
+    assert.equal(body.code, "router-not-found");
+    assert.equal(body.error, "The router «inexistent» does not exist.");
 });
 
 test("POST /routers/apply never echoes an invalid router name (issue #690)", async () => {

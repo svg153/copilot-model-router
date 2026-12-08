@@ -48,7 +48,9 @@ export async function run(ctx) {
             // The failed apply: a router that does not exist is a curated 400.
             const failed = await post("routers/apply", { name: "e2e-ghost-router" });
             assert.equal(failed.res.status, 400, `failed apply: ${failed.res.status}: ${failed.text}`);
-            assert.match(failed.json.error, /No existe el router/, "curated ClientError message");
+            // Issue #688: the wire text is neutral; the stable code localizes it.
+            assert.equal(failed.json.code, "router-not-found");
+            assert.match(failed.json.error, /does not exist/, "curated message");
             assertNoPathLeak(failed.text, "the failed-apply 400 body");
 
             // The rejection changed nothing: same revision, same pin on disk view.
@@ -159,8 +161,10 @@ export async function run(ctx) {
                 assert.equal(res.status, 500, `throwing catalog dependency: ${res.status}`);
                 const text = await res.text();
                 const body = JSON.parse(text);
-                assert.deepEqual(Object.keys(body), ["error"], "the 500 body holds nothing but the generic error");
+                // Issue #688: the generic 500 also carries its stable code.
+                assert.deepEqual(Object.keys(body), ["error", "code"], "the 500 body holds nothing but the generic error and its code");
                 assert.equal(body.error, GENERIC_INTERNAL_ERROR, "the generic #108 message, verbatim");
+                assert.equal(body.code, "internal-error");
                 assert.equal(res.headers.get("cache-control"), "no-store", "the 500 is no-store");
                 assert.ok(!text.includes(home), "the 500 body never leaks the temp home path");
                 assertNoPathLeak(text, "the sanitized 500 body");

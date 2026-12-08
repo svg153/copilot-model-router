@@ -198,8 +198,10 @@ report(
             assert.equal(res.status, 500, `throwing catalog -> 500, got ${res.status}`);
             const text = await res.text();
             const body = JSON.parse(text);
-            assert.deepEqual(Object.keys(body), ["error"], "the 500 body holds nothing but the generic error");
+            // Issue #688: the generic 500 also carries its stable code.
+            assert.deepEqual(Object.keys(body), ["error", "code"], "the 500 body holds nothing but the generic error and its code");
             assert.equal(body.error, GENERIC_INTERNAL_ERROR, "the generic sanitized message, verbatim");
+            assert.equal(body.code, "internal-error");
             assert.equal(res.headers.get("cache-control"), "no-store", "the 500 is no-store");
             assert.ok(!text.includes(home), "the 500 body never leaks the temp home path");
             assertNoPathLeak(text, "the sanitized 500 body");

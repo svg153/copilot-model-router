@@ -4046,6 +4046,8 @@ function errorCodeDetail(code) {
     case "profile-bad-version": return L("La versión del perfil no es compatible.", "The profile version is not compatible.");
     case "profile-missing-routing": return L("El perfil no incluye un objeto routing válido.", "The profile does not include a valid routing object.");
     case "profile-missing-routers": return L("El perfil debe incluir un array routers.", "The profile must include a routers array.");
+    case "profile-router-invalid": return L("El documento del router no pasó la validación de integridad; import cancelado.", "The router document failed integrity validation; import cancelled.");
+    case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     default: return "";
   }
 }
@@ -4072,9 +4074,15 @@ function friendlyError(error) {
              "Reopen the panel to get a fresh token, then repeat the action.");
   }
   if (status >= 500) {
+    // Issue #688: un código conocido (p.ej. "internal-error") aporta su texto
+    // localizado en vez del detalle crudo del servidor, que puede estar en
+    // otro idioma; uno desconocido conserva el detalle como antes.
+    var internalCodeText = errorCodeDetail(error && error.code);
     return L("El servidor local devolvió un error interno (HTTP " + status + "). ",
              "The local server returned an internal error (HTTP " + status + "). ") +
-           (detail ? L("Detalle: ", "Details: ") + detail + ". " : "") +
+           (internalCodeText
+             ? internalCodeText + " "
+             : detail ? L("Detalle: ", "Details: ") + detail + ". " : "") +
            L("Reintenta en un momento; si persiste, pulsa «Actualizar» para recargar los datos.",
              "Retry shortly; if it persists, press «Refresh» to reload the data.");
   }

@@ -107,10 +107,12 @@ async function assertSanitized500(res, { expectedLogged = true } = {}) {
     const text = await res.text();
     assert.equal(res.status, 500);
 
-    // Body must contain exactly { error: GENERIC_INTERNAL_ERROR }
+    // Issue #688: the body holds exactly { error, code } — the generic text
+    // plus the stable "internal-error" code the canvas localizes.
     const body = JSON.parse(text);
-    assert.deepEqual(Object.keys(body), ["error"]);
+    assert.deepEqual(Object.keys(body), ["error", "code"]);
     assert.equal(body.error, GENERIC_INTERNAL_ERROR);
+    assert.equal(body.code, "internal-error");
 
     // Must carry no-store so nothing is cached by intermediaries.
     assert.equal(res.headers.get("Cache-Control"), "no-store");

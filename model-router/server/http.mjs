@@ -13,11 +13,16 @@ export const MAX_BODY_BYTES = 256 * 1024;
 // frames) must never reach the canvas JSON. Anything outside the closed set of
 // ClientError messages gets this generic reply, and only the extension log
 // channel receives the detail.
-export const GENERIC_INTERNAL_ERROR = "Error interno del servidor. Revisa el registro de la extensión.";
+// Issue #688: error replies ship neutral (non-localized) text next to a stable
+// machine-readable code; the canvas localizes via errorCodeDetail. Keeping the
+// wire text language-neutral means no hardcoded Spanish leaks into responses.
+export const GENERIC_INTERNAL_ERROR = "Internal server error; check the extension log.";
 
 // Issue #278: sanitized 408 reply for a request that stalled past the idle
 // timeout. Generic, no internal detail (no path, no timer value semantics).
-export const REQUEST_TIMEOUT_ERROR = "Tiempo de espera de la solicitud agotado.";
+// Issue #688: neutral wire text, localized by the canvas via the
+// "request-timeout" code the reply already carries.
+export const REQUEST_TIMEOUT_ERROR = "The request timed out.";
 
 // Marks a request whose socket was destroyed by the idle timeout, so the
 // handler's resulting rejection is recognised as an expected disconnect rather

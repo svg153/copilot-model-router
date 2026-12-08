@@ -113,6 +113,21 @@ test("routers undo with no history answers 400 carrying the no-undo-snapshot cod
     assert.match(res.json.error, /deshacer/i);
 });
 
+// Issue #688: the generic 500 reply also ships its stable code so the canvas
+// can localize it instead of leaking raw wire text.
+test("unexpected failure during POST /routing answers 500 with the internal-error code and neutral text", async () => {
+    const ctx = baseCtx();
+    ctx.notifyAfterPersist = async () => { throw new Error("boom interno"); };
+    // Valid routing patch (same shape as the seeded routing.json) so the write
+    // succeeds and the failure lands in notifyAfterPersist → the generic 500.
+    const patch = { version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } };
+    const res = await invoke(ctx, post("/routing", patch));
+    assert.equal(res.statusCode, 500);
+    assert.equal(res.json.code, "internal-error");
+    assert.equal(res.json.error, "Internal server error; check the extension log.");
+    assert.equal(res.headers["Cache-Control"], "no-store");
+});
+
 // --- renderer layer ----------------------------------------------------------
 
 const { CLIENT_ACTIONS } = await import("../renderer/routing-view.mjs");
@@ -167,6 +182,30 @@ test("a status error without code keeps the previous raw-detail behaviour", () =
     assert.ok(out.includes("mensaje viejo"), out);
 });
 
+// Issue #688: the 500 branch prefers the localized code text over raw detail.
+test("a 500 with the internal-error code renders localized text in Spanish", () => {
+    const out = renderError("es", { status: 500, code: "internal-error", serverError: "Internal server error; check the extension log." });
+    assert.ok(out.includes("Error interno del servidor"), out);
+    assert.ok(!out.includes("Detalle:"), "el texto crudo no debe anteponerse cuando hay código conocido");
+});
+
+test("a 500 with the internal-error code renders localized text in English", () => {
+    const out = renderError("en", { status: 500, code: "internal-error", serverError: "Internal server error; check the extension log." });
+    assert.ok(out.includes("Internal server error; check the extension log."), out);
+});
+
+test("a 500 without a known code keeps the previous raw-detail behaviour", () => {
+    const out = renderError("es", { status: 500, serverError: "detalle crudo" });
+    assert.ok(out.includes("Detalle: detalle crudo"), out);
+});
+
+test("profile-router-invalid renders localized text in both languages", () => {
+    const es = renderError("es", { status: 400, code: "profile-router-invalid", serverError: "The router document failed integrity validation; import cancelled." });
+    assert.ok(es.includes("import cancelado"), es);
+    const en = renderError("en", { status: 400, code: "profile-router-invalid", serverError: "The router document failed integrity validation; import cancelled." });
+    assert.ok(en.includes("import cancelled."), en);
+});
+
 // --- closed-set contract between server codes and renderer map ---------------
 
 // Every code the server can emit must exist in the renderer map (both ways):
@@ -194,6 +233,8 @@ const SERVER_CODES = [
     "profile-missing-routers",
     "request-timeout",
     "no-routers-to-apply",
+    "internal-error",
+    "profile-router-invalid",
 ];
 
 const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);

@@ -46,7 +46,9 @@ const routing = await import("../routing.mjs");
 const { ClientError, saveRouter, deleteRouter, undoRouting, undoRouters, ROUTING_BAK_FILE } = routing;
 const { startServer } = await import("../server.mjs");
 
-const GENERIC_PATTERN = /^Error interno/;
+// Issue #688: the generic 500 ships neutral EN text; the pattern identifies it
+// so a curated 400 can never be confused with it.
+const GENERIC_PATTERN = /^Internal server error/;
 const VALID_ROUTE = { name: "plan", models: ["custom/plan"] };
 const VALID_DOC = { version: 1, name: "guardian-lane", switching: "manual", routes: [VALID_ROUTE] };
 

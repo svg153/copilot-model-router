@@ -165,7 +165,9 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
                     const json = `${JSON.stringify(router, null, 2)}\n`;
                     const reparsed = JSON.parse(json);
                     if (!reparsed || reparsed.name !== router.name) {
-                        throw new ClientError(`El documento del router "${router.name}" falló la validación de integridad; import cancelado.`);
+                        // Issue #688: stable code + neutral wire text so the canvas
+                        // localizes via errorCodeDetail instead of leaking ES here.
+                        throw new ClientError(`The router "${router.name}" document failed integrity validation; import cancelled.`, "profile-router-invalid");
                     }
                     return { name: router.name, file: join(ROUTERS_DIR, `${router.name}.json`), json };
                 });

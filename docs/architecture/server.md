@@ -188,7 +188,11 @@ the current state). Since issue #666 curated 400 replies also carry a stable
 machine-readable `code` (kebab-case closed set, e.g. `invalid-router-doc`,
 `revision-conflict`) next to `error`; the canvas maps known codes to localized
 text (`errorCodeDetail` in `renderer/client-actions.mjs`) and unknown codes fall
-back to the raw message, so a version skew can never blank errors out. An
+back to the raw message, so a version skew can never blank errors out. Since
+issue #688 every code-tagged error reply (400/408/412) ships **neutral,
+non-localized wire text**, and the generic 500 also carries
+`code: "internal-error"`; localization lives solely in the canvas map, so no
+hardcoded Spanish leaks into HTTP responses. An
 unexpected failure replies with a generic 500 and the
 detail goes only to the machine-local extension log. Once `routing.json` is
 already written, a failure in a *post-persist* step (subagent-settings push or
@@ -202,7 +206,11 @@ curadas llevan además un `code` estable legible por máquina (conjunto cerrado 
 kebab-case, p. ej. `invalid-router-doc`, `revision-conflict`) junto a `error`; el
 canvas traduce los códigos conocidos a texto localizado (`errorCodeDetail` en
 `renderer/client-actions.mjs`) y los desconocidos caen al mensaje crudo, de modo
-que un descuadre de versiones nunca deja errores en blanco. Un fallo inesperado
+que un descuadre de versiones nunca deja errores en blanco. Desde el issue #688
+toda respuesta de error con `code` (400/408/412) envía **texto neutro en el cable,
+no localizado**, y el 500 genérico también lleva `code: "internal-error"`; la
+localización vive solo en el mapa del canvas, así ningún español hardcodeado se
+cuela en las respuestas HTTP. Un fallo inesperado
 responde un 500 genérico
 y el detalle va solo al log local de la extensión. Una vez `routing.json` ya está
 escrito, un fallo en un paso *post-persistencia* (empuje de ajustes de subagente o
@@ -218,12 +226,14 @@ write with **412** (optimistic concurrency, issue #182). Every 412 reply carries
 `Cache-Control: no-store`.
 
 - `POST /routing`, `/reset`, `/undo` (`server/routes.mjs`): body
-  `{ error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
-  conflict: true, routing: <current state>, revision: <current fingerprint> }`.
+  `{ error: "Another write saved changes before you; reload and retry.",
+  code: "revision-conflict", conflict: true, routing: <current state>,
+  revision: <current fingerprint> }`.
   Since issues #523/#534 the check-and-write run inside `withRoutingLock` (an
   atomic cross-process lock file), so this verdict is **reliable across
   processes**; #548 updated the message accordingly and dropped the old
-  "best-effort" caveat.
+  "best-effort" caveat. Since issue #688 the wire text is neutral and the
+  canvas localizes it via the `revision-conflict` code.
 - `POST /routers/*`: body `{ error: <curated message>, conflict: true,
   routers: <current list>, revision: <current fingerprint> }`. The routers
   mutex is still an in-process promise chain, so cross-process detection here
@@ -261,12 +271,14 @@ coincide, rechaza la escritura con **412** (concurrencia optimista, issue #182).
 Toda respuesta 412 lleva `Cache-Control: no-store`.
 
 - `POST /routing`, `/reset`, `/undo` (`server/routes.mjs`): cuerpo
-  `{ error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
-  conflict: true, routing: <estado actual>, revision: <huella actual> }`. Desde
+  `{ error: "Another write saved changes before you; reload and retry.",
+  code: "revision-conflict", conflict: true, routing: <estado actual>,
+  revision: <huella actual> }`. Desde
   los issues #523/#534 la comprobación y la escritura se ejecutan dentro de
   `withRoutingLock` (fichero de bloqueo atómico entre procesos), por lo que este
   veredicto es **fiable entre procesos**; #548 actualizó el mensaje y eliminó la
-  antigua advertencia de «mejor esfuerzo».
+  antigua advertencia de «mejor esfuerzo». Desde el issue #688 el texto del
+  cable es neutro y el canvas lo traduce vía el código `revision-conflict`.
 - `POST /routers/*`: cuerpo `{ error: <mensaje curado>, conflict: true,
   routers: <lista actual>, revision: <huella actual> }`. El mutex de routers
   sigue siendo una cadena de promesas intra-proceso, así que la detección entre

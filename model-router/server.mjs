@@ -177,7 +177,7 @@ export async function startServer(deps) {
                 res.end();
                 return;
             }
-            sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR });
+            sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
         });
     });
 

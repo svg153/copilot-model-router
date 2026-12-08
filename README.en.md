@@ -493,13 +493,14 @@ Its protections:
 - **Anti DNS-rebinding**: any `Host` that is not `127.0.0.1:<port>` is rejected. **No CORS**:
   no page from another origin can read responses. **CSP** with `frame-ancestors 'none'`: the
   canvas cannot be embedded by external pages.
-- **Sanitized error contract (issues #108/#116/#120)**: only curated `ClientError` messages
+- **Sanitized error contract (issues #108/#116/#120/#688)**: only curated `ClientError` messages
   reach the canvas — validation failures as 400, revision conflicts as 412 with
   `conflict: true` plus the current state. An unexpected failure during the save itself
-  replies with a generic 500 ("Error interno del servidor. Revisa el registro de la
-  extensión.") while the detail goes **only** to the machine-local extension log via
+  replies with a generic 500 ("Internal server error; check the extension log."
+  carrying `code: "internal-error"`) while the detail goes **only** to the machine-local extension log via
   `logError`, never into the canvas JSON: absolute paths, errno codes and internal
-  configuration never leak. That log is **truncated by default** to `Name: message` with
+  configuration never leak. Since issue #688 every code-tagged error ships **neutral
+  wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. That log is **truncated by default** to `Name: message` with
   absolute paths scrubbed (issue #144); set `MODEL_ROUTER_DEBUG_STACK=1` to restore the full
   stack in the local log (explicit opt-in, diagnostics only). Deliberate exception (issue
   #120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing settings
