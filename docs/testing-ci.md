@@ -111,7 +111,12 @@ here) and never logs the token.
 npm run e2e && npm run e2e:errors && npm run e2e:renderer`, fail-fast in that
 order — for nightly checks or a manual pre-merge pass. It adds no logic of its
 own: it reuses the existing `smoke`, `e2e`, `e2e:errors` and `e2e:renderer`
-scripts.
+scripts. Since issue #803 the suite also carries flow 26
+(`scripts/e2e/metrics-history.mjs`): the real-HTTP coverage of
+`GET /routers/metrics` — the 401 token guard and `no-store` on every reply,
+coherent `applyOk`/`importOk`/`undoOk` counters after landed mutations
+(per-router buckets summing to the totals), and the append-only history
+rotating down to the 50-entry bound once more than 50 entries land.
 
 `npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) is the bulk-only
 companion: it runs the two bulk flows — the #750 export/import round-trip and
@@ -170,7 +175,12 @@ defecto aquí) y nunca registra el token.
 smoke && npm run e2e && npm run e2e:errors && npm run e2e:renderer`, con fallo
 rápido en ese orden — para las comprobaciones nocturnas o un pase manual
 pre-merge. No añade lógica propia: reutiliza los scripts existentes `smoke`,
-`e2e`, `e2e:errors` y `e2e:renderer`.
+`e2e`, `e2e:errors` y `e2e:renderer`. Desde la issue #803 la suite incluye
+también el flow 26 (`scripts/e2e/metrics-history.mjs`): la cobertura HTTP real
+de `GET /routers/metrics` — el guard de token con 401 y `no-store` en todas las
+respuestas, contadores `applyOk`/`importOk`/`undoOk` coherentes tras mutaciones
+landed (los buckets por router suman los totales) y la rotación del historial
+append-only hasta el límite de 50 entradas cuando se superan las 50.
 
 `npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) es el companion
 exclusivo de bulk: ejecuta los dos flujos bulk — el round-trip de
