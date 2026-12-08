@@ -736,7 +736,12 @@ Sus protecciones:
   extensión (`logError`), nunca al JSON del canvas: no se filtran rutas absolutas,
   códigos errno ni configuración interna. Desde el issue #688 todo error con `code`
   viaja con **texto neutro en el cable** y el canvas lo traduce a ES/EN
-  (`errorCodeDetail`). Ese log queda **recortado por defecto** a
+  (`errorCodeDetail`). Desde el issue #745 **todo** error que responde el servidor
+  (también los 403 del guardián de `Host`/token y los 404 de rutas desconocidas o
+  vendor) lleva un `code` estable y legible por máquina — p. ej. `not-found`,
+  `unexpected-host`, `invalid-router-token`, `vendor-not-bundled`, además de los
+  ya documentados de perfiles/importación — para que el renderer localice el texto
+  sin parses de mensajes. Ese log queda **recortado por defecto** a
   `nombre: mensaje` con las rutas absolutas saneadas (issue #144); define
   `MODEL_ROUTER_DEBUG_STACK=1` para restaurar el stack completo en el log local
   (opt-in explícito, solo para diagnóstico).
@@ -754,7 +759,12 @@ itself replies with a generic 500 ("Internal server error; check the extension l
 carrying `code: "internal-error"`) while the detail goes **only** to the machine-local extension log via
 `logError`, never into the canvas JSON: absolute paths, errno codes and internal
 configuration never leak. Since issue #688 every code-tagged error ships **neutral
-wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. That log is **truncated by default** to `Name: message`
+wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. Since issue
+#745 **every** error the server answers (including the `Host`/token guard 403s and
+the unknown-route and vendor 404s) carries a stable machine-readable `code` — e.g.
+`not-found`, `unexpected-host`, `invalid-router-token`, `vendor-not-bundled`, on top
+of the already-documented profile/import codes — so the renderer localizes text
+without parsing messages. That log is **truncated by default** to `Name: message`
 with absolute paths scrubbed (issue #144); set `MODEL_ROUTER_DEBUG_STACK=1` to
 restore the full stack in the local log (explicit opt-in, diagnostics only). Deliberate exception (issue
 #120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing

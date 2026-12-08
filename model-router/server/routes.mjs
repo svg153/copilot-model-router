@@ -114,14 +114,16 @@ export function createRequestHandler(ctx) {
         }
 
         // DNS-rebinding guard: only answer for the loopback host we bound to.
+        // Issue #745: every error reply ships a stable machine-readable code so
+        // the canvas can localize it (errorCodeDetail) instead of echoing raw text.
         const host = req.headers.host ?? "";
         if (entry.boundPort && host !== `127.0.0.1:${entry.boundPort}`) {
-            sendJson(res, 403, { error: "unexpected Host" });
+            sendJson(res, 403, { error: "unexpected Host", code: "unexpected-host" });
             return;
         }
 
         if (req.method === "POST" && !tokenMatches(req.headers["x-router-token"], entry.token)) {
-            sendJson(res, 403, { error: "missing or invalid X-Router-Token" });
+            sendJson(res, 403, { error: "missing or invalid X-Router-Token", code: "invalid-router-token" });
             return;
         }
 
@@ -246,7 +248,7 @@ export function createRequestHandler(ctx) {
                         if (warningCode) result.warningCode = warningCode;
                     }
                 } else {
-                    sendJson(res, 404, { error: "not found" });
+                    sendJson(res, 404, { error: "not found", code: "not-found" });
                     return;
                 }
                 // Issue #181: save/rename/delete/undo already carry the new depth in
@@ -412,7 +414,7 @@ export function createRequestHandler(ctx) {
             const name = url.pathname.slice("/vendor/".length);
             // Basename only, .js only: never let a request walk out of vendor/.
             if (!/^[A-Za-z0-9._-]+\.js$/.test(name) || name.includes("..")) {
-                sendJson(res, 404, { error: "not found" });
+                sendJson(res, 404, { error: "not found", code: "not-found" });
                 return;
             }
             try {
@@ -425,7 +427,7 @@ export function createRequestHandler(ctx) {
                 });
                 res.end(source);
             } catch {
-                sendJson(res, 404, { error: `${name} is not bundled` });
+                sendJson(res, 404, { error: `${name} is not bundled`, code: "vendor-not-bundled" });
             }
             return;
         }
@@ -486,6 +488,7 @@ export function createRequestHandler(ctx) {
             return;
         }
 
-        sendJson(res, 404, { error: "not found" });
+        // Issue #745: the catch-all route miss also ships its stable code.
+        sendJson(res, 404, { error: "not found", code: "not-found" });
     };
 }

@@ -58,6 +58,12 @@ function errorCodeDetail(code) {
     case "router-profile-missing-router": return L("El perfil de router no incluye un router válido.", "The router profile does not include a valid router.");
     case "router-profile-unknown-fields": return L("El perfil de router incluye campos desconocidos; import cancelado.", "The router profile includes unknown fields; import cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
+    // Issue #745: transporte/enrutado — cada respuesta de error del servidor
+    // lleva un código estable que el canvas traduce.
+    case "unexpected-host": return L("Host inesperado; la petición fue rechazada.", "Unexpected host; the request was rejected.");
+    case "invalid-router-token": return L("Falta o no es válido el token del router.", "Missing or invalid router token.");
+    case "not-found": return L("Recurso no encontrado.", "Not found.");
+    case "vendor-not-bundled": return L("Ese archivo no está incluido en el paquete.", "That file is not bundled.");
     default: return "";
   }
 }
