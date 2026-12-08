@@ -489,8 +489,9 @@ report(
             const text = await res.text();
             assert.equal(res.status, 403, `${label}: guard -> 403, got ${res.status}: ${text}`);
             const body = JSON.parse(text);
-            assert.deepEqual(Object.keys(body), ["error"], `${label}: the 403 body carries only the guard text`);
+            assert.deepEqual(Object.keys(body), ["error", "code"], `${label}: the 403 body carries the guard text and its machine code`);
             assert.equal(body.error, "missing or invalid X-Router-Token", `${label}: fixed neutral guard text`);
+            assert.equal(body.code, "invalid-router-token", `${label}: machine code from #745`);
             assertNoPathLeak(text, `the ${label} 403 body`);
         }
         assert.equal((await get("routers")).json.revision, before, "the refused posts wrote nothing");
