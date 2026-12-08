@@ -243,6 +243,12 @@ function doImportProfile() {
         confirmImportRouterProfile(profile);
         return;
       }
+      // Issue #750: a bulk profile only adds/replaces routers, so it takes its
+      // own confirm flow too instead of the routing-replacing import.
+      if (profile && profile.format === "copilot-model-router-bulk-router-profile") {
+        confirmImportBulkProfile(profile);
+        return;
+      }
       confirmImportProfile(profile);
     }).catch(function () {
       setRoutersStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
@@ -369,6 +375,148 @@ async function applyImportRouterProfile(profile) {
       return;
     }
     setRoutersStatus(L("No se pudo importar el router: ", "Could not import the router: ") + friendlyError(error), "err");
+  }
+}
+
+// Issue #750: export/import en lote de routers con selección. El export pide al
+// servidor los routers seleccionados (GET /routers/export-bulk?name=…) y descarga
+// el documento bulk portable (whitelist estricta, sin secretos); el import pasa
+// por un modal de confirmación y el servidor valida TODOS los items antes de
+// escribir — si alguno falla, el 400 trae items con el código por ítem y nada
+// se escribe. Escrito en lote, cada router queda revertible en «Deshacer».
+
+/**
+ * Descarga el documento bulk de los nombres dados y lanza un Error con el
+ * payload del servidor cuando la respuesta no es ok. Separado de
+ * doExportBulkRouters() para que los tests de flujo (vm sin DOM de descarga)
+ * puedan verificar el contrato HTTP sin disparar el download.
+ */
+async function loadBulkExport(names) {
+  var query = names.map(function (name) { return "name=" + encodeURIComponent(name); }).join("&");
+  var response = await fetch("/routers/export-bulk?" + query);
+  var payload = null;
+  try { payload = await response.json(); } catch (_) {}
+  if (!response.ok) {
+    var error = new Error(payload && payload.error ? payload.error : "HTTP " + response.status);
+    error.status = response.status;
+    if (payload && typeof payload.code === "string") error.code = payload.code;
+    throw error;
+  }
+  return payload;
+}
+
+async function doExportBulkRouters() {
+  var names = selectedRouterNames();
+  if (!names.length) {
+    setRoutersStatus(L("Selecciona al menos un router para exportar.", "Select at least one router to export."), "warn");
+    return;
+  }
+  try {
+    var profile = await loadBulkExport(names);
+    var blob = new Blob([JSON.stringify(profile, null, 2) + "\n"], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "routers-bulk-" + names.length + ".json";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setRoutersStatus(
+      L(names.length + " router(s) exportados a «routers-bulk-", names.length + " router(s) exported to «routers-bulk-") +
+      names.length + L(".json» (sin secretos).", ".json» (no secrets)."), "ok");
+  } catch (error) {
+    setRoutersStatus(L("No se pudo exportar la selección: ", "Could not export the selection: ") + friendlyError(error), "err");
+  }
+}
+
+function doImportBulkProfileFile() {
+  var input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.onchange = function () {
+    var file = input.files && input.files[0];
+    if (!file) return;
+    file.text().then(function (raw) {
+      var profile;
+      try {
+        profile = JSON.parse(raw);
+      } catch (_) {
+        setRoutersStatus(L("El fichero no contiene un JSON válido.", "The file does not contain valid JSON."), "err");
+        return;
+      }
+      if (!profile || profile.format !== "copilot-model-router-bulk-router-profile") {
+        setRoutersStatus(L("El fichero no es un perfil bulk de routers válido.", "The file is not a valid bulk routers profile."), "err");
+        return;
+      }
+      confirmImportBulkProfile(profile);
+    }).catch(function () {
+      setRoutersStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
+    });
+  };
+  input.click();
+}
+
+function confirmImportBulkProfile(profile) {
+  var routers = Array.isArray(profile && profile.routers) ? profile.routers : [];
+  var names = routers.map(function (entry) {
+    return entry && typeof entry.name === "string" ? entry.name : "?";
+  });
+  var chrome = modalChrome(L("Importar lote de routers", "Import bulk routers"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Importar este perfil añade o reemplaza " + routers.length + " router(s): ",
+      "Importing this profile adds or replaces " + routers.length + " router(s): ") +
+      names.join(", ") + L(". El enrutado actual no se toca y el servidor valida todos los routers antes de escribir. ¿Continuar?",
+        ". The current routing is untouched and the server validates every router before writing. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Importar lote", "Import bulk") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return applyImportBulkProfile(profile); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
+async function applyImportBulkProfile(profile) {
+  setRoutersStatus(L("Importando lote de routers…", "Importing bulk routers…"));
+  try {
+    var payload = await post("/routers/import-bulk", Object.assign({}, profile, { baseRevision: routersRevision }));
+    // La respuesta trae la revisión nueva de routers/ tras la última escritura.
+    if (payload && typeof payload.revision === "string" && payload.revision) routersRevision = payload.revision;
+    rememberRoutersUndos(payload);
+    bulkSelection = Object.create(null);
+    routerEditorDraft = null;
+    var refreshWarning = await refreshRoutersFromServer();
+    renderAll();
+    setRoutersStatus(
+      L(payload.imported + " router(s) importados. Quedan ", "Imported ") + payload.imported +
+      L(" router(s). ") + payload.undos + L(" deshacer(es) de routers disponibles.", " routers undo(s) available.") + refreshWarning,
+      refreshWarning ? "warn" : "ok"
+    );
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      setRoutersStatus(error.payload.error || L("Otra escritura cambió los routers antes que tú; recarga y reintenta.", "Another write changed the routers before you; reload and retry."), "err");
+      return;
+    }
+    // Issue #750: un 400 de validación por ítem reporta uno a uno los routers
+    // fallidos con su código estable traducido; nada se escribió.
+    var items = error && error.payload && Array.isArray(error.payload.items) ? error.payload.items : [];
+    var badItems = items.filter(function (item) { return item && item.ok === false; });
+    if (badItems.length) {
+      var report = badItems.map(function (item) {
+        var label = item.name ? "«" + item.name + "»" : L("ítem " + item.index, "item " + item.index);
+        var detail = errorCodeDetail(item.code);
+        return label + (detail ? " — " + detail : "");
+      }).join("; ");
+      setRoutersStatus(L("Importación cancelada; routers con errores: ", "Import cancelled; routers with errors: ") + report, "err");
+      return;
+    }
+    setRoutersStatus(L("No se pudo importar el lote: ", "Could not import the bulk profile: ") + friendlyError(error), "err");
   }
 }
 

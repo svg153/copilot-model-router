@@ -186,6 +186,9 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
         // El friendlyError real usa el detalle del servidor cuando existe; el
         // stub prioriza serverError para poder assertar el motivo concreto.
         friendlyError: (error) => String(error?.serverError ?? error?.message ?? error),
+        // Issue #750: el mapa code→texto vive en client-actions; en el harness
+        // bastamos con devolver el código para assertar el reporte por ítem.
+        errorCodeDetail: (code) => String(code || ""),
         UI_LANG: "es",
         effortLevels: ["low", "high"],
         modelPolicies: ["required", "preferred"],
@@ -251,6 +254,14 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
         doDeleteRouter: (name) => sandbox.doDeleteRouter(name),
         doApplyRouter: (name) => sandbox.doApplyRouter(name),
         moveRouter: (index, delta) => sandbox.moveRouter(index, delta),
+        // Issue #750: selección y acciones en lote para los renderer-flows.
+        get bulkSelection() { return sandbox.bulkSelection; },
+        selectedRouterNames: () => sandbox.selectedRouterNames(),
+        setBulkSelection: (name, checked) => sandbox.setBulkSelection(name, checked),
+        setBulkSelectionAll: (checked) => sandbox.setBulkSelectionAll(checked),
+        loadBulkExport: (names) => sandbox.loadBulkExport(names),
+        confirmImportBulkProfile: (profile) => sandbox.confirmImportBulkProfile(profile),
+        applyImportBulkProfile: (profile) => sandbox.applyImportBulkProfile(profile),
     };
 }
 

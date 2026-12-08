@@ -182,6 +182,8 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |
 | POST | `/routers/import-router` | `200 { router, revision, undos }` (issue #736) | `412` revision conflict, `400` `ClientError`, `500` generic |
+| GET | `/routers/export-bulk` | `200` whitelisted bulk profile of the selected routers (issue #750) | `400` `ClientError`, `500` generic |
+| POST | `/routers/import-bulk` | `200 { results, imported, revision, undos }` (issue #750) | `412` revision conflict, `400` `ClientError` (with `items` on `bulk-router-profile-invalid-items`), `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
@@ -282,6 +284,22 @@ curated `ClientError` 400 on anything malformed (`router-profile-invalid`,
 router behind `saveRouter` — honoring `baseRevision` with **412** on conflict and
 reverting through the usual routers undo stack.
 
+Bulk export/import with selection (issue #750): `GET
+/routers/export-bulk?name=<router>&name=<router>` returns `{ format:
+"copilot-model-router-bulk-router-profile", version: 1, exportedAt, routers: [...] }`
+with the same strict whitelist and secret sanitizing as the single-router export;
+an empty selection answers `400` (`bulk-router-profile-missing-routers`) and an
+unknown name `400` (`router-not-found`), never `500`. `POST /routers/import-bulk`
+validates the envelope (`bulk-router-profile-invalid`, `bulk-router-profile-bad-format`,
+`bulk-router-profile-bad-version` (never echoed back),
+`bulk-router-profile-unknown-fields`, `bulk-router-profile-missing-routers`) and
+**every item before writing anything** (all-or-nothing on validation): a failed
+item answers `400` (`bulk-router-profile-invalid-items`) carrying a per-position
+`items` array (`index`, safe `name` or `null`, `ok`, machine code and curated text
+— never raw user payloads). Only when everything validates are the routers written
+sequentially behind `saveRouter` (one undo snapshot each); `baseRevision` gates the
+first write, so a stale base still surfaces **412**. `routing.json` is untouched.
+
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
 conflict to the user (since issue #703 the canvas localizes both flows via the
@@ -349,6 +367,23 @@ documento y de las rutas → pines de modelo contra el catálogo vivo), responde
 `pins-unconfirmed`) y escribe el router vía `saveRouter` — honrando
 `baseRevision` con **412** en conflicto y revirtiendo por la pila de undo de
 routers de siempre.
+
+Exportación/importación en lote con selección (issue #750): `GET
+/routers/export-bulk?name=<router>&name=<router>` devuelve `{ format:
+"copilot-model-router-bulk-router-profile", version: 1, exportedAt, routers: [...] }`
+con la misma whitelist estricta y saneado de secretos que el export individual;
+una selección vacía responde `400` (`bulk-router-profile-missing-routers`) y un
+nombre desconocido `400` (`router-not-found`), nunca `500`. `POST
+/routers/import-bulk` valida el sobre (`bulk-router-profile-invalid`,
+`bulk-router-profile-bad-format`, `bulk-router-profile-bad-version` (nunca se
+eco), `bulk-router-profile-unknown-fields`, `bulk-router-profile-missing-routers`)
+y **cada ítem antes de escribir nada** (all-or-nothing en validación): un ítem
+fallido responde `400` (`bulk-router-profile-invalid-items`) con un array `items`
+por posición (`index`, `name` seguro o `null`, `ok`, código de máquina y texto
+curado — nunca payloads crudos del usuario). Solo si todo valida, los routers se
+escriben secuencialmente vía `saveRouter` (un snapshot de undo cada uno);
+`baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
+respondiendo **412**. `routing.json` no se toca.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

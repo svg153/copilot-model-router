@@ -218,7 +218,9 @@ test("profile-router-invalid renders localized text in both languages", () => {
 // reach the client in exactly two shapes:
 //   1. literal `code: "kebab-case"` inside the JSON reply bodies (sendJson);
 //   2. the code argument of `new ClientError(message, "kebab-case")` thrown by
-//      any server-reachable module (surfaced by routes.mjs as error.code).
+//      any server-reachable module (surfaced by routes.mjs as error.code). Since
+//      issue #750 the constructor also accepts an optional third `items` argument
+//      (bulk-import per-item report), so the code may be followed by `, <args>)`.
 // Uppercase errnos in comments (e.g. `code: "ENOSPC"`) are excluded by the
 // kebab-case pattern; dynamic `code: error.code` is covered via (2).
 //
@@ -231,7 +233,7 @@ test("profile-router-invalid renders localized text in both languages", () => {
 // never force an entry in errorCodeDetail — this gate is about server-emitted
 // codes only.
 const CODE_LITERAL_RE = /\bcode:\s*"([a-z][a-z0-9-]*)"/g;
-const CLIENT_ERROR_CODE_RE = /new ClientError\([\s\S]*?"([a-z][a-z0-9-]*)"\s*\)/g;
+const CLIENT_ERROR_CODE_RE = /new ClientError\([\s\S]*?"([a-z][a-z0-9-]*)"\s*(?:,\s*[\s\S]*?)?\)/g;
 
 const SERVER_SCAN_DIRS = ["server", "routing", "persistence"];
 

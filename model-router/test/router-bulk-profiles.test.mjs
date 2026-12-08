@@ -1,0 +1,357 @@
+// Issue #750: bulk export/import of routers with selection
+// ("exportación/importación en lote"). Mirrors the router-profiles.test.mjs
+// pattern (invoke + MockReq/MockRes) against a throwaway COPILOT_HOME with two
+// fixture routers so the real routing.mjs runs on disk but never touches the
+// developer's real config.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtemp, mkdir, writeFile, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
+
+// ---------------------------------------------------------------------------
+// Fixture: a minimal COPILOT_HOME with a valid routing + two routers.
+// ---------------------------------------------------------------------------
+const home = await mkdtemp(join(tmpdir(), "model-router-750-bulk-"));
+process.env.COPILOT_HOME = home;
+const extensions = join(home, "extensions", "model-router");
+const artifacts = join(extensions, "artifacts");
+const routersDir = join(extensions, "routers");
+await mkdir(artifacts, { recursive: true });
+await mkdir(routersDir, { recursive: true });
+
+await writeFile(
+    join(artifacts, "routing.json"),
+    JSON.stringify({
+        version: 1,
+        roles: { plan: { model: "custom/plan", effort: "high" }, execute: { model: "custom/execute" } },
+        subagents: { agents: {} },
+        activeRouter: "bulk-one",
+    }),
+);
+
+const ROUTER_ONE = {
+    version: 1,
+    name: "bulk-one",
+    displayName: "Bulk One",
+    description: "First fixture router for #750 tests.",
+    switching: "manual",
+    routes: [{ name: "default", models: ["custom/plan"], effort: "high" }],
+};
+const ROUTER_TWO = {
+    version: 1,
+    name: "bulk-two",
+    switching: "auto",
+    routes: [
+        { name: "quick", models: ["custom/execute"] },
+        { name: "deep", models: ["custom/plan"], effort: "high", enforcement: "required" },
+    ],
+};
+await writeFile(join(routersDir, "bulk-one.json"), JSON.stringify(ROUTER_ONE));
+await writeFile(join(routersDir, "bulk-two.json"), JSON.stringify(ROUTER_TWO));
+
+// ---------------------------------------------------------------------------
+// Helpers (copied from router-profiles.test.mjs for isolation).
+// ---------------------------------------------------------------------------
+class MockRes extends EventEmitter {
+    constructor() {
+        super();
+        this.statusCode = 0;
+        this.headers = {};
+        this.chunks = [];
+        this.headersSent = false;
+        this.writableEnded = false;
+    }
+    writeHead(status, headers = {}) {
+        this.statusCode = status;
+        Object.assign(this.headers, headers);
+        this.headersSent = true;
+        return this;
+    }
+    write(chunk) { this.chunks.push(String(chunk)); return true; }
+    end(chunk) {
+        if (chunk != null) this.chunks.push(chunk.toString("utf8"));
+        this.writableEnded = true;
+        this.emit("finish");
+        return this;
+    }
+    get body() { return this.chunks.join(""); }
+    get json() { try { return JSON.parse(this.body); } catch { return null; } }
+}
+
+class MockReq extends EventEmitter {
+    constructor({ method = "GET", url = "/", headers = {}, body = null } = {}) {
+        super();
+        this.method = method;
+        this.url = url;
+        this.headers = headers;
+        this.destroyed = false;
+        if (body != null) setImmediate(() => { this.emit("data", Buffer.from(body)); this.emit("end"); });
+    }
+    setTimeout() { return this; }
+    destroy() { this.destroyed = true; }
+}
+
+function baseCtx() {
+    return {
+        entry: { clients: new Set(), heartbeats: new Map(), token: "testtoken", boundPort: 0 },
+        fetchCatalog: async () => ({ providers: [{ id: "custom", models: [{ id: "custom/plan" }, { id: "custom/execute" }] }] }),
+        fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+        reportUnexpected: () => {},
+        notifyAfterPersist: async () => ({ applied: true, warning: "", warningCode: "" }),
+        withDegraded: (diag) => ({ ...(diag ?? {}), degraded: [] }),
+        broadcastRoutersDepth: async () => {},
+        requestTimeoutMs: 0,
+        sseMaxConnections: 4,
+        sseHeartbeatsMs: 20_000,
+        sseRetryMs: 3_000,
+        vendorDir: artifacts,
+    };
+}
+
+async function invoke(ctx, reqOpts) {
+    const req = new MockReq(reqOpts);
+    const res = new MockRes();
+    await (await import("../server/routes.mjs")).createRequestHandler(ctx)(req, res);
+    return res;
+}
+
+function post(path, body) {
+    return { method: "POST", url: path, headers: { "x-router-token": "testtoken" }, body: JSON.stringify(body) };
+}
+
+const { setDefaultCatalogLoader } = await import("../routing.mjs");
+const STUB_PROVIDERS = [{ id: "custom", models: [{ id: "custom/plan" }, { id: "custom/execute" }] }];
+setDefaultCatalogLoader(async () => STUB_PROVIDERS);
+
+after(async () => {
+    setDefaultCatalogLoader(null);
+    await rm(home, { recursive: true, force: true });
+});
+
+const BULK_FORMAT = "copilot-model-router-bulk-router-profile";
+
+function bulkExportBody() {
+    return {
+        format: BULK_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        routers: [structuredClone(ROUTER_ONE), structuredClone(ROUTER_TWO)],
+    };
+}
+
+// ---------------------------------------------------------------------------
+// GET /routers/export-bulk
+// ---------------------------------------------------------------------------
+test("GET /routers/export-bulk exports the selected routers with no-store", async () => {
+    const res = await invoke(baseCtx(), {
+        method: "GET",
+        url: "/routers/export-bulk?name=bulk-one&name=bulk-two",
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["Cache-Control"], "no-store");
+    const profile = res.json;
+    assert.equal(profile.format, BULK_FORMAT);
+    assert.equal(profile.version, 1);
+    assert.ok(typeof profile.exportedAt === "string" && profile.exportedAt);
+    assert.equal(profile.routers.length, 2);
+    assert.deepEqual(profile.routers.map((r) => r.name), ["bulk-one", "bulk-two"]);
+    assert.deepEqual(profile.routers[0].routes, [
+        { name: "default", models: ["custom/plan"], effort: "high", enforcement: "preferred" },
+    ]);
+    assert.equal(profile.routers[1].switching, "auto");
+});
+
+test("GET /routers/export-bulk bulk export contains no secret-like keys", async () => {
+    const res = await invoke(baseCtx(), {
+        method: "GET",
+        url: "/routers/export-bulk?name=bulk-one&name=bulk-two",
+    });
+    const keys = new Set();
+    const walk = (value) => {
+        if (Array.isArray(value)) return value.forEach(walk);
+        if (value && typeof value === "object") {
+            for (const [key, item] of Object.entries(value)) { keys.add(key); walk(item); }
+        }
+    };
+    walk(res.json);
+    const secretish = [...keys].filter((key) => /secret|token|api[-_]?key|password|credential/i.test(key));
+    assert.deepEqual(secretish, [], `bulk export must not expose secret-like keys, got: ${secretish.join(", ")}`);
+});
+
+test("GET /routers/export-bulk rejects an empty selection", async () => {
+    const res = await invoke(baseCtx(), { method: "GET", url: "/routers/export-bulk" });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-missing-routers");
+});
+
+test("GET /routers/export-bulk rejects an unknown router", async () => {
+    const res = await invoke(baseCtx(), { method: "GET", url: "/routers/export-bulk?name=ghost-router" });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "router-not-found");
+});
+
+test("GET /routers/export-bulk rejects an unsafe name without echoing it", async () => {
+    const res = await invoke(baseCtx(), {
+        method: "GET",
+        url: "/routers/export-bulk?name=" + encodeURIComponent("../../evil"),
+    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "invalid-router-name");
+    assert.ok(!res.body.includes("../../evil"), "raw name must never be echoed");
+});
+
+// ---------------------------------------------------------------------------
+// POST /routers/import-bulk — happy path + round-trip
+// ---------------------------------------------------------------------------
+test("export → import-bulk round-trip reproduces both routers", async () => {
+    const ctx = baseCtx();
+    const exported = await invoke(ctx, {
+        method: "GET",
+        url: "/routers/export-bulk?name=bulk-one&name=bulk-two",
+    });
+    const profile = exported.json;
+
+    const res = await invoke(ctx, post("/routers/import-bulk", profile));
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json.imported, 2);
+    assert.deepEqual(res.json.results, [{ name: "bulk-one", ok: true }, { name: "bulk-two", ok: true }]);
+    assert.ok(typeof res.json.revision === "string" && res.json.revision);
+    assert.equal(typeof res.json.undos, "number");
+});
+
+test("POST /routers/import-bulk adds a router that does not exist yet", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", {
+        format: BULK_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        routers: [{ version: 1, name: "bulk-new", switching: "manual", routes: [{ name: "solo", models: ["custom/execute"] }] }],
+    }));
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json.imported, 1);
+    const stored = JSON.parse(await readFile(join(routersDir, "bulk-new.json"), "utf8"));
+    assert.equal(stored.name, "bulk-new");
+});
+
+// ---------------------------------------------------------------------------
+// POST /routers/import-bulk — strict validation (all curated 4xx)
+// ---------------------------------------------------------------------------
+test("import-bulk rejects a non-object payload", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", ["not", "an", "object"]));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-invalid");
+});
+
+test("import-bulk rejects a single-router profile (#736 format)", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", {
+        format: "copilot-model-router-router-profile",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        router: ROUTER_ONE,
+    }));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-bad-format");
+});
+
+test("import-bulk rejects a single router document via import-router (#736 side)", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-router", bulkExportBody()));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "router-profile-bad-format");
+});
+
+test("import-bulk rejects an unknown version without echoing the raw value", async () => {
+    const body = bulkExportBody();
+    body.version = "9999-injected";
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-bad-version");
+    assert.ok(!res.body.includes("9999-injected"), "raw version must never be echoed");
+});
+
+test("import-bulk rejects unknown top-level fields", async () => {
+    const body = bulkExportBody();
+    body.extra = "whatever";
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-unknown-fields");
+});
+
+test("import-bulk rejects a profile without routers", async () => {
+    for (const routers of [undefined, [], "nope"]) {
+        const body = bulkExportBody();
+        if (routers === undefined) delete body.routers; else body.routers = routers;
+        const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+        assert.equal(res.statusCode, 400);
+        assert.equal(res.json.code, "bulk-router-profile-missing-routers");
+    }
+});
+
+test("import-bulk reports per-item failures and writes nothing (all-or-nothing)", async () => {
+    const before = (await readdir(routersDir)).sort();
+    const body = bulkExportBody();
+    // Item 1 carries a pin the catalog cannot confirm (no slash → unresolvable).
+    body.routers[1].routes = [{ name: "ghost", models: ["phantom"] }];
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-invalid-items");
+    assert.ok(Array.isArray(res.json.items) && res.json.items.length === 2);
+    assert.equal(res.json.items[0].ok, true);
+    assert.equal(res.json.items[0].name, "bulk-one");
+    assert.equal(res.json.items[1].ok, false);
+    assert.equal(res.json.items[1].name, "bulk-two");
+    assert.equal(res.json.items[1].code, "pins-unconfirmed");
+    assert.deepEqual((await readdir(routersDir)).sort(), before, "no router may be written when validation fails");
+});
+
+test("import-bulk rejects a secret injected inside an item without echoing it", async () => {
+    const body = bulkExportBody();
+    body.routers[0].token = "ghp_INJECTEDSECRET000";
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-invalid-items");
+    assert.equal(res.json.items[0].code, "router-profile-unknown-fields");
+    assert.ok(!res.body.includes("ghp_INJECTEDSECRET000"), "injected secret must never be echoed");
+    // The name is only echoed when it passes isSafeRouterName.
+    assert.equal(res.json.items[0].name, "bulk-one");
+});
+
+test("import-bulk never echoes an unsafe item name", async () => {
+    const body = bulkExportBody();
+    body.routers[1].name = "../../evil";
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-invalid-items");
+    assert.ok(!res.body.includes("../../evil"), "unsafe name must never be echoed");
+    assert.equal(res.json.items[1].name, null);
+});
+
+test("import-bulk reports a non-object item", async () => {
+    const body = bulkExportBody();
+    body.routers[1] = "not-an-object";
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "bulk-router-profile-invalid-items");
+    assert.equal(res.json.items[1].ok, false);
+    assert.equal(res.json.items[1].code, "bulk-router-profile-invalid");
+});
+
+test("import-bulk with a stale baseRevision answers 412 revision-conflict", async () => {
+    const ctx = baseCtx();
+    const first = await invoke(ctx, post("/routers/import-bulk", bulkExportBody()));
+    assert.equal(first.statusCode, 200, first.body);
+    const stale = await invoke(ctx, post("/routers/import-bulk", { ...bulkExportBody(), baseRevision: "0".repeat(64) }));
+    assert.equal(stale.statusCode, 412);
+    assert.equal(stale.json.code, "revision-conflict");
+});
+
+test("import-bulk without a token answers 403 invalid-router-token", async () => {
+    const res = await invoke(baseCtx(), {
+        method: "POST",
+        url: "/routers/import-bulk",
+        headers: {},
+        body: JSON.stringify(bulkExportBody()),
+    });
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.json.code, "invalid-router-token");
+});

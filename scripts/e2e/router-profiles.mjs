@@ -15,7 +15,7 @@ export async function run(ctx) {
 
     // ---- flow 22: GET /routers/export-router + POST /routers/import-router ---
     report(
-        "22/22 single-router export/import round-trip with strict validation",
+        "22/23 single-router export/import round-trip with strict validation",
         await check("flow 22", async () => {
             // Export the fixture router: whitelisted fields, no-store, no leaks.
             const exported = await get(`routers/export-router?name=${ROUTER.name}`);

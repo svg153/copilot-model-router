@@ -67,6 +67,13 @@ function errorCodeDetail(code) {
     case "router-profile-bad-version": return L("La versión del perfil de router no es compatible.", "The router profile version is not compatible.");
     case "router-profile-missing-router": return L("El perfil de router no incluye un router válido.", "The router profile does not include a valid router.");
     case "router-profile-unknown-fields": return L("El perfil de router incluye campos desconocidos; import cancelado.", "The router profile includes unknown fields; import cancelled.");
+    // Issue #750: bulk export/import — códigos estables para el perfil de varios routers.
+    case "bulk-router-profile-invalid": return L("El perfil bulk de routers importado debe ser un objeto JSON.", "The imported bulk routers profile must be a JSON object.");
+    case "bulk-router-profile-bad-format": return L("El perfil bulk de routers no tiene el formato esperado.", "The bulk routers profile does not have the expected format.");
+    case "bulk-router-profile-bad-version": return L("La versión del perfil bulk de routers no es compatible.", "The bulk routers profile version is not compatible.");
+    case "bulk-router-profile-unknown-fields": return L("El perfil bulk de routers incluye campos desconocidos; import cancelado.", "The bulk routers profile includes unknown fields; import cancelled.");
+    case "bulk-router-profile-missing-routers": return L("El perfil bulk no incluye ningún router.", "The bulk profile does not include any router.");
+    case "bulk-router-profile-invalid-items": return L("Algunos routers del perfil bulk no pasaron la validación; import cancelado.", "Some routers in the bulk profile failed validation; import cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     // Issue #745: transporte/enrutado — cada respuesta de error del servidor
     // lleva un código estable que el canvas traduce.

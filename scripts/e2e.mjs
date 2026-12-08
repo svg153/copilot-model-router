@@ -52,6 +52,11 @@
 //      ships a strict-whitelist, secret-free profile and POST
 //      /routers/import-router validates it strictly (format, version no-echo,
 //      unknown fields, injected secrets, unknown routers) before the write.
+//   23. Bulk export/import with selection (issue #750): GET
+//      /routers/export-bulk?name=...&name=... ships a strict-whitelist,
+//      secret-free bulk document and POST /routers/import-bulk validates the
+//      whole document BEFORE any write (all-or-nothing, per-item machine
+//      codes) before landing the write behind the usual undo/412 contract.
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -68,6 +73,7 @@
 //   scripts/e2e/gaps.mjs        flows 12-15 (coverage gaps found by the #516 audit)
 //   scripts/e2e/coverage.mjs    flows 16-18 (critical-route coverage, #559)
 //   scripts/e2e/router-profiles.mjs flow 22 (single-router export/import, #736)
+//   scripts/e2e/bulk-profiles.mjs   flow 23 (bulk export/import, #750)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
@@ -204,6 +210,10 @@ const { run: runCoverage } = await import(e2eUrl("coverage.mjs"));
 // and before injection — like injection's flows it must not run while the
 // catalog loader is swapped, so it slots in before injection takes the loader.
 const { run: runRouterProfiles } = await import(e2eUrl("router-profiles.mjs"));
+// Issue #750: bulk export/import domain (flow 23), runs after router-profiles
+// and before injection — like injection's flows it must not run while the
+// catalog loader is swapped, so it slots in before injection takes the loader.
+const { run: runBulkProfiles } = await import(e2eUrl("bulk-profiles.mjs"));
 // Issue #725: catalog-injection domain (flows 19–21), runs last — like gaps'
 // flow 13 it swaps the process-wide catalog loader, so it must hold the loader
 // exclusively and nothing may run while it does.
@@ -221,6 +231,7 @@ await runSubagent(ctx);
 await runGaps(ctx);
 await runCoverage(ctx);
 await runRouterProfiles(ctx);
+await runBulkProfiles(ctx);
 await runInjection(ctx);
 
 // ---- teardown ---------------------------------------------------------------
@@ -240,7 +251,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 22;
+const total = 23;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

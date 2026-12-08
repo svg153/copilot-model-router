@@ -48,10 +48,19 @@ const PROFILE_VERSION = 1;
 const ROUTER_PROFILE_FORMAT = "copilot-model-router-router-profile";
 const ROUTER_PROFILE_VERSION = 1;
 
+// Issue #750: bulk-router profile format (several routers in one document).
+// Also a distinct format string: a bulk document handed to /routers/import-router
+// (or a single-router profile handed to /routers/import-bulk) fails the format
+// check instead of being misread.
+export const BULK_ROUTER_PROFILE_FORMAT = "copilot-model-router-bulk-router-profile";
+const BULK_ROUTER_PROFILE_VERSION = 1;
+
 // Strict field whitelists (issue #736). Export picks only these keys, and
 // import rejects any unknown key — which is also what makes an injected
 // secret (token, api_key, …) a curated 400 instead of persisted data.
 const ROUTER_PROFILE_TOP_KEYS = ["format", "version", "exportedAt", "router"];
+// Issue #750: bulk profile top-level whitelist.
+const BULK_ROUTER_PROFILE_TOP_KEYS = ["format", "version", "exportedAt", "routers"];
 const ROUTER_DOC_KEYS = ["version", "name", "displayName", "description", "switching", "routes"];
 const ROUTER_ROUTE_KEYS = ["name", "models", "effort", "when", "guidance", "enforcement"];
 
@@ -286,6 +295,29 @@ export async function exportRouterProfile(rawName) {
 }
 
 /**
+ * Strict whitelist check of a router document (and of each of its routes) as
+ * carried by a profile. Unknown keys anywhere are rejected — that is also what
+ * turns an injected secret (token, api_key, …) into a curated 400 instead of
+ * persisted data. Shared by the single-router import (#736) and the bulk
+ * import (#750) so both validate each router identically.
+ *
+ * @param {any} doc - the router document from a profile
+ */
+function validateRouterProfileRouter(doc) {
+    if (Object.keys(doc).some((key) => !ROUTER_DOC_KEYS.includes(key))) {
+        throw new ClientError("El router del perfil incluye campos desconocidos.", "router-profile-unknown-fields");
+    }
+    if (Array.isArray(doc.routes)) {
+        for (const route of doc.routes) {
+            if (route && typeof route === "object" && !Array.isArray(route)
+                && Object.keys(route).some((key) => !ROUTER_ROUTE_KEYS.includes(key))) {
+                throw new ClientError("Las rutas del router incluyen campos desconocidos.", "router-profile-unknown-fields");
+            }
+        }
+    }
+}
+
+/**
  * Imports a single-router profile with strict validation (issue #736):
  * unknown keys anywhere in the document are rejected (that is also what turns
  * an injected secret into a curated 400), the router document goes through
@@ -323,24 +355,130 @@ export async function importRouterProfile(profile, { baseRevision } = {}) {
     if (!profile.router || typeof profile.router !== "object" || Array.isArray(profile.router)) {
         throw new ClientError("El perfil no incluye un objeto router válido.", "router-profile-missing-router");
     }
-    const doc = profile.router;
-    if (Object.keys(doc).some((key) => !ROUTER_DOC_KEYS.includes(key))) {
-        throw new ClientError("El router del perfil incluye campos desconocidos.", "router-profile-unknown-fields");
-    }
-    if (Array.isArray(doc.routes)) {
-        for (const route of doc.routes) {
-            if (route && typeof route === "object" && !Array.isArray(route)
-                && Object.keys(route).some((key) => !ROUTER_ROUTE_KEYS.includes(key))) {
-                throw new ClientError("Las rutas del router incluyen campos desconocidos.", "router-profile-unknown-fields");
-            }
-        }
-    }
+    validateRouterProfileRouter(profile.router);
     // Pin validation against the live catalog: strict mode, so an id the
     // catalog cannot confirm is "pins-unconfirmed", never a silent write.
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
-    const routerDoc = normalizeRouterDoc(doc, models);
+    const routerDoc = normalizeRouterDoc(profile.router, models);
     // saveRouter re-validates under the routers lock and honors baseRevision
     // with the 412 conflict, so the import is revertible in one undo step.
     return saveRouter(routerDoc, { baseRevision });
+}
+
+/**
+ * Exports several routers as one portable, secret-free bulk profile (issue #750).
+ * Same whitelist as the single-router export: only known fields, never secrets.
+ *
+ * @param {string[]} rawNames - the router names to export (each validated)
+ * @returns {Promise<object>} the bulk profile document
+ */
+export async function exportBulkRouterProfiles(rawNames) {
+    if (!Array.isArray(rawNames) || rawNames.length === 0) {
+        throw new ClientError("Selecciona al menos un router para exportar.", "bulk-router-profile-missing-routers");
+    }
+    const routers = await loadRouters();
+    const selected = [];
+    for (const rawName of rawNames) {
+        const name = typeof rawName === "string" ? rawName.trim() : "";
+        if (!isSafeRouterName(name)) {
+            throw new ClientError("Nombre de router inválido.", "invalid-router-name");
+        }
+        const router = routers.find((entry) => entry.name === name);
+        if (!router) {
+            throw new ClientError("Ese router no existe.", "router-not-found");
+        }
+        selected.push(pickRouterProfileFields(router));
+    }
+    return sanitizeProfileValue({
+        format: BULK_ROUTER_PROFILE_FORMAT,
+        version: BULK_ROUTER_PROFILE_VERSION,
+        exportedAt: new Date().toISOString(),
+        routers: selected,
+    });
+}
+
+/**
+ * Imports a bulk profile of several routers with strict per-item validation
+ * (issue #750):
+ * - the envelope is validated exactly like the single-router profile (format,
+ *   version never echoed, top-level whitelist with "baseRevision" allowed);
+ * - EVERY router item is validated before anything is written (all-or-nothing
+ *   on validation): unknown keys are rejected per item, and each pin is
+ *   checked against the live catalog in strict mode ("pins-unconfirmed");
+ * - a failed item never blocks reporting: the 400 carries `items` with the
+ *   per-item index, safe name (only when it passes isSafeRouterName), machine
+ *   code and error text — never raw user payloads;
+ * - once every item validates, the routers are written sequentially through
+ *   saveRouter (one undo snapshot each). baseRevision is honored on the first
+ *   write, so a stale base still surfaces the 412 revision conflict.
+ *
+ * @param {any} profile - the bulk profile document (format, version, exportedAt, routers[])
+ * @param {{ baseRevision?: string }} [options] - optional routers revision for 412 conflict detection.
+ * @returns {Promise<object>} { results, imported, revision, undos }
+ */
+export async function importBulkRouterProfiles(profile, { baseRevision } = {}) {
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
+        throw new ClientError("El perfil bulk de routers importado debe ser un objeto JSON.", "bulk-router-profile-invalid");
+    }
+    if (profile.format !== BULK_ROUTER_PROFILE_FORMAT) {
+        throw new ClientError(`Formato de perfil no reconocido: se espera "${BULK_ROUTER_PROFILE_FORMAT}".`, "bulk-router-profile-bad-format");
+    }
+    if (profile.version !== BULK_ROUTER_PROFILE_VERSION) {
+        // Issue #705 pattern: never echo the raw version value back.
+        const got = Number.isInteger(profile.version) && profile.version >= 1 ? profile.version : "invalid";
+        throw new ClientError(`Versión de perfil no compatible: se espera version ${BULK_ROUTER_PROFILE_VERSION}, got ${got}.`, "bulk-router-profile-bad-version");
+    }
+    if (Object.keys(profile).some((key) => key !== "baseRevision"
+        && !BULK_ROUTER_PROFILE_TOP_KEYS.includes(key))) {
+        throw new ClientError("El perfil bulk de routers incluye campos desconocidos.", "bulk-router-profile-unknown-fields");
+    }
+    if (!Array.isArray(profile.routers) || profile.routers.length === 0) {
+        throw new ClientError("El perfil bulk no incluye ningún router.", "bulk-router-profile-missing-routers");
+    }
+    const catalog = await detectedCatalog();
+    const models = modelsFromCatalog(catalog);
+    const items = [];
+    const validated = [];
+    let invalid = false;
+    profile.routers.forEach((entry, index) => {
+        const doc = entry && typeof entry === "object" && !Array.isArray(entry) ? entry : null;
+        const name = doc && typeof doc.name === "string" ? doc.name.trim() : "";
+        const safeName = isSafeRouterName(name) ? name : null;
+        if (!doc) {
+            invalid = true;
+            items.push({ index, name: safeName, ok: false, code: "bulk-router-profile-invalid", error: "El router del perfil no es un objeto JSON válido." });
+            return;
+        }
+        try {
+            validateRouterProfileRouter(doc);
+            const routerDoc = normalizeRouterDoc(doc, models);
+            validated.push({ name: routerDoc.name, routerDoc });
+            items.push({ index, name: safeName, ok: true });
+        } catch (err) {
+            invalid = true;
+            const code = err instanceof ClientError && err.code ? err.code : "router-profile-invalid";
+            // Only echo text we generated ourselves (ClientError messages are
+            // curated); anything else becomes a neutral placeholder.
+            const error = err instanceof ClientError
+                ? err.message
+                : "El router del perfil no pasó la validación.";
+            items.push({ index, name: safeName, ok: false, code, error });
+        }
+    });
+    if (invalid) {
+        throw new ClientError("Algunos routers del perfil bulk no pasaron la validación; la importación quedó cancelada.", "bulk-router-profile-invalid-items", items);
+    }
+    const results = [];
+    let revision;
+    let undos;
+    for (const [position, entry] of validated.entries()) {
+        // baseRevision only gates the first write; later writes chain on the
+        // revision the previous saveRouter returned.
+        const saved = position === 0 ? await saveRouter(entry.routerDoc, { baseRevision }) : await saveRouter(entry.routerDoc);
+        revision = saved.revision;
+        undos = saved.undos;
+        results.push({ name: entry.name, ok: true });
+    }
+    return { results, imported: results.length, revision, undos };
 }

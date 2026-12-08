@@ -8,7 +8,33 @@
 // rest of the renderer) is enforced by the `no-restricted-syntax` rule for
 // model-router/renderer/** in eslint.config.mjs; see also
 // model-router/test/renderer-no-innerhtml.test.mjs.
-export const CLIENT_ROUTERS_CORE = String.raw`function setRoutersStatus(text, tone) {
+export const CLIENT_ROUTERS_CORE = String.raw`// Issue #750: selección en lote para exportar/importar varios routers. El
+// estado vive en memoria (no se persiste): un nombre fuera de la lista se
+// descarta al repintar. Solo se usan elementos de DOM creados con el() y
+// textContent — nunca innerHTML.
+var bulkSelection = Object.create(null);
+
+/** Marca o desmarca un router concreto en la selección en lote y repinta. */
+function setBulkSelection(name, checked) {
+  if (checked) bulkSelection[name] = true; else delete bulkSelection[name];
+  renderRouters();
+}
+
+/** Selecciona (o deselecciona) todos los routers existentes y repinta. */
+function setBulkSelectionAll(checked) {
+  bulkSelection = Object.create(null);
+  if (checked) routers.forEach(function (router) { bulkSelection[router.name] = true; });
+  renderRouters();
+}
+
+/** Nombres actualmente seleccionados que siguen existiendo en la lista. */
+function selectedRouterNames() {
+  return Object.keys(bulkSelection).filter(function (name) {
+    return routers.some(function (router) { return router.name === name; });
+  });
+}
+
+function setRoutersStatus(text, tone) {
   var node = document.getElementById("routersStatus");
   if (!node) return;
   node.textContent = text || "";
@@ -58,8 +84,51 @@ function renderRouters() {
         "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
     }));
   } else {
+    // Issue #750: la selección en lote sobrevive entre repintados, pero un
+    // router borrado o renombrado deja de contar.
+    Object.keys(bulkSelection).forEach(function (name) {
+      if (!routers.some(function (router) { return router.name === name; })) delete bulkSelection[name];
+    });
+    var selectedCount = Object.keys(bulkSelection).length;
+    // Barra de acciones en lote: seleccionar todo + exportar la selección +
+    // importar un documento bulk. Se pinta con el()/textContent (nunca
+    // innerHTML) y los botones se desactivan cuando no hay selección.
+    host.append(el("div", { style: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", margin: "0 0 10px" } }, [
+      el("label", { style: { display: "flex", gap: "4px", alignItems: "center" } }, [
+        el("input", {
+          type: "checkbox",
+          checked: selectedCount === routers.length,
+          onchange: function (event) { setBulkSelectionAll(event.target.checked); }
+        }),
+        el("span", { className: "tiny", textContent: L("Seleccionar todos", "Select all") })
+      ]),
+      el("span", {
+        className: "tiny muted",
+        textContent: L(selectedCount + " seleccionado(s)", selectedCount + " selected")
+      }),
+      el("button", {
+        className: "mini",
+        textContent: L("Exportar selección", "Export selection"),
+        disabled: selectedCount === 0,
+        onclick: function () { doExportBulkRouters(); }
+      }),
+      el("button", {
+        className: "mini",
+        textContent: L("Importar lote…", "Import bulk…"),
+        onclick: function () { doImportBulkProfileFile(); }
+      })
+    ]));
     routers.forEach(function (router, index) {
       var card = el("div", { className: "card" });
+      // Issue #750: casilla de selección por router para el export en lote.
+      card.append(el("label", { style: { display: "flex", gap: "4px", alignItems: "center", marginBottom: "6px" } }, [
+        el("input", {
+          type: "checkbox",
+          checked: Boolean(bulkSelection[router.name]),
+          onchange: function (event) { setBulkSelection(router.name, event.target.checked); }
+        }),
+        el("span", { className: "tiny muted", textContent: L("incluir en el export en lote", "include in bulk export") })
+      ]));
       card.append(el("strong", { textContent: router.displayName || router.name }));
       if (router.displayName) {
         card.append(el("div", { className: "mono tiny muted", textContent: router.name }));

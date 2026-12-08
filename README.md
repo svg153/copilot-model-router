@@ -464,6 +464,26 @@ con un `ClientError` curado ante cualquier dato malformado y escribe el router v
 pila de **Deshacer** de routers. El canvas añade un botón **Exportar** por tarjeta de
 router y reconoce este formato al importar.
 
+Exportación/importación en lote con selección (`GET /routers/export-bulk`, `POST
+/routers/import-bulk`, issue #750): cada tarjeta de router lleva un checkbox
+«incluir en el export en lote» y una barra de acciones añade **Seleccionar todos**,
+**Exportar selección** e **Importar lote…**. `GET
+/routers/export-bulk?name=<router>&name=<router>` devuelve `{ format:
+"copilot-model-router-bulk-router-profile", version: 1, exportedAt, routers: [...] }`
+con la misma whitelist estricta y saneado de secretos que el export individual; una
+selección vacía responde `400` (`bulk-router-profile-missing-routers`) y un nombre
+desconocido `400` (`router-not-found`), nunca `500`. `POST /routers/import-bulk`
+valida el sobre (`bulk-router-profile-invalid`, `bulk-router-profile-bad-format`,
+`bulk-router-profile-bad-version` sin eco del valor recibido,
+`bulk-router-profile-unknown-fields`, `bulk-router-profile-missing-routers`) y
+**cada ítem antes de escribir nada** (all-or-nothing en validación): si algún router
+falla, responde `400` (`bulk-router-profile-invalid-items`) con un array `items` por
+posición (`index`, `name` seguro o `null`, `ok`, código de máquina y texto curado —
+nunca payloads crudos del usuario). Solo si todo valida, los routers se escriben
+secuencialmente vía `saveRouter` (un snapshot de **Deshacer** cada uno);
+`baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
+respondiendo `412`. `routing.json` no se toca.
+
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
 validan con el mismo regex que cualquier guardado antes de cualquier
@@ -531,6 +551,26 @@ a curated `ClientError` on anything malformed and writes the router via
 `saveRouter`: it honors `baseRevision` with `412` on conflict and is revertible
 through the usual routers **Undo** stack. The canvas adds an **Export** button on
 every router card and recognizes this format on import.
+
+EN: Bulk export/import with selection (`GET /routers/export-bulk`, `POST
+/routers/import-bulk`, issue #750): every router card carries an "include in bulk
+export" checkbox and an action bar adds **Select all**, **Export selection** and
+**Import bulk…**. `GET /routers/export-bulk?name=<router>&name=<router>` returns
+`{ format: "copilot-model-router-bulk-router-profile", version: 1, exportedAt,
+routers: [...] }` with the same strict whitelist and secret sanitizing as the
+single-router export; an empty selection replies `400`
+(`bulk-router-profile-missing-routers`) and an unknown name `400`
+(`router-not-found`) — never `500`. `POST /routers/import-bulk` validates the
+envelope (`bulk-router-profile-invalid`, `bulk-router-profile-bad-format`,
+`bulk-router-profile-bad-version` without echoing the received value,
+`bulk-router-profile-unknown-fields`, `bulk-router-profile-missing-routers`) and
+**every item before writing anything** (all-or-nothing on validation): if any
+router fails, it replies `400` (`bulk-router-profile-invalid-items`) with a
+per-position `items` array (`index`, safe `name` or `null`, `ok`, machine code and
+curated text — never raw user payloads). Only when everything validates are the
+routers written sequentially via `saveRouter` (one **Undo** snapshot each);
+`baseRevision` is honored on the first write, so a stale base still replies `412`.
+`routing.json` is untouched.
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are

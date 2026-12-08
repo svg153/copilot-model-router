@@ -35,7 +35,7 @@ import {
 // module instance profiles.mjs uses, so setDefaultCatalogLoader state is shared.
 import { detectedCatalog } from "../routing/defaults.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
-import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, importRouterProfile } from "./profiles.mjs";
+import { exportRoutingProfile, importRoutingProfile, exportRouterProfile, importRouterProfile, exportBulkRouterProfiles, importBulkRouterProfiles } from "./profiles.mjs";
 import {
     GENERIC_INTERNAL_ERROR,
     REVISION_CONFLICT_ERROR,
@@ -225,6 +225,14 @@ export function createRequestHandler(ctx) {
                     // notifyAfterPersist here — the depth broadcast below syncs
                     // other tabs like every other routers mutation.
                     result = await importRouterProfile(body, { baseRevision: body?.baseRevision });
+                } else if (url.pathname === "/routers/import-bulk") {
+                    // Issue #750: import a bulk profile of several routers. Every
+                    // item is validated BEFORE any write (all-or-nothing on
+                    // validation); a failed item surfaces a 400 carrying `items`
+                    // with per-item machine codes. Writes chain through saveRouter,
+                    // so baseRevision still surfaces 412 and routing.json is
+                    // untouched (no notifyAfterPersist here).
+                    result = await importBulkRouterProfiles(body, { baseRevision: body?.baseRevision });
                 } else if (url.pathname === "/routers/apply") {
                     const all = await loadRouters();
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
@@ -310,7 +318,12 @@ export function createRequestHandler(ctx) {
                 // Issue #108: only curated ClientError messages reach the client.
                                         // Issue #666: ship the stable code too so the canvas can localize.
                 if (error instanceof ClientError) {
-                                            sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
+                    // Issue #750: a bulk-import validation failure also carries a
+                    // per-item `items` array (index, safe name, machine code,
+                    // curated error) so the canvas can report item by item.
+                    const payload = error.code ? { error: error.message, code: error.code } : { error: error.message };
+                    if (Array.isArray(error.items)) payload.items = error.items;
+                    sendJson(res, 400, payload);
                     return;
                 }
                 reportUnexpected(error);
@@ -334,6 +347,25 @@ export function createRequestHandler(ctx) {
             const wanted = url.searchParams.get("name") ?? "";
             try {
                 sendJson(res, 200, await exportRouterProfile(wanted));
+            } catch (error) {
+                if (error instanceof ClientError) {
+                    sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
+                    return;
+                }
+                reportUnexpected(error);
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
+            }
+            return;
+        }
+
+        if (req.method === "GET" && url.pathname === "/routers/export-bulk") {
+            // Issue #750: export the selected routers as one portable bulk JSON
+            // profile — same strict whitelist, sanitized so no secret ever leaves
+            // the machine. Unknown/missing routers and empty selections are
+            // curated 400s, never 500s.
+            const wanted = url.searchParams.getAll("name");
+            try {
+                sendJson(res, 200, await exportBulkRouterProfiles(wanted));
             } catch (error) {
                 if (error instanceof ClientError) {
                     sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });

@@ -14,10 +14,15 @@ export class ClientError extends Error {
      * kebab-case). The server ships `{ error, code }`; the canvas maps known codes to
      * localized text (L(es, en)) so the raw message language never leaks into the UI.
      * Unknown codes fall back to the raw text, so a version skew cannot blank errors.
+     * @param {{ index: number, name: string | null, ok: boolean, code?: string,
+     * error?: string }[]} [items] - issue #750: optional per-item validation report
+     * for bulk imports (`bulk-router-profile-invalid-items`); every entry is curated
+     * server text, never a raw user payload.
      */
-    constructor(message, code) {
+    constructor(message, code, items) {
         super(message);
         this.name = "ClientError";
         if (code) this.code = code;
+        if (items) this.items = items;
     }
 }
