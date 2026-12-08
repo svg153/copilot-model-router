@@ -10,6 +10,9 @@
 // Both phases run behind integrity validation and a pre-import snapshot, so a
 // failure in the second phase rolls the first one back instead of leaving a
 // partitioned state behind.
+// Issue #687: the snapshot, both write phases, and the rollback all run inside
+// one withRoutingLock critical section, so a concurrent writer cannot interleave
+// between a failed import and its rollback.
 
 import { mkdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -81,7 +84,10 @@ export async function exportRoutingProfile() {
  * under the cross-process lock (with optimistic concurrency via baseRevision),
  * and writes each router file after a single undo snapshot. Issue #663: a
  * failure in the router phase rolls routing.json back from a pre-import
- * snapshot, so the import never leaves the two stores partitioned.
+ * snapshot, so the import never leaves the two stores partitioned. Issue #687:
+ * the snapshot, both write phases, and the rollback all run inside one
+ * withRoutingLock critical section, so no concurrent writer can interleave with
+ * the rollback.
  *
  * @param {any} profile - the profile document (must have format, version, routing, routers);
  *   validated field-by-field below, so it stays `any` for the property accesses.
@@ -113,16 +119,22 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
     // --- Router document validation ---
     const routerDocs = profile.routers.map((doc) => normalizeRouterDoc(doc, models));
 
-    // --- Snapshot the prior state for rollback (issue #663) ---
-    // Taken before the first write so a failure in the router phase can restore
-    // both stores to their exact pre-import bytes. A missing routing.json maps
-    // to null (restored by removing the file on rollback).
-    const routingSnapshot = await readFile(ROUTING_FILE, "utf8").catch(() => null);
-    const preRouterFiles = await readRouterFiles(ROUTERS_DIR);
-
-    // --- Apply routing under lock with optimistic concurrency ---
+    // --- Apply under lock with optimistic concurrency (issue #687) ---
+    // The snapshot, the routing write, the router writes, and the rollback on
+    // failure all run inside ONE withRoutingLock critical section: a concurrent
+    // writer cannot interleave between the failed import and the rollback, so
+    // the undo can never clobber another writer's committed changes. Lock
+    // order is routing → routers, the same order every other path uses; no code
+    // acquires the routing lock inside the routers lock, so no deadlock.
     let routingResult;
     await withRoutingLock(async () => {
+        // Snapshot the prior state for rollback (issue #663). Taken before the
+        // first write so a failure in the router phase can restore both stores
+        // to their exact pre-import bytes. A missing routing.json maps to null
+        // (restored by removing the file on rollback).
+        const routingSnapshot = await readFile(ROUTING_FILE, "utf8").catch(() => null);
+        const preRouterFiles = await readRouterFiles(ROUTERS_DIR);
+
         if (typeof baseRevision === "string" && baseRevision) {
             const current = await routingRevision();
             if (current !== baseRevision) {
@@ -139,43 +151,45 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
             }
         }
         routingResult = await writeRoutingDocument(profile.routing);
-    });
 
-    // --- Write routers under routers lock with a single undo snapshot ---
-    // Issue #663: payloads are serialized and integrity-checked BEFORE any
-    // router write; if the phase fails for any reason, the router files written
-    // so far are restored/removed and routing.json is rolled back from the
-    // snapshot, so the import is atomic across both stores.
-    const writtenRouters = [];
-    try {
-        await withRoutersLock(async () => {
-            const payloads = routerDocs.map((router) => {
-                const json = `${JSON.stringify(router, null, 2)}\n`;
-                const reparsed = JSON.parse(json);
-                if (!reparsed || reparsed.name !== router.name) {
-                    throw new ClientError(`El documento del router "${router.name}" falló la validación de integridad; import cancelado.`);
+        // --- Write routers under routers lock with a single undo snapshot ---
+        // Issue #663: payloads are serialized and integrity-checked BEFORE any
+        // router write; if the phase fails for any reason, the router files written
+        // so far are restored/removed and routing.json is rolled back from the
+        // snapshot, so the import is atomic across both stores. Issue #687: the
+        // rollback runs while the routing lock is still held.
+        const writtenRouters = [];
+        try {
+            await withRoutersLock(async () => {
+                const payloads = routerDocs.map((router) => {
+                    const json = `${JSON.stringify(router, null, 2)}\n`;
+                    const reparsed = JSON.parse(json);
+                    if (!reparsed || reparsed.name !== router.name) {
+                        throw new ClientError(`El documento del router "${router.name}" falló la validación de integridad; import cancelado.`);
+                    }
+                    return { name: router.name, file: join(ROUTERS_DIR, `${router.name}.json`), json };
+                });
+                await snapshotRouters("import");
+                await mkdir(ROUTERS_DIR, { recursive: true });
+                for (const payload of payloads) {
+                    await writeAtomic(payload.file, payload.json);
+                    writtenRouters.push(payload);
                 }
-                return { name: router.name, file: join(ROUTERS_DIR, `${router.name}.json`), json };
             });
-            await snapshotRouters("import");
-            await mkdir(ROUTERS_DIR, { recursive: true });
-            for (const payload of payloads) {
-                await writeAtomic(payload.file, payload.json);
-                writtenRouters.push(payload);
+        } catch (err) {
+            // Best-effort rollback: undo each router file written in this run, then
+            // restore routing.json. Runs inside the routing lock (#687). The
+            // original import error is always rethrown.
+            for (const { name, file } of writtenRouters) {
+                const previous = preRouterFiles[`${name}.json`];
+                if (previous !== undefined) await writeAtomic(file, previous).catch(() => {});
+                else await unlink(file).catch(() => {});
             }
-        });
-    } catch (err) {
-        // Best-effort rollback: undo each router file written in this run, then
-        // restore routing.json. The original import error is always rethrown.
-        for (const { name, file } of writtenRouters) {
-            const previous = preRouterFiles[`${name}.json`];
-            if (previous !== undefined) await writeAtomic(file, previous).catch(() => {});
-            else await unlink(file).catch(() => {});
+            if (routingSnapshot !== null) await writeAtomic(ROUTING_FILE, routingSnapshot).catch(() => {});
+            else await unlink(ROUTING_FILE).catch(() => {});
+            throw err;
         }
-        if (routingSnapshot !== null) await writeAtomic(ROUTING_FILE, routingSnapshot).catch(() => {});
-        else await unlink(ROUTING_FILE).catch(() => {});
-        throw err;
-    }
+    });
 
     return {
         routing: routingResult,

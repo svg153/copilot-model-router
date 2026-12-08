@@ -388,3 +388,62 @@ test("POST /routers/import: export→import roundtrip reproduces the state (no s
     // The imported router should be present.
     assert.ok(exported2.routers.some(r => r.name === "roundtrip-router"));
 });
+
+// ---------------------------------------------------------------------------
+// POST /routers/import — rollback races a concurrent writer (issue #687)
+// ---------------------------------------------------------------------------
+// The pre-import snapshot and the rollback must live inside the SAME
+// withRoutingLock critical section as the import's routing write. If they ran
+// outside it, a writer that committed between the failed import and its
+// rollback would be clobbered by the stale snapshot (write-write race).
+// Post-fix the import and the writer are fully serialised, so in EITHER
+// ordering the writer's committed bytes must survive:
+//   - writer first: the import's snapshot already contains the writer's bytes,
+//     so the rollback restores them;
+//   - writer second: it commits only after the import released the lock,
+//     i.e. after the rollback already ran.
+test("importRoutingProfile: rollback under the routing lock never clobbers a concurrent writer (#687)", async () => {
+    const { importRoutingProfile } = await import("../server/profiles.mjs");
+    const { withRoutingLock } = await import("../routing.mjs");
+    const { writeAtomic, injectFsFailure, clearInjectedFsFailure } = await import("../persistence/atomic-write.mjs");
+    const { ROUTING_FILE } = await import("../persistence/paths.mjs");
+
+    process.env.COPILOT_ROUTER_FS_INJECTION = "1";
+    try {
+        for (let i = 0; i < 3; i += 1) {
+            const routerName = `race687-router-${i}`;
+            // Fail the router phase so the import must roll routing.json back.
+            injectFsFailure("rename", `${routerName}.json`);
+
+            const importPromise = importRoutingProfile({
+                format: "copilot-model-router-profile",
+                version: 1,
+                exportedAt: new Date().toISOString(),
+                routing: { version: 1, roles: { plan: { model: "custom/execute" } }, subagents: { agents: {} } },
+                routers: [{ version: 1, name: routerName, switching: "auto", routes: [{ name: "r1", models: ["custom/execute"] }] }],
+            }).then(
+                () => { throw new Error("the failed import must reject"); },
+                (err) => err,
+            );
+
+            // The concurrent writer commits its own routing.json under the lock.
+            const writerBytes = `${JSON.stringify({ version: 1, writer: i })}\n`;
+            const writerPromise = withRoutingLock(() => writeAtomic(ROUTING_FILE, writerBytes));
+
+            const importErr = await importPromise;
+            assert.ok(importErr instanceof Error, "import must fail");
+            await writerPromise;
+
+            // The writer's committed bytes must be the final state: the
+            // rollback (wherever it ran) never destroyed a committed write.
+            const finalBytes = await readFile(ROUTING_FILE, "utf8");
+            assert.equal(finalBytes, writerBytes, `writer #${i}'s committed routing.json must survive the failed import's rollback`);
+
+            // The failed router must not have landed.
+            await assert.rejects(readFile(join(routersDir, `${routerName}.json`)), "failed router file must not land");
+        }
+    } finally {
+        clearInjectedFsFailure();
+        delete process.env.COPILOT_ROUTER_FS_INJECTION;
+    }
+});
