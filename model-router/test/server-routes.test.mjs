@@ -119,7 +119,14 @@ test("GET /defaults, /catalog and /data answer 200 with their payloads", async (
 test("unknown GET path is a 404 not-found JSON reply", async () => {
     const res = await invoke(baseCtx().ctx, { url: "/nope" });
     assert.equal(res.statusCode, 404);
-    assert.deepEqual(res.json, { error: "not found" });
+    // Issue #745: every error reply carries its stable machine-readable code.
+    assert.deepEqual(res.json, { error: "not found", code: "not-found" });
+});
+
+test("unknown POST /routers/* path is a 404 with the not-found code", async () => {
+    const res = await invoke(baseCtx().ctx, post("/routers/nope", {}));
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual(res.json, { error: "not found", code: "not-found" });
 });
 
 test("DNS-rebinding Host guard answers 403 once the port is bound", async () => {
@@ -128,12 +135,14 @@ test("DNS-rebinding Host guard answers 403 once the port is bound", async () => 
     const res = await invoke(ctx, { url: "/routing", headers: { host: "evil.example:1234" } });
     assert.equal(res.statusCode, 403);
     assert.equal(res.json.error, "unexpected Host");
+    assert.equal(res.json.code, "unexpected-host");
 });
 
 test("POST without a matching token is refused before any handler runs", async () => {
     const res = await invoke(baseCtx().ctx, post("/routing", { roles: {} }, "wrong"));
     assert.equal(res.statusCode, 403);
     assert.equal(res.json.error, "missing or invalid X-Router-Token");
+    assert.equal(res.json.code, "invalid-router-token");
 });
 
 test("POST /routing with valid token and body persists and echoes the new revision", async () => {
@@ -180,6 +189,7 @@ test("GET /vendor rejects traversal and reports unbundled files as 404", async (
     const missing = await invoke(ctx, { url: "/vendor/nope.js" });
     assert.equal(missing.statusCode, 404);
     assert.equal(missing.json.error, "nope.js is not bundled");
+    assert.equal(missing.json.code, "vendor-not-bundled");
 });
 
 test("GET /events delegates to the SSE stream and opens it for a valid token", async () => {

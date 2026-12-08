@@ -7,6 +7,11 @@ function pinCount(rows) {
   return count;
 }
 
+// Issue #749: focus trap and aria-live announcements for the router modals.
+// Every focusable node participates in the Tab cycle (not just buttons), and
+// save/undo/status results are mirrored into a polite live region.
+var FOCUSABLE_SELECTOR = "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+
 function modalChrome(titleText, widthClass) {
   var lastFocus = null;
   try { lastFocus = document.activeElement; } catch (_) {}
@@ -19,11 +24,19 @@ function modalChrome(titleText, widthClass) {
   var onKey = function (event) {
     if (event.key === "Escape") { detach(); return; }
     if (event.key !== "Tab") return;
-    var f = modal.querySelectorAll("button");
+    // Issue #749: cycle through every focusable node (buttons plus links,
+    // inputs, selects, textareas and explicit tab stops), skip disabled ones,
+    // and pull focus back inside the modal when it escapes through the chrome.
+    var f = Array.prototype.filter.call(
+      modal.querySelectorAll(FOCUSABLE_SELECTOR),
+      function (n) { return !n.disabled; }
+    );
     if (!f.length) return;
     var first = f[0], last = f[f.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    var active = document.activeElement;
+    if (!modal.contains(active)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
+    if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
   };
   function detach() {
     if (detached) return;
@@ -118,3 +131,31 @@ function openConflictModal() {
   modal.append(actions);
   try { chrome.modal.querySelector(".fb-modal-close").focus(); } catch (_) {}
 }
+
+// Issue #749: polite aria-live region for save/undo/status announcements — begin #749 block
+function routerLiveRegion() {
+  var region = document.getElementById("fbLiveRegion");
+  if (!region) {
+    region = el("div", {
+      className: "fb-live-region",
+      attrs: { id: "fbLiveRegion", "aria-live": "polite", role: "status" }
+    });
+    document.body.append(region);
+  }
+  return region;
+}
+
+/**
+ * Announce a save/undo/status result to screen readers. The region is cleared
+ * before writing so repeated identical messages announce again. Fully
+ * try/catch-guarded: environments without a DOM (fragment unit sandboxes) stay
+ * silent instead of throwing.
+ */
+function announceStatus(message) {
+  try {
+    var region = routerLiveRegion();
+    region.textContent = "";
+    region.textContent = message || "";
+  } catch (_) {}
+}
+// Issue #749: end #749 block

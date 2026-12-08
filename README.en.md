@@ -523,7 +523,12 @@ Its protections:
   carrying `code: "internal-error"`) while the detail goes **only** to the machine-local extension log via
   `logError`, never into the canvas JSON: absolute paths, errno codes and internal
   configuration never leak. Since issue #688 every code-tagged error ships **neutral
-  wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. That log is **truncated by default** to `Name: message` with
+  wire text** and the canvas localizes it (ES/EN) via `errorCodeDetail`. Since issue
+  #745 **every** error the server answers (including the `Host`/token guard 403s and
+  the unknown-route and vendor 404s) carries a stable machine-readable `code` — e.g.
+  `not-found`, `unexpected-host`, `invalid-router-token`, `vendor-not-bundled`, on top
+  of the already-documented profile/import codes — so the renderer localizes text
+  without parsing messages. That log is **truncated by default** to `Name: message` with
   absolute paths scrubbed (issue #144); set `MODEL_ROUTER_DEBUG_STACK=1` to restore the full
   stack in the local log (explicit opt-in, diagnostics only). Deliberate exception (issue
   #120): once `routing.json` is on disk, a failure in a *post-persist* step (pushing settings

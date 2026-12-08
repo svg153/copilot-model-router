@@ -61,6 +61,13 @@ export const STYLES_MODALS = `
 .fb-btn:hover { opacity: 1; background: color-mix(in srgb, var(--color-focus-outline, #0969da) 12%, transparent); }
 .fb-x:hover { background: color-mix(in srgb, var(--true-color-red, #cf222e) 12%, transparent); color: var(--true-color-red, #cf222e); }
 
+/* Issue #749: región aria-live oculta para anunciar guardados y deshacer */
+.fb-live-region {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0;
+}
+
 /* Momento de entrada único: el modal se posa; el fondo solo aparece */
 @media (prefers-reduced-motion: no-preference) {
     .fb-backdrop { animation: fb-fade 120ms ease-out; }

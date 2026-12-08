@@ -355,6 +355,13 @@ tr.mine td { background: color-mix(in srgb, var(--color-selection, #0969da) 9%, 
 .fb-btn:hover { opacity: 1; background: color-mix(in srgb, var(--color-focus-outline, #0969da) 12%, transparent); }
 .fb-x:hover { background: color-mix(in srgb, var(--true-color-red, #cf222e) 12%, transparent); color: var(--true-color-red, #cf222e); }
 
+/* Issue #749: región aria-live oculta para anunciar guardados y deshacer */
+.fb-live-region {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0;
+}
+
 /* Momento de entrada único: el modal se posa; el fondo solo aparece */
 @media (prefers-reduced-motion: no-preference) {
     .fb-backdrop { animation: fb-fade 120ms ease-out; }
@@ -1371,6 +1378,11 @@ function setStatus(text, tone) {
   var node = document.getElementById("status");
   node.textContent = text || "";
   if (tone) node.dataset.tone = tone; else delete node.dataset.tone;
+  // Issue #749: mirror the status text into the polite aria-live region
+  // (announceStatus lives in client-modal.mjs) so save/undo results are
+  // announced. Guarded because unit sandboxes evaluate this fragment without
+  // the modal fragment.
+  try { announceStatus(text || ""); } catch (_) {}
 }
 
 function markDirty() {
@@ -4192,6 +4204,12 @@ function errorCodeDetail(code) {
     case "router-profile-missing-router": return L("El perfil de router no incluye un router válido.", "The router profile does not include a valid router.");
     case "router-profile-unknown-fields": return L("El perfil de router incluye campos desconocidos; import cancelado.", "The router profile includes unknown fields; import cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
+    // Issue #745: transporte/enrutado — cada respuesta de error del servidor
+    // lleva un código estable que el canvas traduce.
+    case "unexpected-host": return L("Host inesperado; la petición fue rechazada.", "Unexpected host; the request was rejected.");
+    case "invalid-router-token": return L("Falta o no es válido el token del router.", "Missing or invalid router token.");
+    case "not-found": return L("Recurso no encontrado.", "Not found.");
+    case "vendor-not-bundled": return L("Ese archivo no está incluido en el paquete.", "That file is not bundled.");
     default: return "";
   }
 }
@@ -4322,6 +4340,11 @@ function pinCount(rows) {
   return count;
 }
 
+// Issue #749: focus trap and aria-live announcements for the router modals.
+// Every focusable node participates in the Tab cycle (not just buttons), and
+// save/undo/status results are mirrored into a polite live region.
+var FOCUSABLE_SELECTOR = "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+
 function modalChrome(titleText, widthClass) {
   var lastFocus = null;
   try { lastFocus = document.activeElement; } catch (_) {}
@@ -4334,11 +4357,19 @@ function modalChrome(titleText, widthClass) {
   var onKey = function (event) {
     if (event.key === "Escape") { detach(); return; }
     if (event.key !== "Tab") return;
-    var f = modal.querySelectorAll("button");
+    // Issue #749: cycle through every focusable node (buttons plus links,
+    // inputs, selects, textareas and explicit tab stops), skip disabled ones,
+    // and pull focus back inside the modal when it escapes through the chrome.
+    var f = Array.prototype.filter.call(
+      modal.querySelectorAll(FOCUSABLE_SELECTOR),
+      function (n) { return !n.disabled; }
+    );
     if (!f.length) return;
     var first = f[0], last = f[f.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    var active = document.activeElement;
+    if (!modal.contains(active)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
+    if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
   };
   function detach() {
     if (detached) return;
@@ -4433,6 +4464,34 @@ function openConflictModal() {
   modal.append(actions);
   try { chrome.modal.querySelector(".fb-modal-close").focus(); } catch (_) {}
 }
+
+// Issue #749: polite aria-live region for save/undo/status announcements — begin #749 block
+function routerLiveRegion() {
+  var region = document.getElementById("fbLiveRegion");
+  if (!region) {
+    region = el("div", {
+      className: "fb-live-region",
+      attrs: { id: "fbLiveRegion", "aria-live": "polite", role: "status" }
+    });
+    document.body.append(region);
+  }
+  return region;
+}
+
+/**
+ * Announce a save/undo/status result to screen readers. The region is cleared
+ * before writing so repeated identical messages announce again. Fully
+ * try/catch-guarded: environments without a DOM (fragment unit sandboxes) stay
+ * silent instead of throwing.
+ */
+function announceStatus(message) {
+  try {
+    var region = routerLiveRegion();
+    region.textContent = "";
+    region.textContent = message || "";
+  } catch (_) {}
+}
+// Issue #749: end #749 block
 
 /** Recarga el documento guardado en el servidor como nueva base, sin tocar el disco. */
 async function discardPending() {
