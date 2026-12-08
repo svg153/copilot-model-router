@@ -682,6 +682,12 @@ produced it is no longer representative):
 node scripts/bench-renderer.mjs --update-baseline
 ```
 
+**Runtime alignment (issue #800):** the `renderer-perf-bench` CI job runs node 22, so
+regenerate the baseline with a node 22 runtime (`node --version` is recorded in the
+baseline JSON) — medians drift between node majors and a baseline recorded on another
+major skews the ratio bands. The committed baseline is still a single-machine reference,
+not a cross-platform guarantee; the budgets' headroom absorbs the remaining OS noise.
+
 Commit the rewritten `scripts/bench-renderer.baseline.json` in the same PR — a baseline
 regenerated silently would erase the regression the bench exists to catch. Options:
 `--iters N` (also `BENCH_RENDERER_ITERS`), `--soft-factor F`, `--hard-factor F`,
@@ -718,6 +724,13 @@ lo produjo deje de ser representativa):
 ```bash
 node scripts/bench-renderer.mjs --update-baseline
 ```
+
+**Alineación de runtime (issue #800):** el job CI `renderer-perf-bench` corre node 22,
+así que regenera el baseline con un runtime node 22 (`node --version` queda grabado en
+el JSON del baseline) — las medianas derivan entre majors de node y un baseline grabado
+en otro major sesga las bandas de ratio. El baseline commiteado sigue siendo una
+referencia de una sola máquina, no una garantía cross-platform; el headroom de los
+budgets absorbe el ruido restante del SO.
 
 Commitea el `scripts/bench-renderer.baseline.json` reescrito en la misma PR — un
 baseline regenerado en silencio borraría la regresión que el bench existe para

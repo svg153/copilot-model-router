@@ -6,6 +6,29 @@ Histórico de las versiones anteriores a las que recoge [CHANGELOG.md](CHANGELOG
 Releases older than the ones listed in [CHANGELOG.md](CHANGELOG.md). `release.yml`
 moves the sections that drop out of that file here, unchanged.
 
+## [1.0.182] - 2026-12-08
+
+- fix(server): add code field to 412 responses for i18n mapping ([#692](https://github.com/svg153/copilot-model-router/pull/692))
+- security(server): sanitize U+2028/2029 and wrap orchestration.summary ([#693](https://github.com/svg153/copilot-model-router/pull/693))
+- test(persistence): writeAtomic concurrency test under concurrent writers ([#694](https://github.com/svg153/copilot-model-router/pull/694))
+- ci: explicit least-privilege job permissions in workflows ([#695](https://github.com/svg153/copilot-model-router/pull/695))
+- fix(server): include providerLabels in single-flight coalescing key ([#696](https://github.com/svg153/copilot-model-router/pull/696))
+- fix(persistence): move profile import rollback inside routing lock ([#697](https://github.com/svg153/copilot-model-router/pull/697))
+- docs: architecture-code sync check for README references ([#699](https://github.com/svg153/copilot-model-router/pull/699))
+- test(e2e): profile import failure with verified rollback ([#701](https://github.com/svg153/copilot-model-router/pull/701))
+- security(server): no echo of user input in router-not-found error ([#698](https://github.com/svg153/copilot-model-router/pull/698))
+- refactor(server): migrate remaining localized error messages to code+i18n pattern ([#700](https://github.com/svg153/copilot-model-router/pull/700))
+- fix(ci): repair stale e2e-errors flow-5 assertion and run the suite in CI ([#702](https://github.com/svg153/copilot-model-router/pull/702))
+- security(server): no-echo of profile.version in import 400 payload ([#713](https://github.com/svg153/copilot-model-router/pull/713))
+- fix(server): neutral EN fallback message in unsafe-name branch ([#714](https://github.com/svg153/copilot-model-router/pull/714))
+- test(server): derive SERVER_CODES from source instead of hand-maintained list ([#715](https://github.com/svg153/copilot-model-router/pull/715))
+- fix(server): ship fixed neutral wire text on 412 revision conflicts ([#716](https://github.com/svg153/copilot-model-router/pull/716))
+- refactor(core): recursive key ordering in stableContextKey ([#717](https://github.com/svg153/copilot-model-router/pull/717))
+- test(docs): extender check-arch-sync a docs/architecture/* (#708) ([#718](https://github.com/svg153/copilot-model-router/pull/718))
+- test(e2e): explicit postMessage/SSE message contract with validator and defensive renderer fallback (#711) ([#719](https://github.com/svg153/copilot-model-router/pull/719))
+- perf(server): resolve catalog outside the routing lock + static isSafeRouterName gate ([#720](https://github.com/svg153/copilot-model-router/pull/720))
+- test(docs): gate README↔package.json command parity in check-readme-i18n ([#721](https://github.com/svg153/copilot-model-router/pull/721))
+
 ## [1.0.181] - 2026-12-08
 
 - fix(server): serialize /routers/apply under the cross-process lock ([#648](https://github.com/svg153/copilot-model-router/pull/648))
