@@ -85,10 +85,25 @@ conflict modal discard local changes, the UI-language toggle (`UI_LANG`,
 on confirm, `baseRevision` protected per #102), catalog/data refresh (fallback vs
 live), and a degraded save followed by an English undo (#120 + #142).
 
+`npm run e2e:errors` (issue #668, `scripts/e2e-errors.mjs`) is the dedicated
+error-path companion: it boots the same real loopback server over a throwaway
+`COPILOT_HOME` and drives the four failure flows a canvas user can hit — a
+stale `baseRevision` refused with 412 + `conflict:true` (router save and
+routing save), `/routers/apply` followed by `POST /undo` restoring the exact
+pre-apply routing, a catalog outage degrading without crashing (sanitized 500
+plus a surviving server, and pins kept verbatim against an empty catalog), and
+concurrent applies serializing under the cross-process lock with no lost
+update. It prints `ok 4/4` and exits non-zero on any failure. Assertions are
+status-code and behavior based, never matched against message text, so the
+error contract can move to stable codes without breaking the suite. Like the
+main suite it honors the `E2E_TIMEOUT_MS` wall-clock budget (default 3 min
+here) and never logs the token.
+
 `npm run e2e:all` runs the full e2e suite in one command — `npm run smoke &&
-npm run e2e && npm run e2e:renderer`, fail-fast in that order — for nightly
-checks or a manual pre-merge pass. It adds no logic of its own: it reuses the
-existing `smoke`, `e2e` and `e2e:renderer` scripts.
+npm run e2e && npm run e2e:errors && npm run e2e:renderer`, fail-fast in that
+order — for nightly checks or a manual pre-merge pass. It adds no logic of its
+own: it reuses the existing `smoke`, `e2e`, `e2e:errors` and `e2e:renderer`
+scripts.
 
 ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test model-router/test/`, todo el directorio; ver `package.json`). El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). La comprobación de aislamiento se lanza con `npm run test:isolated` (`scripts/run-tests-isolated.mjs`, issue #519): recorre el mismo árbol `model-router/test/` y ejecuta cada fichero `*.test.mjs` en su propio proceso Node (`node --test <fichero>` con `NODE_ENV=test`, secuencialmente), fallando con un resumen por fichero si alguno no pasa por sí solo — para detectar contaminación entre tests (estado global compartido, mutación de ENV, dependencia del orden de ejecución) que una corrida en un único proceso compartido puede ocultar. Es un diagnóstico bajo demanda, no un gate de CI; `--fail-fast` detiene la corrida en el primer fallo. El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
@@ -109,10 +124,26 @@ orden original.
 
 `npm run e2e:renderer` añade la mitad cliente del bucle: `CLIENT_ROUTERS` se monta en un sandbox `vm` (los mismos globals que ofrece el canvas) y se maneja contra el mismo servidor loopback real. Diez flujos: deshacer sin instantánea previa (400 + razón del servidor), guardar un router nuevo (resincronización de lista y revisión, `originalName` omitido), renombrar mediante guardado (`originalName` enviado y fichero del router viejo jubilado, #146), deshacer de ese renombrado, el marcador de deshacer siguiendo la pila de instantáneas hasta agotarse (#166), borrar, un borrado 412 que adopta la carga de conflicto del servidor, aplicar (ajustes de rol actualizados, `routersRevision` intacta según #102), un aplicar degradado (200 + aviso mostrado como `warn`, #120) y aplicar con cambios sin guardar abriendo el modal de confirmación (#119). Seis más montan `CLIENT_CORE` + `CLIENT_ACTIONS` (#165): guardar configuración (estado, revisión, disco y barra de deshacer sincronizados), un 412 al guardar que adopta la carga del servidor y deja al modal de conflicto descartar cambios locales, el cambio de idioma de la UI (`UI_LANG`, `mr-lang`, texto dinámico traducido), restaurar valores de fábrica (modal de revisión, escritura solo al confirmar, `baseRevision` protegida según #102), refresco de catálogo/datos (fallback contra directo) y un guardado degradado seguido de un deshacer en inglés (#120 + #142).
 
+`npm run e2e:errors` (issue #668, `scripts/e2e-errors.mjs`) es el companion
+dedicado de rutas de error: arranca el mismo servidor loopback real sobre un
+`COPILOT_HOME` desechable y recorre los cuatro flujos de fallo que puede tocar
+a un usuario del canvas — un `baseRevision` obsoleto rechazado con 412 +
+`conflict:true` (guardado de router y de routing), `/routers/apply` seguido de
+`POST /undo` restaurando el routing exacto previo al aplicar, una caída de
+catálogo que degrada sin crashear (500 saneado más servidor vivo, y pines
+conservados tal cual ante un catálogo vacío) y applies concurrentes serializados
+bajo el lock entre procesos sin escritura perdida. Imprime `ok 4/4` y sale con
+código distinto de cero si algo falla. Los asserts se basan en status codes y
+comportamiento, nunca en el texto de los mensajes, de modo que el contrato de
+errores puede evolucionar hacia codes estables sin romper la suite. Como la
+suite principal, honra el presupuesto de tiempo real `E2E_TIMEOUT_MS` (3 min por
+defecto aquí) y nunca registra el token.
+
 `npm run e2e:all` ejecuta la suite e2e completa en un solo comando — `npm run
-smoke && npm run e2e && npm run e2e:renderer`, con fallo rápido en ese orden —
-para las comprobaciones nocturnas o un pase manual pre-merge. No añade lógica
-propia: reutiliza los scripts existentes `smoke`, `e2e` y `e2e:renderer`.
+smoke && npm run e2e && npm run e2e:errors && npm run e2e:renderer`, con fallo
+rápido en ese orden — para las comprobaciones nocturnas o un pase manual
+pre-merge. No añade lógica propia: reutiliza los scripts existentes `smoke`,
+`e2e`, `e2e:errors` y `e2e:renderer`.
 
 ### Test seams and the double gate (issue #462)
 
