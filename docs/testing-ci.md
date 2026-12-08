@@ -743,3 +743,106 @@ de `.github/workflows/test.yml` ejecuta `npm run bench:renderer` con
 estabilización, para que un breach sea visible sin poner CI en rojo. Elimina esa clave
 cuando el job sea estable en 3+ corridas (la ruta de promoción que siguió el gate de
 cobertura de #414 a #429, sección 4).
+
+## 13. Server hot-paths performance bench / Bench de performance de los hot-paths del servidor (issue #804)
+
+EN: `npm run bench:server` (`scripts/bench-server.mjs`, issue #804) measures the four server
+hot paths named in the issue — `loadRoutingValidate()` (`loadRouting()` on a bulk routing.json:
+4 roles + 40 subagent pins validated against a 960-model catalog), `getRootUncached()` (GET /
+with a fresh handler per iteration, so the #787 root cache always misses: full `renderHtml()`
+plus CSP inline-hash computation), `getRootCached()` (GET / on a warmed handler: the cache-hit
+path) and `bulkUpsert200()` (POST /routers/import-bulk with a 200-router profile, the
+`DEFAULT_BULK_IMPORT_MAX_ITEMS` cap) — with `performance.now()` on the **shipped** server code:
+`createRequestHandler()` over MockReq/MockRes fakes and a throwaway COPILOT_HOME temp dir (the
+technique of `router-bulk-profiles.test.mjs`). Headless: no sockets, no browser, zero
+dependencies, and the bench stays **out of `npm test`** (scripts/ is not in the test glob);
+only the CLI contract is pinned by `model-router/test/bench-server.test.mjs`. Flows are
+measured in order and `bulkUpsert200` runs LAST because writing 200 router files would change
+the routers revision and invalidate the cached GET / fingerprint mid-measurement.
+
+Budgets, per flow and against the committed baseline
+`scripts/bench-server.baseline.json` (median milliseconds per flow):
+
+| Band | Threshold | Behaviour |
+| --- | --- | --- |
+| SOFT | median > 1.5x baseline (`--soft-factor`) | prints a warning, exit 0 |
+| HARD | median > 3x baseline (`--hard-factor`) | exit 1 |
+
+Regenerate the baseline after an intentional server change (or when the machine that produced
+it is no longer representative):
+
+```bash
+node scripts/bench-server.mjs --update-baseline
+```
+
+**Runtime alignment (lesson #806):** the `server-perf-bench` CI job runs node 22, so
+regenerate the baseline with a node 22 runtime (`node --version` is recorded in the baseline
+JSON) — medians drift between node majors and a baseline recorded on another major skews the
+ratio bands. The committed baseline is still a single-machine reference, not a cross-platform
+guarantee; the budgets' headroom absorbs the remaining OS noise.
+
+Commit the rewritten `scripts/bench-server.baseline.json` in the same PR — a baseline
+regenerated silently would erase the regression the bench exists to catch. The default is
+**3 iterations** (the renderer bench uses 5): `bulkUpsert200` dominates the runtime because
+every `saveRouter` re-snapshots the whole routers directory, so a 200-item import costs ~100k
+filesystem ops (O(n²) in the item count) and takes tens of seconds on Windows — a low default
+keeps the CI job well inside its 10-minute budget. Options:
+`--iters N` (also `BENCH_SERVER_ITERS`), `--soft-factor F`, `--hard-factor F`, `--baseline
+PATH`, `--no-gate` (report-only), `--flow NAME` (repeatable). Exit codes follow the #275
+convention: 0 clean (soft warnings allowed), 1 hard breach, 2 usage error. CI: the
+`server-perf-bench` job in `.github/workflows/test.yml` runs `npm run bench:server` with
+job-level `continue-on-error: true` — **non-blocking** during the stabilization phase, the
+same promotion path as `renderer-perf-bench` (#789). Remove that key once the job is stable
+across 3+ runs (section 12).
+
+ES: `npm run bench:server` (`scripts/bench-server.mjs`, issue #804) mide los cuatro hot-paths
+del servidor que nombra la issue — `loadRoutingValidate()` (`loadRouting()` sobre un
+routing.json bulk: 4 roles + 40 pins de subagentes validados contra un catálogo de 960
+modelos), `getRootUncached()` (GET / con un handler nuevo por iteración, así la caché root de
+#787 siempre falla: `renderHtml()` completo más el cálculo de hashes CSP inline),
+`getRootCached()` (GET / sobre un handler ya caliente: el camino de acierto de caché) y
+`bulkUpsert200()` (POST /routers/import-bulk con un perfil de 200 routers, el tope
+`DEFAULT_BULK_IMPORT_MAX_ITEMS`) — con `performance.now()` sobre el código servidor
+**realmente enviado**: `createRequestHandler()` sobre fakes MockReq/MockRes y un COPILOT_HOME
+desechable en temp dir (la técnica de `router-bulk-profiles.test.mjs`). Headless: sin sockets,
+sin navegador, cero dependencias, y el bench queda **fuera de `npm test`** (scripts/ no está en
+el glob de tests); solo `model-router/test/bench-server.test.mjs` fija el contrato de la CLI.
+Los flows se miden en orden y `bulkUpsert200` corre AL FINAL porque escribir 200 ficheros de
+routers cambiaría la revisión de routers e invalidaría la fingerprint del GET / cacheado a
+mitad de la medición.
+
+Presupuestos, por flow y contra el baseline versionado
+`scripts/bench-server.baseline.json` (milisegundos de mediana por flow):
+
+| Banda | Umbral | Comportamiento |
+| --- | --- | --- |
+| SOFT | mediana > 1.5x baseline (`--soft-factor`) | imprime un warning, exit 0 |
+| HARD | mediana > 3x baseline (`--hard-factor`) | exit 1 |
+
+Regenera el baseline tras un cambio intencionado del servidor (o cuando la máquina que lo
+produjo deje de ser representativa):
+
+```bash
+node scripts/bench-server.mjs --update-baseline
+```
+
+**Alineación de runtime (lección #806):** el job CI `server-perf-bench` corre node 22, así que
+regenera el baseline con un runtime node 22 (`node --version` queda grabado en el JSON del
+baseline) — las medianas derivan entre majors de node y un baseline grabado en otro major sesga
+las bandas de ratio. El baseline commiteado sigue siendo una referencia de una sola máquina, no
+una garantía cross-platform; el headroom de los budgets absorbe el ruido restante del SO.
+
+Commitea el `scripts/bench-server.baseline.json` reescrito en la misma PR — un baseline
+regenerado en silencio borraría la regresión que el bench existe para cazar. El default es
+**3 iteraciones** (el bench del renderer usa 5): `bulkUpsert200` domina el runtime porque cada
+`saveRouter` vuelve a snapshotear el directorio entero de routers, así que importar 200 ítems
+cuesta ~100k operaciones de filesystem (O(n²) en el número de ítems) y toma decenas de segundos
+en Windows — un default bajo mantiene el job de CI holgadamente dentro de su presupuesto de 10
+minutos. Opciones:
+`--iters N` (también `BENCH_SERVER_ITERS`), `--soft-factor F`, `--hard-factor F`,
+`--baseline PATH`, `--no-gate` (solo informe), `--flow NAME` (repetible). Los códigos de salida
+siguen la convención de #275: 0 limpio (warnings blandos permitidos), 1 breach duro, 2 error de
+uso. CI: el job `server-perf-bench` de `.github/workflows/test.yml` ejecuta
+`npm run bench:server` con `continue-on-error: true` a nivel de job — **no bloqueante** durante
+la fase de estabilización, la misma ruta de promoción que `renderer-perf-bench` (#789).
+Elimina esa clave cuando el job sea estable en 3+ corridas (sección 12).

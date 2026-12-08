@@ -306,6 +306,34 @@ jobs:
       - name: Renderer flows performance bench (#789)
         run: npm run bench:renderer
 
+  server-perf-bench:
+    # Issue #804: server hot-path performance bench — loadRoutingValidate on a
+    # bulk routing.json, getRootUncached/getRootCached on GET / (the #787 root
+    # cache miss/hit paths) and bulkUpsert200 on POST /routers/import-bulk —
+    # measured with performance.now() on the shipped server code in-process
+    # (headless, no sockets, throwaway COPILOT_HOME). Budgets
+    # (docs/testing-ci.md section 13): SOFT >1.5x baseline warns and exits 0;
+    # HARD >3x baseline exits 1. NON-BLOCKING during the stabilization phase,
+    # same promotion path as renderer-perf-bench (#789): the job-level
+    # continue-on-error keeps a budget breach visible without turning CI red
+    # (remove the key once the job is stable across 3+ runs). Node pinned to 22
+    # to match the committed baseline generator (lesson #806). The script is
+    # zero-dependency, so checkout + node is the whole setup.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Server hot-paths performance bench (#804)
+        run: npm run bench:server
+
   coverage-node-gate:
     # Coverage regression gate on the newest runtime. History: #414 added the
     # leg as informational (job-level continue-on-error), #425 added the

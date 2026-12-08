@@ -1,0 +1,20 @@
+{
+  "//": "Server hot-path perf baseline (issue #804). Regenerate with node 22 (CI parity, lesson #806) after an intentional server change: node scripts/bench-server.mjs --update-baseline",
+  "generatedAt": "2026-12-08T21:59:48.502Z",
+  "iters": 3,
+  "node": "v22.22.2",
+  "flows": {
+    "loadRoutingValidate": {
+      "medianMs": 0.24329999999999785
+    },
+    "getRootUncached": {
+      "medianMs": 2.7306000000000097
+    },
+    "getRootCached": {
+      "medianMs": 1.2184000000000026
+    },
+    "bulkUpsert200": {
+      "medianMs": 84847.3913
+    }
+  }
+}
