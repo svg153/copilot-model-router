@@ -297,7 +297,10 @@ validates the envelope (`bulk-router-profile-invalid`, `bulk-router-profile-bad-
 **every item before writing anything** (all-or-nothing on validation): a failed
 item answers `400` (`bulk-router-profile-invalid-items`) carrying a per-position
 `items` array (`index`, safe `name` or `null`, `ok`, machine code and curated text
-— never raw user payloads). Only when everything validates are the routers written
+— never raw user payloads). The profile also carries each router's `priority`
+field (issue #763), so the export→import round-trip preserves the explicit list
+order; import validates it exactly like routing-core (safe integer >= 0). Only
+when everything validates are the routers written
 sequentially behind `saveRouter` (one undo snapshot each); `baseRevision` gates the
 first write, so a stale base still surfaces **412**. Issue #760: a failed
 intermediate write rolls the whole batch back — routers already written are
@@ -398,7 +401,10 @@ eco), `bulk-router-profile-unknown-fields`, `bulk-router-profile-missing-routers
 y **cada ítem antes de escribir nada** (all-or-nothing en validación): un ítem
 fallido responde `400` (`bulk-router-profile-invalid-items`) con un array `items`
 por posición (`index`, `name` seguro o `null`, `ok`, código de máquina y texto
-curado — nunca payloads crudos del usuario). Solo si todo valida, los routers se
+curado — nunca payloads crudos del usuario). El perfil incluye además el campo
+`priority` de cada router (issue #763), de modo que el round-trip export→import
+preserva el orden explícito de la lista; el import lo valida igual que
+routing-core (entero seguro >= 0). Solo si todo valida, los routers se
 escriben secuencialmente vía `saveRouter` (un snapshot de undo cada uno);
 `baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
 respondiendo **412**. `routing.json` no se toca.

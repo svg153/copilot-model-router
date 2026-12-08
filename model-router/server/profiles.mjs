@@ -62,7 +62,10 @@ const BULK_ROUTER_PROFILE_VERSION = 1;
 const ROUTER_PROFILE_TOP_KEYS = ["format", "version", "exportedAt", "router"];
 // Issue #750: bulk profile top-level whitelist.
 const BULK_ROUTER_PROFILE_TOP_KEYS = ["format", "version", "exportedAt", "routers"];
-const ROUTER_DOC_KEYS = ["version", "name", "displayName", "description", "switching", "routes"];
+// Issue #763: "priority" joins the whitelist so the explicit router order (#746)
+// survives the bulk export → import round-trip instead of being dropped on
+// export and rejected on import.
+const ROUTER_DOC_KEYS = ["version", "name", "displayName", "description", "switching", "routes", "priority"];
 const ROUTER_ROUTE_KEYS = ["name", "models", "effort", "when", "guidance", "enforcement"];
 
 // Keys that must never appear in an exported profile (case-insensitive match).
@@ -269,6 +272,9 @@ function pickRouterProfileFields(router) {
     if (typeof router.description === "string" && router.description) out.description = router.description;
     out.switching = router.switching === "auto" ? "auto" : "manual";
     out.routes = (Array.isArray(router.routes) ? router.routes : []).map(pickRouterRouteFields);
+    // Issue #763: carry the explicit priority (#746) through the profile. The
+    // same routing-core validation applies on import (safe integer >= 0).
+    if (Number.isSafeInteger(router.priority) && router.priority >= 0) out.priority = router.priority;
     return out;
 }
 

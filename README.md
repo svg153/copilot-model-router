@@ -491,7 +491,10 @@ valida el sobre (`bulk-router-profile-invalid`, `bulk-router-profile-bad-format`
 **cada ítem antes de escribir nada** (all-or-nothing en validación): si algún router
 falla, responde `400` (`bulk-router-profile-invalid-items`) con un array `items` por
 posición (`index`, `name` seguro o `null`, `ok`, código de máquina y texto curado —
-nunca payloads crudos del usuario). Solo si todo valida, los routers se escriben
+nunca payloads crudos del usuario). El perfil incluye además el campo `priority` de
+cada router (issue #763), de modo que el round-trip export→import preserva el orden
+explícito de la lista; el import lo valida igual que routing-core (entero seguro
+>= 0). Solo si todo valida, los routers se escriben
 secuencialmente vía `saveRouter` (un snapshot de **Deshacer** cada uno);
 `baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
 respondiendo `412`. Si una escritura intermedia falla, el lote se revierte por
@@ -607,7 +610,10 @@ envelope (`bulk-router-profile-invalid`, `bulk-router-profile-bad-format`,
 **every item before writing anything** (all-or-nothing on validation): if any
 router fails, it replies `400` (`bulk-router-profile-invalid-items`) with a
 per-position `items` array (`index`, safe `name` or `null`, `ok`, machine code and
-curated text — never raw user payloads). Only when everything validates are the
+curated text — never raw user payloads). The profile also carries each router's
+`priority` field (issue #763), so the export→import round-trip preserves the
+explicit list order; import validates it exactly like routing-core (safe integer
+>= 0). Only when everything validates are the
 routers written sequentially via `saveRouter` (one **Undo** snapshot each);
 `baseRevision` is honored on the first write, so a stale base still replies `412`.
 If an intermediate write fails, the whole batch rolls back (issue #760, the same

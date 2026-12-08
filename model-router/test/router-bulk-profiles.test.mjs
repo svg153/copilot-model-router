@@ -235,6 +235,63 @@ test("POST /routers/import-bulk adds a router that does not exist yet", async ()
 });
 
 // ---------------------------------------------------------------------------
+// POST /routers/import-bulk — priority round-trip (issue #763)
+// ---------------------------------------------------------------------------
+const ROUTER_PRIO = {
+    version: 1,
+    name: "bulk-prio",
+    switching: "manual",
+    priority: 2,
+    routes: [{ name: "default", models: ["custom/execute"] }],
+};
+
+test("export → import-bulk round-trip preserves the priority field (issue #763)", async () => {
+    await writeFile(join(routersDir, "bulk-prio.json"), JSON.stringify(ROUTER_PRIO));
+    const ctx = baseCtx();
+    const exported = await invoke(ctx, {
+        method: "GET",
+        url: "/routers/export-bulk?name=bulk-prio",
+    });
+    assert.equal(exported.statusCode, 200, exported.body);
+    // The export must carry the priority instead of dropping it...
+    assert.equal(exported.json.routers[0].priority, 2);
+
+    // ...and the bulk import must accept and persist it unchanged.
+    const res = await invoke(ctx, post("/routers/import-bulk", exported.json));
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json.imported, 1);
+    const stored = JSON.parse(await readFile(join(routersDir, "bulk-prio.json"), "utf8"));
+    assert.equal(stored.priority, 2);
+});
+
+test("import-bulk accepts priority 0 and preserves it (issue #763)", async () => {
+    const res = await invoke(baseCtx(), post("/routers/import-bulk", {
+        format: BULK_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        routers: [{ ...ROUTER_PRIO, name: "bulk-prio-zero", priority: 0 }],
+    }));
+    assert.equal(res.statusCode, 200, res.body);
+    const stored = JSON.parse(await readFile(join(routersDir, "bulk-prio-zero.json"), "utf8"));
+    assert.equal(stored.priority, 0);
+});
+
+test("import-bulk rejects an invalid priority with the routing-core error (issue #763)", async () => {
+    const before = (await readdir(routersDir)).sort();
+    for (const bad of [-1, 1.5, "3"]) {
+        const body = bulkExportBody();
+        body.routers = [{ ...ROUTER_PRIO, name: "bulk-prio-bad", priority: bad }];
+        const res = await invoke(baseCtx(), post("/routers/import-bulk", body));
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(res.json.code, "bulk-router-profile-invalid-items");
+        assert.equal(res.json.items[0].ok, false);
+        // Same validation as routing-core: safe integer >= 0.
+        assert.equal(res.json.items[0].code, "invalid-router-doc");
+    }
+    assert.deepEqual((await readdir(routersDir)).sort(), before, "no router may be written when validation fails");
+});
+
+// ---------------------------------------------------------------------------
 // POST /routers/import-bulk — write-phase rollback (issue #760)
 // ---------------------------------------------------------------------------
 test("import-bulk: a fully successful bulk write is unchanged (issue #760)", async () => {
