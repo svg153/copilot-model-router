@@ -304,6 +304,32 @@ test("stableContextKey: Date values are serialized deterministically", () => {
     assert.ok(stableContextKey({ at: t }).includes("2026-12-08T00:00:00.000Z"));
 });
 
+test("stableContextKey: reused context objects are memoized (canonicalization runs once per identity)", () => {
+    // Issue #727: a reused context (e.g. DEFAULT_PROVIDER_LABELS) must not be
+    // re-canonicalized on every request. A counting getter proves how many
+    // times the canonicalization traversal reads the object's properties.
+    let reads = 0;
+    const ctx = {
+        provider: "github",
+        nested: { tier: "pro" },
+        get counted() {
+            reads += 1;
+            return reads;
+        },
+    };
+    const first = stableContextKey(ctx);
+    assert.equal(reads, 1, "first call canonicalizes the context once");
+    const second = stableContextKey(ctx);
+    assert.equal(reads, 1, "memoized reuse must not re-canonicalize");
+    assert.equal(first, second, "reused context returns the same key");
+
+    // Distinct objects are canonicalized independently (no false sharing).
+    const other = { provider: "github", nested: { tier: "pro" }, counted: 1 };
+    const otherKey = stableContextKey(other);
+    assert.equal(reads, 1, "a distinct object must not touch the memoized one");
+    assert.equal(otherKey, first, "structurally equal contexts still produce equal keys");
+});
+
 test("stableContextKey: distinct contexts produce distinct keys; no context maps to empty string", () => {
     assert.notEqual(stableContextKey({ copilot: "GitHub Copilot" }), stableContextKey({ copilot: "Other" }));
     assert.equal(stableContextKey(undefined), "");

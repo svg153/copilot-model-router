@@ -32,6 +32,14 @@ function canonicalize(value, seen = new WeakSet()) {
     }
 }
 
+// Issue #727: memoization cache for reused context objects. WeakMap keeps the
+// keys weak, so an unreferenced context is garbage-collected without any
+// retention; only objects that are actually reused across requests (e.g.
+// DEFAULT_PROVIDER_LABELS) stay cached. Callers must treat a context as
+// immutable once passed here (coalescing callers already do — the context
+// defines request semantics and is read-only for the fetch).
+const contextKeyCache = new WeakMap();
+
 /**
  * Stable string key for a plain-object context (e.g. provider labels), so
  * semantically distinct contexts never share a coalescing key and equal
@@ -40,12 +48,21 @@ function canonicalize(value, seen = new WeakSet()) {
  * map to the empty string, keeping callers that pass no context on the legacy
  * shared-key behavior.
  *
+ * Reused context objects are memoized (issue #727): the recursive
+ * canonicalization from PR #717/#722 costs O(subtree), so repeated calls with
+ * the same object identity are served from a WeakMap instead of being
+ * re-canonicalized.
+ *
  * @param {Record<string, unknown> | null | undefined} context
  * @returns {string}
  */
 export function stableContextKey(context) {
     if (!context || typeof context !== "object") return "";
-    return JSON.stringify(canonicalize(context));
+    const cached = contextKeyCache.get(context);
+    if (cached !== undefined) return cached;
+    const key = JSON.stringify(canonicalize(context));
+    contextKeyCache.set(context, key);
+    return key;
 }
 
 /**
