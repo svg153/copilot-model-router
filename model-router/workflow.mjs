@@ -11,8 +11,8 @@ function asText(value) {
 
 // Untrusted content (the caller's task, supplied targets, and the orchestration
 // model's output) is interpolated into prompts that drive parallel execution.
-// sanitizePromptValue is the single boundary: it drops control characters,
-// escapes the fence characters (< and >) with a zero-width space so payload
+// sanitizePromptValue is the single boundary: it drops control characters and
+// U+2028/U+2029 line separators, escapes the fence characters (< and >) with a zero-width space so payload
 // cannot close an untrusted block or fake a section header, and caps length.
 export const SANITIZE_LIMITS = Object.freeze({
     task: 8000,
@@ -38,6 +38,9 @@ export function sanitizePromptValue(value, limit) {
     // delimiter look-alikes or split injected tokens across lines.
     // eslint-disable-next-line no-control-regex -- stripping control chars is the point
     let text = raw.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "");
+    // Strip U+2028/U+2029 (LINE/PARAGRAPH SEPARATOR): valid JS line breaks
+    // that break naive JS embedding and confuse prompt consumers.
+    text = text.replace(/[\u2028\u2029]/g, "");
     // Neutralize < and > so no literal <<<LABEL or LABEL>>> token survives.
     text = text.replace(/[<>]/g, (char) => `${char}\u200B`);
     // Break up --- runs so payload cannot fake a section boundary (the verify
@@ -127,7 +130,7 @@ function planPrompt(task, targets, orchestration) {
         "State any assumption you had to make. Flag steps that are risky or irreversible.",
         "",
         untrustedBlock("Task", task, SANITIZE_LIMITS.task),
-        `Orchestration:\n${sanitizePromptValue(orchestration.summary, SANITIZE_LIMITS.summary)}`,
+        untrustedBlock("Orchestration", orchestration.summary, SANITIZE_LIMITS.summary),
         targets.length
             ? `Targets:\n${targets.map((t) => `- ${sanitizePromptValue(t, SANITIZE_LIMITS.target)}`).join("\n")}`
             : "",
