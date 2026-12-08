@@ -210,6 +210,16 @@ jobs:
         shell: bash
         run: npm run e2e
 
+      - name: Error-path e2e (sanitized 5xx, in-lock rollback, #689/#700)
+        # #700 review follow-up: scripts/e2e-errors.mjs drives the error paths
+        # (injection-gated 500 on /routers/import with byte-for-byte rollback,
+        # sanitized bodies with code+i18n keys) over the real loopback server,
+        # but no CI step ran it — the flow-5 assertion went stale when #700
+        # changed 500 bodies to {error, code} and nobody noticed. Both OS, same
+        # matrix legs as the other e2e suites.
+        shell: bash
+        run: npm run e2e:errors
+
       - name: Coverage regression gate (documented floors, #403)
         # #374 introduced the informational coverage summary; #403 turns it into
         # a gate: scripts/check-coverage.mjs runs the same unit suite with

@@ -337,7 +337,7 @@ report(
             // the sanitized generic 500 (#108) — never the failure detail.
             assert.equal(res.res.status, 500, `failed import -> 500, got ${res.res.status}: ${res.text}`);
             const body = JSON.parse(res.text);
-            assert.deepEqual(Object.keys(body), ["error"], "the 500 body holds nothing but the generic error");
+            assert.deepEqual(Object.keys(body), ["error", "code"], "the 500 body holds nothing but the generic error and its code");
             assert.equal(body.error, GENERIC_INTERNAL_ERROR, "the generic sanitized message, verbatim");
             assertNoPathLeak(res.text, "the failed-import 500 body");
 
@@ -347,9 +347,6 @@ report(
             // expected server error does not red the run.
             const expected = harness.failures.filter((f) => f.includes(marker));
             assert.ok(expected.length >= 1, "the injected failure reached the machine-local log channel");
-            for (let i = harness.failures.length - 1; i >= 0; i -= 1) {
-                if (harness.failures[i].includes(marker)) harness.failures.splice(i, 1);
-            }
 
             // routing.json restored byte-for-byte to the pre-import content.
             const restoredRouting = await readFile(ROUTING_FILE, "utf8");
@@ -376,6 +373,12 @@ report(
             assert.equal(alive.res.status, 200, "the server keeps serving after the rolled-back import");
         } finally {
             clearInjectedFsFailure();
+            // Drop the injected, expected failure from the harness list even if
+            // an assertion above aborted the flow early, so one failure does not
+            // cascade into a confusing duplicate report.
+            for (let i = harness.failures.length - 1; i >= 0; i -= 1) {
+                if (harness.failures[i].includes(marker)) harness.failures.splice(i, 1);
+            }
             if (prevInjectionFlag === undefined) delete process.env.COPILOT_ROUTER_FS_INJECTION;
             else process.env.COPILOT_ROUTER_FS_INJECTION = prevInjectionFlag;
             if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
