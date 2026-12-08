@@ -231,8 +231,11 @@ export function createRequestHandler(ctx) {
                 sendJson(res, 200, result);
             } catch (error) {
                 if (error && typeof error === "object" && error.status === 412) {
+                    // Issue #682: ship the stable code too, same as the #666 400
+                    // bodies, so the canvas maps "revision-conflict" to localized text.
                     sendJson(res, 412, {
                         error: String(error?.message ?? error),
+                        code: "revision-conflict",
                         conflict: true,
                         routers: error.routers ?? [],
                         revision: error.revision ?? "",
@@ -296,8 +299,11 @@ export function createRequestHandler(ctx) {
                             // this verdict reliable cross-process, so the message drops
                             // the old "best-effort" caveat and asks the client to
                             // reload and retry. No internals, same HTTP contract.
+                            // Issue #682: same stable code as the #666 400 bodies so
+                            // the renderer's errorCodeDetail can localize this message.
                             sendJson(res, 412, {
                                 error: "Otra escritura guardó cambios antes que tú; recarga y reintenta.",
+                                code: "revision-conflict",
                                 conflict: true,
                                 routing: await loadRouting(),
                                 revision: current,

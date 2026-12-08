@@ -62,6 +62,8 @@ test("412: guardar routing con una baseRevision rancia devuelve conflicto y el r
     });
     assert.equal(conflict.status, 412, "la baseRevision rancia produce 412");
     assert.equal(conflict.body.conflict, true, "el cuerpo marca el conflicto");
+    // Issue #682: el code estable habilita el mapeo i18n del renderer.
+    assert.equal(conflict.body.code, "revision-conflict", "el 412 lleva el code estable para i18n");
     assert.equal(typeof conflict.body.error, "string", "el 412 lleva un mensaje claro");
     assert.ok(conflict.body.error.length > 0, "el mensaje del 412 no está vacío");
     assert.equal(conflict.body.revision, freshRevision, "el 412 entrega la revisión real del disco");
@@ -104,6 +106,8 @@ test("412: guardar un router con una baseRevision rancia devuelve conflicto y el
     });
     assert.equal(conflict.status, 412, "la baseRevision rancia de routers produce 412");
     assert.equal(conflict.body.conflict, true, "el cuerpo marca el conflicto");
+    // Issue #682: el code estable habilita el mapeo i18n del renderer.
+    assert.equal(conflict.body.code, "revision-conflict", "el 412 de routers lleva el code estable para i18n");
     assert.equal(typeof conflict.body.error, "string", "el 412 lleva un mensaje claro");
     assert.ok(Array.isArray(conflict.body.routers), "el 412 de routers devuelve la lista actual");
     assert.equal(conflict.body.revision, freshRevision, "el 412 entrega la revisión real de routers");
