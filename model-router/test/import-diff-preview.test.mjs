@@ -248,3 +248,54 @@ test("el modal de perfil completo pinta el diff y no escribe nada hasta confirma
     assert.equal(posts[0].path, "/routers/import");
     assert.equal(posts[0].body.baseRevision, "rev-1");
 });
+
+// ---------------------------------------------------------------------------
+// 3. Modal de importación bulk (issue #765): reutiliza el preview de #747
+// ---------------------------------------------------------------------------
+
+test("el modal bulk pinta el preview diff por ítem y no escribe hasta confirmar", async () => {
+    const { sandbox, posts, modals } = mountSandbox({ routers: [JSON.parse(JSON.stringify(FAST_LANE))] });
+    const updated = JSON.parse(JSON.stringify(FAST_LANE));
+    updated.priority = 9;
+    const profile = {
+        format: "copilot-model-router-bulk-router-profile",
+        version: 1,
+        exportedAt: "2026-01-01T00:00:00.000Z",
+        routers: [updated, JSON.parse(JSON.stringify(SLOW_LANE))],
+    };
+    sandbox.confirmImportBulkProfile(profile);
+    assert.equal(posts.length, 0, "abrir el modal bulk no puede escribir en el servidor");
+    assert.equal(modals.length, 1);
+    const text = collectText(modals[0]).join("\n");
+    assert.match(text, /Preview de cambios/);
+    // fast-lane existe y cambia prioridad → «update» con el detalle de campo.
+    assert.match(text, /actualizar router «fast-lane»/);
+    assert.match(text, /prioridad: 1 → 9/);
+    // slow-lane no existe → «add» aunque el lote sea de otros routers.
+    assert.match(text, /crear router «slow-lane»/);
+    const buttons = walkButtons(modals[0]).map((b) => b.textContent);
+    assert.ok(buttons.includes("Cancelar"));
+    assert.ok(buttons.includes("Importar lote"));
+    // Confirmar sí aplica el import: POST /routers/import-bulk con baseRevision.
+    const go = walkButtons(modals[0]).find((b) => b.textContent === "Importar lote");
+    assert.ok(go, "el botón de confirmar debe seguir presente tras el preview");
+    await go.onclick();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].path, "/routers/import-bulk");
+    assert.equal(posts[0].body.baseRevision, "rev-1");
+});
+
+test("el modal bulk resume «sin cambios» cuando el lote coincide con el estado", () => {
+    const { sandbox, modals } = mountSandbox({ routers: [JSON.parse(JSON.stringify(FAST_LANE))] });
+    const profile = {
+        format: "copilot-model-router-bulk-router-profile",
+        version: 1,
+        exportedAt: "2026-01-01T00:00:00.000Z",
+        routers: [JSON.parse(JSON.stringify(FAST_LANE))],
+    };
+    sandbox.confirmImportBulkProfile(profile);
+    const text = collectText(modals[0]).join("\n");
+    assert.match(text, /Todo coincide con el estado actual/);
+    assert.match(text, /router «fast-lane» sin cambios \(se conserva\)/);
+    assert.doesNotMatch(text, /actualizar router/);
+});

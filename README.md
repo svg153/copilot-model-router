@@ -498,7 +498,11 @@ respondiendo `412`. Si una escritura intermedia falla, el lote se revierte por
 completo (issue #760, mismo patrón snapshot/rollback que `POST /routers/import`):
 los routers ya escritos vuelven a su estado previo, se descartan los niveles de
 **Deshacer** que empujó esa ejecución y el fallo responde un `400` curado
-(`bulk-router-profile-write-failed`), nunca `500`. `routing.json` no se toca.
+(`bulk-router-profile-write-failed`), nunca `500`. `routing.json` no se toca. Su
+modal de confirmación también enseña el **preview diff** de #747 por ítem (issue
+#765: crear/actualizar/conservar con el detalle de campos y pins que cambian)
+antes de escribir nada; el render usa solo DOM seguro (`textContent`, nunca
+`innerHTML`).
 
 Preview antes de aplicar un router (`GET /routers/apply-preview`, issue #772):
 pulsar *Aplicar router* ya no escribe directamente — el canvas pide primero un
@@ -614,7 +618,10 @@ If an intermediate write fails, the whole batch rolls back (issue #760, the same
 snapshot/rollback pattern as `POST /routers/import`): routers already written are
 restored to their previous state, the **Undo** levels this run pushed are dropped,
 and the failure replies a curated `400` (`bulk-router-profile-write-failed`), never
-`500`. `routing.json` is untouched.
+`500`. `routing.json` is untouched. Its confirmation modal also renders the #747
+**preview diff** per item (issue #765: create/update/keep with the field-level and
+pin changes) before anything is written; the render uses only safe DOM
+(`textContent`, never `innerHTML`).
 
 EN: Preview before applying a router (`GET /routers/apply-preview`, issue #772):
 clicking *Apply router* no longer writes directly — the canvas first asks the

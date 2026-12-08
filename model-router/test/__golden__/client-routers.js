@@ -1183,8 +1183,8 @@ function doImportBulkProfileFile() {
 }
 
 function confirmImportBulkProfile(profile) {
-  var routers = Array.isArray(profile && profile.routers) ? profile.routers : [];
-  var names = routers.map(function (entry) {
+  var incoming = Array.isArray(profile && profile.routers) ? profile.routers : [];
+  var names = incoming.map(function (entry) {
     return entry && typeof entry.name === "string" ? entry.name : "?";
   });
   var chrome = modalChrome(L("Importar lote de routers", "Import bulk routers"), " rev-modal");
@@ -1192,11 +1192,17 @@ function confirmImportBulkProfile(profile) {
   modal.append(el("p", {
     className: "rev-warn",
     textContent: L(
-      "Importar este perfil añade o reemplaza " + routers.length + " router(s): ",
-      "Importing this profile adds or replaces " + routers.length + " router(s): ") +
+      "Importar este perfil añade o reemplaza " + incoming.length + " router(s): ",
+      "Importing this profile adds or replaces " + incoming.length + " router(s): ") +
       names.join(", ") + L(". El enrutado actual no se toca y el servidor valida todos los routers antes de escribir. ¿Continuar?",
         ". The current routing is untouched and the server validates every router before writing. Continue?")
   }));
+  // Issue #765: el modal bulk reutiliza el preview diff de #747 por ítem
+  // (crear/actualizar/conservar con el detalle de campos) contra la lista
+  // actual de routers; nada se escribe hasta pulsar «Importar lote».
+  var diffHost = el("div", {});
+  modal.append(diffHost);
+  renderImportDiffPreview(computeImportProfileDiff(profile, routers), diffHost);
   var actions = el("div", { className: "rev-actions" });
   actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
   var go = el("button", { type: "button", className: "danger", textContent: L("Importar lote", "Import bulk") });
