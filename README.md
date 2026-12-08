@@ -399,6 +399,7 @@ scripts reales (issue #589):
 | `npm run smoke` | Smoke de sintaxis: `node --check` sobre todos los `.mjs` del repo. |
 | `npm run e2e` | End-to-end real: arranca el servidor loopback y ejercita los flujos. |
 | `npm run e2e:renderer` | Flujos del renderer (mitad cliente) contra el servidor real. |
+| `npm run e2e:bulk` | Ciclo de vida bulk en un paso: `scripts/e2e-bulk.mjs` ejecuta los flujos bulk (export/import round-trip + lifecycle HTTP completo, issue #802). |
 | `npm run e2e:all` | Suite e2e completa en un paso: `smoke` + `e2e` + `e2e:renderer`, con fallo rápido. |
 | `npm run audit` | Auditoría de dependencias (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Reintenta `npm run audit` hasta 3 veces con back-off, como en CI; un informe real de vulnerabilidades falla sin reintentar. |

@@ -62,6 +62,11 @@
 //      second POST with a sanitized 429 + Retry-After + no-store (GETs never
 //      counted), and an injected short-window limiter proves the budget resets
 //      once the window elapses.
+//   25. Bulk lifecycle over real HTTP (issue #802): bulk import creates and
+//      updates routers in place, apply + undo carry the imported catalog
+//      pin, delete + undo restore the store, the bulk item cap and the
+//      MAX_BODY_BYTES coherence (#791) answer curated client errors, and the
+//      POST rate limiter gates bulk writes with a real 429.
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -79,6 +84,7 @@
 //   scripts/e2e/coverage.mjs    flows 16-18 (critical-route coverage, #559)
 //   scripts/e2e/router-profiles.mjs flow 22 (single-router export/import, #736)
 //   scripts/e2e/bulk-profiles.mjs   flow 23 (bulk export/import, #750)
+//   scripts/e2e/bulk-lifecycle.mjs  flow 25 (bulk lifecycle + caps + 429, #802)
 //   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //
@@ -220,6 +226,11 @@ const { run: runRouterProfiles } = await import(e2eUrl("router-profiles.mjs"));
 // and before injection — like injection's flows it must not run while the
 // catalog loader is swapped, so it slots in before injection takes the loader.
 const { run: runBulkProfiles } = await import(e2eUrl("bulk-profiles.mjs"));
+// Issue #802: bulk lifecycle domain (flow 25), runs after bulk-profiles and
+// before rate-limit — like rate-limit it boots a throwaway second server and
+// briefly flips ROUTER_RATE_LIMIT_PER_MIN / ROUTER_BULK_IMPORT_MAX_ITEMS env
+// (restored in a finally), but never swaps the catalog loader.
+const { run: runBulkLifecycle } = await import(e2eUrl("bulk-lifecycle.mjs"));
 // Issue #766: real rate-limit domain (flow 24), runs after bulk-profiles and
 // before injection — it boots throwaway second servers and briefly flips the
 // ROUTER_RATE_LIMIT_PER_MIN env (restored in a finally), but never swaps the
@@ -243,6 +254,7 @@ await runGaps(ctx);
 await runCoverage(ctx);
 await runRouterProfiles(ctx);
 await runBulkProfiles(ctx);
+await runBulkLifecycle(ctx);
 await runRateLimit(ctx);
 await runInjection(ctx);
 
@@ -263,7 +275,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 24;
+const total = 25;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

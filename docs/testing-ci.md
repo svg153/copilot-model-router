@@ -113,6 +113,20 @@ order — for nightly checks or a manual pre-merge pass. It adds no logic of its
 own: it reuses the existing `smoke`, `e2e`, `e2e:errors` and `e2e:renderer`
 scripts.
 
+`npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) is the bulk-only
+companion: it runs the two bulk flows — the #750 export/import round-trip and
+the #802 full HTTP lifecycle — against a real loopback server over a throwaway
+`COPILOT_HOME`. The lifecycle flow walks bulk create and in-place update via
+`POST /routers/import-bulk`, `apply` + `undo` landing a catalog-validated pin,
+`delete` + `routers/undo`, the item cap (`ROUTER_BULK_IMPORT_MAX_ITEMS`,
+resolved per request) answering a curated 400 `bulk-router-profile-too-many-
+items`, an oversized body above `MAX_BODY_BYTES` failing as a client error
+(never a 500), and the POST rate limiter answering a sanitized 429 +
+`Retry-After` + `no-store` on a throwaway server with a budget of one. Both
+flows also run inside the main `e2e` suite (flows 23 and 25), so `e2e:all`
+already covers them; `e2e:bulk` is the fast standalone pass. It prints
+`e2e:bulk: ok 2/2` and never logs the token.
+
 ES: la suite de regresión de enrutado se lanza con `npm test` (`node scripts/run-tests.mjs --test "model-router/test/**/*.test.mjs"`, el glob citado; ver `package.json`). El glob citado importa: los runners con Node 22 tratan un directorio pelón como un único fichero y fallan con "Cannot find module" (issue #734), mientras que las versiones nuevas de Node lo enmascaran en local. El wrapper `scripts/run-tests.mjs` fija `NODE_ENV=test` antes de lanzar el proceso de tests — requerido por los seams de inyección FS y fsync con doble gate (issue #462, más abajo en esta sección). La comprobación de aislamiento se lanza con `npm run test:isolated` (`scripts/run-tests-isolated.mjs`, issue #519): recorre el mismo árbol `model-router/test/` y ejecuta cada fichero `*.test.mjs` en su propio proceso Node (`node --test <fichero>` con `NODE_ENV=test`, secuencialmente), fallando con un resumen por fichero si alguno no pasa por sí solo — para detectar contaminación entre tests (estado global compartido, mutación de ENV, dependencia del orden de ejecución) que una corrida en un único proceso compartido puede ocultar. Es un diagnóstico bajo demanda, no un gate de CI; `--fail-fast` detiene la corrida en el primer fallo. El análisis estático va con `npm run lint` (`eslint . --max-warnings 0`, issue #199): un juego de reglas de solo corrección — las recomendadas de JavaScript sin formato, enumeradas en `eslint.config.mjs` — sobre los `.mjs`/`.js` propios del repo, excluyendo `node_modules/`, `model-router/data/`, `model-router/vendor/`, los pines `__golden__/` generados y los fixtures del renderer. Un job `lint` en `.github/workflows/test.yml` lo aplica a cada PR. No hay formador a propósito: `npm run lint` nunca se queja del estilo.
 
 Tras un cambio intencional y revisado del renderer, los pines dorados se regeneran con `npm run goldens:update -- --yes` (`scripts/update-goldens.mjs`, issue #261). Cada módulo `renderer/client-*.mjs` tiene su propio pin `__golden__/client-*.js`, y la suite falla si se añade un módulo cliente sin pin o si `update-goldens.mjs` deja de regenerarlo. Reescribir un golden es siempre un acto deliberado: sin `--yes` (o `UPDATE_GOLDENS=1`) el script sale con 1 y no escribe nada, `npm run goldens:check` solo informa de la deriva, y `.github/workflows/test.yml` ejecuta esa comprobación — así que un `npm test` a secas sigue fallando ante la deriva en lugar de curarla. `npm run regen-golden` sobrevive solo como alias deprecado que reenvía al mismo script con guardas. El flujo completo de ficheros dorados — comandos, gate de CI y pasos de regeneración — vive en [`golden-files.md`](golden-files.md).
@@ -157,6 +171,21 @@ smoke && npm run e2e && npm run e2e:errors && npm run e2e:renderer`, con fallo
 rápido en ese orden — para las comprobaciones nocturnas o un pase manual
 pre-merge. No añade lógica propia: reutiliza los scripts existentes `smoke`,
 `e2e`, `e2e:errors` y `e2e:renderer`.
+
+`npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) es el companion
+exclusivo de bulk: ejecuta los dos flujos bulk — el round-trip de
+export/import de #750 y el ciclo de vida HTTP completo de #802 — contra un
+servidor loopback real sobre un `COPILOT_HOME` desechable. El flujo de ciclo
+de vida recorre el crear y actualizar in-place vía `POST /routers/import-bulk`,
+el `apply` + `undo` que asienta un pin validado por el catálogo, `delete` +
+`routers/undo`, el cap de ítems (`ROUTER_BULK_IMPORT_MAX_ITEMS`, resuelto por
+request) respondiendo un 400 curated `bulk-router-profile-too-many-items`, un
+body sobredimensionado por encima de `MAX_BODY_BYTES` fallando como error de
+cliente (nunca un 500), y el rate limiter de POST respondiendo un 429 saneado
++ `Retry-After` + `no-store` en un servidor desechable con presupuesto de uno.
+Ambos flujos también corren dentro de la suite principal `e2e` (flows 23 y 25),
+así que `e2e:all` ya los cubre; `e2e:bulk` es el pase standalone rápido.
+Imprime `e2e:bulk: ok 2/2` y nunca registra el token.
 
 ### Test seams and the double gate (issue #462)
 
