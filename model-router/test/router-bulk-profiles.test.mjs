@@ -104,7 +104,7 @@ function baseCtx() {
         broadcastRoutersDepth: async () => {},
         requestTimeoutMs: 0,
         sseMaxConnections: 4,
-        sseHeartbeatsMs: 20_000,
+        sseHeartbeatMs: 20_000,
         sseRetryMs: 3_000,
         vendorDir: artifacts,
     };
