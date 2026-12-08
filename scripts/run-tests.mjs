@@ -5,7 +5,10 @@
 // the seams also require NODE_ENV === "test".
 //
 // Usage: node scripts/run-tests.mjs [node-args...] [test-files...]
-// Example: node scripts/run-tests.mjs --test model-router/test/
+// Example: node scripts/run-tests.mjs --test "model-router/test/**/*.test.mjs"
+// Note: pass a quoted glob, not a bare directory — Node 22 (GitHub Actions
+// runners) treats a bare directory as a single file and fails with
+// "Cannot find module" (issue #734). Newer Node versions mask this locally.
 process.env.NODE_ENV = "test";
 
 const { spawn } = await import("node:child_process");
