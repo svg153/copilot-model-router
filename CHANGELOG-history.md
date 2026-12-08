@@ -6,6 +6,13 @@ Histórico de las versiones anteriores a las que recoge [CHANGELOG.md](CHANGELOG
 Releases older than the ones listed in [CHANGELOG.md](CHANGELOG.md). `release.yml`
 moves the sections that drop out of that file here, unchanged.
 
+## [1.0.180] - 2026-12-07
+
+- docs: clarify historical 88/84/82 floors in testing-ci.md ([#644](https://github.com/svg153/copilot-model-router/pull/644))
+- test: add aggregated e2e:all script (smoke + e2e + renderer flows) ([#645](https://github.com/svg153/copilot-model-router/pull/645))
+- ci: surface coverage gate margins and warn under 2pt (#633) ([#646](https://github.com/svg153/copilot-model-router/pull/646))
+- ci: batch auto-releases per merge window ([#647](https://github.com/svg153/copilot-model-router/pull/647))
+
 ## [1.0.179] - 2026-12-07
 
 - test(hygiene): add temp-dir cleanup to undo-commands tests ([#628](https://github.com/svg153/copilot-model-router/pull/628))
