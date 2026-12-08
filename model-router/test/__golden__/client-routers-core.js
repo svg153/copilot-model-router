@@ -29,6 +29,13 @@ function setRoutersStatus(text, tone) {
   if (!node) return;
   node.textContent = text || "";
   if (tone) node.dataset.tone = tone; else delete node.dataset.tone;
+  // Issue #767: mirror the routers status text into the polite aria-live
+  // region (announceStatus lives in client-modal.mjs), exactly like setStatus
+  // does in core-filter-ui.mjs, so bulk-import results
+  // («Importando lote de routers…», «N router(s) importados…») and errors
+  // reach screen readers. Guarded because unit sandboxes evaluate this
+  // fragment without the modal fragment.
+  try { announceStatus(text || ""); } catch (_) {}
 }
 
 function activeRouterName() {

@@ -437,6 +437,25 @@ function renderImportDiffPreview(diff, host) {
     }
     host.append(lines);
   });
+  // Issue #767: el resumen del preview también se anuncia en la región
+  // aria-live (#749): al abrir el modal, quien usa un lector de pantalla oye
+  // cuántos routers se crearán/actualizarán/conservarán sin recorrer el DOM.
+  // Compartido por los tres modales de importación (router suelto, perfil y
+  // lote). Guardado en try/catch porque los sandboxes unitarios evalúan este
+  // fragmento sin el fragmento de modal (announceStatus quedaría sin definir).
+  try {
+    var summary = { add: 0, update: 0, keep: 0 };
+    diff.entries.forEach(function (entry) {
+      if (entry.action === "add") summary.add += 1;
+      else if (entry.action === "update") summary.update += 1;
+      else if (entry.action === "keep") summary.keep += 1;
+    });
+    announceStatus(L(
+      "Preview del import: " + summary.add + " por crear, " + summary.update + " por actualizar, " +
+      summary.keep + " sin cambios.",
+      "Import preview: " + summary.add + " to create, " + summary.update + " to update, " +
+      summary.keep + " unchanged."));
+  } catch (_) {}
 }
 
 function confirmImportProfile(profile) {

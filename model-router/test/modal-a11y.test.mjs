@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
+import { CLIENT_ROUTERS } from "../renderer/client-routers.mjs";
 import { CORE_FILTER_UI } from "../renderer/core-filter-ui.mjs";
 
 // ---------------------------------------------------------------------------
@@ -323,4 +324,197 @@ test("setStatus does not throw when the announce helper is missing", () => {
   const sandbox = mountFilterUiSandbox(false);
   sandbox.setStatus("Guardado.", "ok");
   assert.equal(sandbox.__status.textContent, "Guardado.");
+});
+
+// ---------------------------------------------------------------------------
+// Bulk import modal (issue #767): the real CLIENT_MODAL + CLIENT_ROUTERS
+// fragments run together in the toy DOM, so the bulk modal is verified
+// against the real modalChrome (focus trap, focus restore, aria-live), not a
+// stub — plus the setRoutersStatus / preview-summary announcements it now
+// mirrors into the live region.
+// ---------------------------------------------------------------------------
+
+// Round-trip por JSON: los objetos viven en el contexto `vm` y traen sus
+// propios prototipos (convención de import-diff-preview.test.mjs).
+function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+const BULK_KEEP = {
+  version: 1,
+  name: "bulk-a",
+  switching: "manual",
+  routes: [{ name: "planning", models: ["custom/think"] }],
+};
+const BULK_UPDATE = {
+  version: 1,
+  name: "bulk-a",
+  switching: "manual",
+  priority: 9,
+  routes: [{ name: "planning", models: ["custom/think"] }],
+};
+const BULK_OTHER = {
+  version: 1,
+  name: "bulk-c",
+  switching: "auto",
+  routes: [{ name: "deep", models: ["custom/think"] }],
+};
+const BULK_ADD = {
+  version: 1,
+  name: "bulk-b",
+  switching: "auto",
+  routes: [{ name: "cheap-docs", models: ["custom/flash"] }],
+};
+
+const BULK_PROFILE = (routers) => ({
+  format: "copilot-model-router-bulk-router-profile",
+  version: 1,
+  routers: routers.map(clone),
+});
+
+function bulkSandboxGlobals(doc) {
+  return {
+    document: doc,
+    el: makeEl(doc),
+    L: (es) => es,
+    clear: () => null,
+    renderAll: () => {},
+    friendlyError: (error) => String(error && error.message ? error.message : error),
+    UI_LANG: "es",
+    effortLevels: ["low", "high"],
+    modelPolicies: ["required", "preferred"],
+    state: { version: 1, roles: {} },
+    savedRouting: { version: 1, roles: {} },
+    dirty: false,
+    routers: [],
+    routersRevision: "rev-1",
+    routingRevision: "rev-1",
+    routersUndos: 0,
+  };
+}
+
+/**
+ * Monta CLIENT_MODAL + CLIENT_ROUTERS juntos (como en la página real) con el
+ * toy DOM: modalChrome, announceStatus y la región live son los reales. El
+ * nodo #routersStatus se pre-registra y el elemento enfocado inicial simula
+ * el disparador que abrió el modal (para el restore de foco).
+ */
+function mountBulkModalSandbox({ routers = [] } = {}) {
+  const doc = makeToyDocument();
+  const statusNode = makeToyElement("span", doc);
+  doc.registerElement("routersStatus", statusNode);
+  const trigger = makeToyElement("button", doc);
+  doc.activeElement = trigger;
+  const sandbox = bulkSandboxGlobals(doc);
+  sandbox.routers = routers.map(clone);
+  createContext(sandbox);
+  runInContext(CLIENT_MODAL, sandbox);
+  runInContext(CLIENT_ROUTERS, sandbox);
+  return { sandbox, doc, statusNode, trigger };
+}
+
+/** Texto visible de un subárbol (textContent propio + hijos), línea a línea. */
+function collectText(node, out = []) {
+  if (typeof node.textContent === "string" && node.textContent) out.push(node.textContent);
+  (node.children || []).forEach((child) => collectText(child, out));
+  return out;
+}
+
+test("el modal bulk registra el diálogo y pinta el preview diff heredado (#767)", () => {
+  const { sandbox, doc } = mountBulkModalSandbox({ routers: [clone(BULK_KEEP)] });
+  sandbox.confirmImportBulkProfile(BULK_PROFILE([BULK_KEEP, BULK_ADD]));
+  const backdrop = doc.body.children[0];
+  const modal = backdrop.children[0];
+  assert.equal(backdrop.className, "fb-backdrop");
+  assert.equal(modal.getAttribute("role"), "dialog");
+  assert.equal(modal.getAttribute("aria-modal"), "true");
+  assert.equal(modal.getAttribute("aria-label"), "Importar lote de routers");
+  const text = collectText(modal).join("\n");
+  assert.match(text, /Preview de cambios/);
+  assert.match(text, /crear router «bulk-b»/, "el router nuevo se marca «add»");
+  assert.match(text, /router «bulk-a» sin cambios \(se conserva\)/, "el router idéntico se marca «keep»");
+});
+
+test("Tab/Shift+Tab ciclan dentro del modal bulk y el foco inicial es «Importar lote» (#767)", () => {
+  const { sandbox, doc } = mountBulkModalSandbox();
+  sandbox.confirmImportBulkProfile(BULK_PROFILE([BULK_ADD]));
+  const modal = doc.body.children[0].children[0];
+  const focusables = modal
+    .querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")
+    .filter((n) => !n.disabled);
+  assert.equal(focusables.length, 3, "cerrar ✕, Cancelar e Importar lote: el preview no añade focusables");
+  const close = focusables[0];
+  const cancel = focusables[1];
+  const go = focusables[2];
+  assert.equal(close.className, "fb-modal-close");
+  assert.equal(cancel.textContent, "Cancelar");
+  assert.equal(go.textContent, "Importar lote");
+  assert.equal(doc.activeElement, go, "el foco inicial es el botón de confirmar");
+
+  let prevented = false;
+  doc.activeElement = go;
+  doc.listeners.keydown({ key: "Tab", shiftKey: false, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(doc.activeElement, close, "Tab desde «Importar lote» vuelve al botón cerrar");
+
+  prevented = false;
+  doc.activeElement = close;
+  doc.listeners.keydown({ key: "Tab", shiftKey: true, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(doc.activeElement, go, "Shift+Tab desde cerrar vuelve a «Importar lote»");
+
+  prevented = false;
+  doc.activeElement = cancel;
+  doc.listeners.keydown({ key: "Tab", shiftKey: false, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, "Tab desde «Cancelar» (focusable intermedio) no se previene");
+});
+
+test("Escape cierra el modal bulk y devuelve el foco al disparador (#767)", () => {
+  const { sandbox, doc, trigger } = mountBulkModalSandbox();
+  sandbox.confirmImportBulkProfile(BULK_PROFILE([BULK_ADD]));
+  const backdrop = doc.body.children[0];
+  doc.listeners.keydown({ key: "Escape", preventDefault: () => {} });
+  assert.equal(doc.listeners.keydown, undefined, "el listener de keydown se retira al cerrar");
+  assert.equal(doc.body.contains(backdrop), false, "el backdrop sale del body");
+  assert.equal(doc.activeElement, trigger, "el foco vuelve al disparador que abrió el modal");
+});
+
+test("abrir el modal bulk anuncia el resumen del preview en la región aria-live (#767)", () => {
+  const { sandbox, doc } = mountBulkModalSandbox({ routers: [clone(BULK_KEEP), clone(BULK_OTHER)] });
+  sandbox.confirmImportBulkProfile(BULK_PROFILE([BULK_UPDATE, BULK_ADD]));
+  const region = doc.getElementById("fbLiveRegion");
+  assert.ok(region, "la región aria-live se crea al abrir el modal");
+  assert.equal(region.getAttribute("aria-live"), "polite");
+  assert.equal(region.getAttribute("role"), "status");
+  assert.equal(region.textContent, "Preview del import: 1 por crear, 1 por actualizar, 1 sin cambios.");
+});
+
+test("setRoutersStatus refleja el estado de routers en la región aria-live (#767)", () => {
+  const { sandbox, doc, statusNode } = mountBulkModalSandbox();
+  sandbox.setRoutersStatus("Importando lote de routers…");
+  assert.equal(statusNode.textContent, "Importando lote de routers…");
+  const region = doc.getElementById("fbLiveRegion");
+  assert.ok(region, "la región live se crea con el primer anuncio");
+  assert.equal(region.textContent, "Importando lote de routers…");
+  sandbox.setRoutersStatus("2 router(s) importados. Quedan 2 router(s). 1 deshacer(es) de routers disponibles.", "ok");
+  assert.equal(statusNode.dataset.tone, "ok");
+  assert.equal(region.textContent, "2 router(s) importados. Quedan 2 router(s). 1 deshacer(es) de routers disponibles.");
+  sandbox.setRoutersStatus("");
+  assert.equal(region.textContent, "", "limpiar el estado también limpia el anuncio");
+});
+
+test("setRoutersStatus y el preview del import no fallan sin el fragmento de modal (#767)", () => {
+  const doc = makeToyDocument();
+  const statusNode = makeToyElement("span", doc);
+  doc.registerElement("routersStatus", statusNode);
+  const sandbox = bulkSandboxGlobals(doc);
+  createContext(sandbox);
+  runInContext(CLIENT_ROUTERS, sandbox); // sin CLIENT_MODAL: announceStatus no existe
+  sandbox.setRoutersStatus("Guardado.", "ok"); // el guard silencio en vez de lanzar
+  assert.equal(statusNode.textContent, "Guardado.");
+  const host = makeToyElement("div", doc);
+  sandbox.renderImportDiffPreview(
+    { mode: "profile", entries: [{ name: "x", action: "add", changes: [] }] },
+    host
+  );
+  assert.match(collectText(host).join("\n"), /crear router «x»/);
+  assert.equal(doc.getElementById("fbLiveRegion"), null, "sin región live: el guard silencio en vez de lanzar");
 });
