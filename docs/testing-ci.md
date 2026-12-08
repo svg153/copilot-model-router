@@ -834,6 +834,18 @@ job-level `continue-on-error: true` — **non-blocking** during the stabilizatio
 same promotion path as `renderer-perf-bench` (#789). Remove that key once the job is stable
 across 3+ runs (section 12).
 
+**Promotion gate status (#817, evaluated 2026-12-09): deferred — not enough evidence yet.**
+The job landed with the #804/#810 merge (`a70e273`), so only two `origin/main` runs have
+existed since then, both green with a successful bench step
+([run 1](https://github.com/svg153/copilot-model-router/actions/runs/48176705224) at
+`a70e273`,
+[run 2](https://github.com/svg153/copilot-model-router/actions/runs/48179561955) at
+`e655312`). The promotion rule requires **3+ consecutive green runs** of this job before
+`continue-on-error` is removed, so no workflow change was made: once a third `main` run
+with a green `server-perf-bench` job exists, remove the job-level `continue-on-error: true`
+from the `server-perf-bench` job in `.github/workflows/test.yml` and record the three run
+links here (the same evidence format as the #429 coverage-gate promotion above).
+
 ES: `npm run bench:server` (`scripts/bench-server.mjs`, issue #804) mide los cuatro hot-paths
 del servidor que nombra la issue — `loadRoutingValidate()` (`loadRouting()` sobre un
 routing.json bulk: 4 roles + 40 pins de subagentes validados contra un catálogo de 960
