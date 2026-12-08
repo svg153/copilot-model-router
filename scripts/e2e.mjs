@@ -57,6 +57,11 @@
 //      secret-free bulk document and POST /routers/import-bulk validates the
 //      whole document BEFORE any write (all-or-nothing, per-item machine
 //      codes) before landing the write behind the usual undo/412 contract.
+//   24. Real 429 + Retry-After (issue #766): throwaway loopback servers hammer
+//      POSTs over HTTP — a ROUTER_RATE_LIMIT_PER_MIN=1 budget answers the
+//      second POST with a sanitized 429 + Retry-After + no-store (GETs never
+//      counted), and an injected short-window limiter proves the budget resets
+//      once the window elapses.
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -74,6 +79,7 @@
 //   scripts/e2e/coverage.mjs    flows 16-18 (critical-route coverage, #559)
 //   scripts/e2e/router-profiles.mjs flow 22 (single-router export/import, #736)
 //   scripts/e2e/bulk-profiles.mjs   flow 23 (bulk export/import, #750)
+//   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
@@ -214,6 +220,11 @@ const { run: runRouterProfiles } = await import(e2eUrl("router-profiles.mjs"));
 // and before injection — like injection's flows it must not run while the
 // catalog loader is swapped, so it slots in before injection takes the loader.
 const { run: runBulkProfiles } = await import(e2eUrl("bulk-profiles.mjs"));
+// Issue #766: real rate-limit domain (flow 24), runs after bulk-profiles and
+// before injection — it boots throwaway second servers and briefly flips the
+// ROUTER_RATE_LIMIT_PER_MIN env (restored in a finally), but never swaps the
+// catalog loader, so it slots in before injection takes the loader.
+const { run: runRateLimit } = await import(e2eUrl("rate-limit.mjs"));
 // Issue #725: catalog-injection domain (flows 19–21), runs last — like gaps'
 // flow 13 it swaps the process-wide catalog loader, so it must hold the loader
 // exclusively and nothing may run while it does.
@@ -232,6 +243,7 @@ await runGaps(ctx);
 await runCoverage(ctx);
 await runRouterProfiles(ctx);
 await runBulkProfiles(ctx);
+await runRateLimit(ctx);
 await runInjection(ctx);
 
 // ---- teardown ---------------------------------------------------------------
@@ -251,7 +263,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 23;
+const total = 24;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

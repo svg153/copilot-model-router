@@ -75,7 +75,7 @@ export { debugStacksEnabled, formatErrorForLog, redactToken, scrubPaths };
  * deps: { fetchCatalog, fetchBenchmarks, applySubagentSettings, logError, broadcast,
  *         sseMaxConnections, sseHeartbeatMs, sseRetryMs, reconcileRouters,
  *         requestTimeoutMs, headersTimeoutMs, keepAliveTimeoutMs,
- *         rateLimitPerMin } —
+ *         rateLimitPerMin, rateLimiter } —
  * the first three already bound to the live session by extension.mjs;
  * logError (issue #108) receives the detail of unexpected request failures
  *   that are deliberately hidden from the HTTP client; the sse* overrides
@@ -85,7 +85,9 @@ export { debugStacksEnabled, formatErrorForLog, redactToken, scrubPaths };
  *   read, overridable so tests can simulate a failing recovery; the *TimeoutMs
  *   overrides (issue #278) tune the anti slow-client limits for tests;
  *   rateLimitPerMin (issue #751) overrides the sliding-window POST budget
- *   (default: ROUTER_RATE_LIMIT_PER_MIN env var, else 300/minute).
+ *   (default: ROUTER_RATE_LIMIT_PER_MIN env var, else 300/minute);
+ *   rateLimiter (issue #766) injects a prebuilt limiter (own window/clock) so
+ *   e2e and tests can exercise the 429 contract with a short window.
  */
 export async function startServer(deps) {
     // Issue #309: opt-in boot-stage timings (COPILOT_ROUTER_PROFILE_STARTUP=1).
@@ -153,6 +155,9 @@ export async function startServer(deps) {
         requestTimeoutMs,
         // Issue #751: sliding-window budget for token-guarded POSTs.
         rateLimitPerMin: resolveRateLimitPerMin(deps.rateLimitPerMin),
+        // Issue #766: optional prebuilt limiter (routes.mjs falls back to one
+        // built from rateLimitPerMin when this is undefined).
+        rateLimiter: deps.rateLimiter,
         sseMaxConnections,
         sseHeartbeatMs,
         sseRetryMs,
