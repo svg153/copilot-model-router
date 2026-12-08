@@ -11,9 +11,10 @@
 //     the `new Function()` pattern is prohibited in production, see #497).
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import { removeTempDir } from "./suite-helpers.mjs";
 
@@ -211,36 +212,77 @@ test("profile-router-invalid renders localized text in both languages", () => {
 // Every code the server can emit must exist in the renderer map (both ways):
 // a new server code without a translation silently degrades to raw text, and
 // an orphan map entry hides a server code that was never wired up.
-const SERVER_CODES = [
-    "invalid-router-doc",
-    "revision-conflict",
-    "invalid-router-name",
-    "router-not-found",
-    "no-undo-snapshot",
-    "undo-noop",
-    "no-undo-backup",
-    "undo-backup-corrupt",
-    "router-no-valid-routes",
-    "pins-unconfirmed",
-    "routing-locked",
-    "undo-snapshot-corrupt",
-    "body-too-large",
-    "invalid-json-body",
-    "invalid-profile",
-    "profile-bad-format",
-    "profile-bad-version",
-    "profile-missing-routing",
-    "profile-missing-routers",
-    "request-timeout",
-    "no-routers-to-apply",
-    "internal-error",
-    "profile-router-invalid",
-];
 
-const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);
-for (const code of SERVER_CODES) {
-    assert.ok(mapCodes.includes(code), `el código del servidor «${code}» no está en el mapa errorCodeDetail`);
+// Issue #707: SERVER_CODES is derived from the shipped source instead of being
+// hand-maintained, so the gate cannot silently diverge from the server. Codes
+// reach the client in exactly two shapes:
+//   1. literal `code: "kebab-case"` inside the JSON reply bodies (sendJson);
+//   2. the code argument of `new ClientError(message, "kebab-case")` thrown by
+//      any server-reachable module (surfaced by routes.mjs as error.code).
+// Uppercase errnos in comments (e.g. `code: "ENOSPC"`) are excluded by the
+// kebab-case pattern; dynamic `code: error.code` is covered via (2).
+const CODE_LITERAL_RE = /\bcode:\s*"([a-z][a-z0-9-]*)"/g;
+const CLIENT_ERROR_CODE_RE = /new ClientError\([\s\S]*?"([a-z][a-z0-9-]*)"\s*\)/g;
+
+async function collectSourceFiles(dir, acc = []) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        if (entry.name === "node_modules" || entry.name === "test" || entry.name.startsWith(".")) continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) await collectSourceFiles(full, acc);
+        else if (entry.name.endsWith(".mjs")) acc.push(full);
+    }
+    return acc;
 }
-for (const code of mapCodes) {
-    assert.ok(SERVER_CODES.includes(code), `«${code}» está en el mapa pero el servidor nunca lo emite`);
+
+async function deriveServerCodes(rootDir) {
+    const codes = new Set();
+    for (const file of await collectSourceFiles(rootDir)) {
+        const source = await readFile(file, "utf8");
+        for (const m of source.matchAll(CODE_LITERAL_RE)) codes.add(m[1]);
+        for (const m of source.matchAll(CLIENT_ERROR_CODE_RE)) codes.add(m[1]);
+    }
+    return codes;
 }
+
+function assertServerErrorI18nConsistency(serverCodes, mapCodes) {
+    const serverSet = serverCodes instanceof Set ? serverCodes : new Set(serverCodes);
+    const mapSet = new Set(mapCodes);
+    for (const code of serverSet) {
+        assert.ok(mapSet.has(code), `el código del servidor «${code}» no está en el mapa errorCodeDetail`);
+    }
+    for (const code of mapSet) {
+        assert.ok(serverSet.has(code), `«${code}» está en el mapa pero el servidor nunca lo emite`);
+    }
+}
+
+const SERVER_CODES = await deriveServerCodes(fileURLToPath(new URL("..", import.meta.url)));
+
+// Guard against a silently broken scanner: an empty or truncated derivation
+// would make the consistency gate vacuously green.
+test("the derivation itself finds the known codes (scanner guard)", () => {
+    for (const code of ["invalid-json-body", "internal-error", "pins-unconfirmed", "undo-snapshot-corrupt"]) {
+        assert.ok(SERVER_CODES.has(code), `la derivación no encontró «${code}» — el escáner se rompió`);
+    }
+});
+
+test("every server-emitted code has an errorCodeDetail entry and vice versa", () => {
+    const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);
+    assertServerErrorI18nConsistency(SERVER_CODES, mapCodes);
+});
+
+// Acceptance (#707): the gate must actually fail when the closed set breaks.
+test("the gate fails when a map entry is removed (gate test)", () => {
+    const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);
+    assert.throws(
+        () => assertServerErrorI18nConsistency(SERVER_CODES, mapCodes.filter((c) => c !== "no-undo-snapshot")),
+        /no está en el mapa/
+    );
+});
+
+test("the gate fails when the server gains a code without a mapping (gate test)", () => {
+    const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);
+    assert.throws(
+        () => assertServerErrorI18nConsistency(new Set([...SERVER_CODES, "brand-new-code"]), mapCodes),
+        /no está en el mapa/
+    );
+});
