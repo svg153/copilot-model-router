@@ -9,3 +9,4 @@ model-router/test/__golden__/*.html eol=lf
 model-router/test/__golden__/*.js eol=lf
 model-router/test/__golden__/*.css eol=lf
 model-router/test/fixtures/*.mjs eol=lf
+.githooks/* eol=lf

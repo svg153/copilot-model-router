@@ -399,6 +399,8 @@ scripts reales (issue #589):
 | `npm run profile:startup:gate` | Mide el coste de arranque del servidor y aplica el gate de rendimiento. |
 | `npm run check:readme` | Valida las cifras del README contra `meta.counts`. |
 | `npm run check:readme:i18n` | Valida la paridad ES/EN de los README (bloque generado y secciones). |
+| `npm run check:prepush` | Gate rápido y 100% offline (lint + comandos de docs + checks del README); se ejecuta tras el hook pre-push opt-in, nunca la suite completa (issue #788). |
+| `npm run hooks` | Instalador opt-in de los git hooks (`core.hooksPath=.githooks`); nada se instala automáticamente (issue #788). |
 | `npm run check:release` | Comprueba la integridad de los releases. |
 
 Si algún comando falla de forma recurrente (reintentos de `npm audit` en CI, fallos del

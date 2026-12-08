@@ -1,0 +1,12 @@
+#!/bin/sh
+# Issue #788 — opt-in pre-push gate (install with `npm run hooks`).
+# Runs the fast, fully offline checks and blocks the push when they fail.
+
+if ! npm run check:prepush; then
+	echo ''
+	echo 'pre-push: "npm run check:prepush" ha fallado — push bloqueado.'
+	echo 'Corrige los errores indicados y vuelve a intentar, o salta el hook con: git push --no-verify'
+	exit 1
+fi
+
+exit 0

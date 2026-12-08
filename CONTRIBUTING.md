@@ -16,6 +16,19 @@ CI (`.github/workflows/test.yml`) ejecuta la matriz ubuntu/windows × node 22/24
 con un gate de cobertura bloqueante en Node 26: un PR solo se mergea con todas
 las piernas verdes.
 
+## Git hooks (opt-in)
+
+Nada se instala automáticamente. Para activar el gate rápido previo al push:
+
+```bash
+npm run hooks           # core.hooksPath = .githooks
+```
+
+El hook `.githooks/pre-push` ejecuta `npm run check:prepush` (lint +
+`check:docs:commands` + `check:readme` + `check:readme:i18n`; <10 s y sin suite
+completa) y bloquea el push si falla. Para omitirlo puntualmente:
+`git push --no-verify`; para desactivar los hooks: `git config --unset core.hooksPath`.
+
 ## Convenciones de commits
 
 - Mensaje estilo *conventional commits*: `feat:`, `fix(scope):`, `test:`, `docs:`, `chore:`.

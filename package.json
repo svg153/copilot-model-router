@@ -17,6 +17,8 @@
     "check:readme": "node scripts/check-readme.mjs",
     "check:readme:i18n": "node scripts/check-readme-i18n.mjs",
     "check:docs:commands": "node scripts/check-docs-commands.mjs",
+    "check:prepush": "npm run lint && node scripts/check-docs-commands.mjs && npm run check:readme && npm run check:readme:i18n",
+    "hooks": "node scripts/install-hooks.mjs",
     "check:arch-sync": "node scripts/check-arch-sync.mjs",
     "check:release": "node scripts/check-release-integrity.mjs",
     "validate:workflows": "node scripts/validate-workflows.mjs",
