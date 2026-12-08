@@ -85,7 +85,8 @@ for (const bad of [-1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1]) {
             () => routing.normalizeRouterDoc(routerDoc("prio-bad", { priority: bad }), [], { strictModels: false }),
             (error) => {
                 assert.equal(error.name, "ClientError");
-                assert.match(error.message, /priority debe ser un entero >= 0/);
+                assert.equal(error.message, "El router «prio-bad»: priority debe ser un entero >= 0.");
+                assert.doesNotMatch(error.message, /\s{2,}/);
                 return true;
             }
         );

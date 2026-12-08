@@ -59,13 +59,13 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
     // Issue #746: optional explicit priority that decides the routers-list
     // order (the reorder buttons in the routers tab). Must be a non-negative
     // safe integer so the loader can always sort on it; routers without a
-    // priority keep the filename order after every prioritized router.
+    // priority are sorted by router name after every prioritized router.
     let priority;
     if (doc.priority !== undefined) {
         priority = doc.priority;
         if (!Number.isSafeInteger(priority) || priority < 0) {
             throw new ClientError(
-                `El router «${name}»:                 priority debe ser un entero >= 0.`,
+                `El router «${name}»: priority debe ser un entero >= 0.`,
                 "invalid-router-doc"
             );
         }

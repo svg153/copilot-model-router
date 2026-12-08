@@ -39,7 +39,7 @@ export async function readRouterFiles(dir) {
 
 /**
  * Valid router definitions ordered by explicit priority (issue #746), with
- * routers that carry no priority keeping the filename order after every
+ * routers that carry no priority sorted by router name after every
  * prioritized router. Structurally invalid files are skipped rather than
  * breaking the whole tab; model ids are kept as written (strictModels off) so
  * catalog drift cannot hide a router the user saved.
