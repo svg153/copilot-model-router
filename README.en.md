@@ -131,6 +131,13 @@ per router) and managed from the canvas **Routers** tab.
   pins against the live catalog — and answers a curated `400` on anything malformed;
   the write honors `baseRevision` (**412** on conflict) and reverts through the usual
   **Undo** stack.
+- **Bulk import DoS caps (issue #764)**: `POST /routers/import-bulk` rejects an
+  oversized request before validating or writing anything — more than
+  `ROUTER_BULK_IMPORT_MAX_ITEMS` routers (200 by default) or a payload larger than
+  `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB by default, UTF-8 bytes of the
+  received profile) — answering a curated `400`
+  (`bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large`)
+  without ever echoing the rejected payload.
 - **Known limit**: the decider is only consulted in the stages of the internal workflow
   (`planThenExecute`); its decision does not rewrite external subagent pins.
 

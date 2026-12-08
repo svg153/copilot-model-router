@@ -486,3 +486,95 @@ test("import-bulk without a token answers 403 invalid-router-token", async () =>
     assert.equal(res.statusCode, 403);
     assert.equal(res.json.code, "invalid-router-token");
 });
+
+// ---------------------------------------------------------------------------
+// POST /routers/import-bulk — DoS caps (issue #764)
+// ---------------------------------------------------------------------------
+const {
+    resolveBulkImportCaps,
+    DEFAULT_BULK_IMPORT_MAX_ITEMS,
+    DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES,
+} = await import("../server/profiles.mjs");
+
+function withBulkCapEnv(overrides, fn) {
+    const names = ["ROUTER_BULK_IMPORT_MAX_ITEMS", "ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES"];
+    const saved = names.map((name) => process.env[name]);
+    for (const [name, value] of Object.entries(overrides)) process.env[name] = value;
+    return Promise.resolve(fn()).finally(() => {
+        names.forEach((name, i) => {
+            if (saved[i] === undefined) delete process.env[name];
+            else process.env[name] = saved[i];
+        });
+    });
+}
+
+test("import-bulk caps default to 200 items / 2 MiB and reject invalid env values (issue #764)", async () => {
+    await withBulkCapEnv(
+        { ROUTER_BULK_IMPORT_MAX_ITEMS: "", ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES: "" },
+        () => {
+            delete process.env.ROUTER_BULK_IMPORT_MAX_ITEMS;
+            delete process.env.ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES;
+            assert.equal(DEFAULT_BULK_IMPORT_MAX_ITEMS, 200);
+            assert.equal(DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES, 2 * 1024 * 1024);
+            assert.deepEqual(resolveBulkImportCaps(), {
+                maxItems: DEFAULT_BULK_IMPORT_MAX_ITEMS,
+                maxPayloadBytes: DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES,
+            });
+            // Missing, garbage, zero and negative values all fall back to the
+            // safe defaults — a DoS surface never disables its own guard.
+            for (const bad of ["not-a-number", "0", "-5", ""]) {
+                process.env.ROUTER_BULK_IMPORT_MAX_ITEMS = bad;
+                process.env.ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES = bad;
+                assert.deepEqual(resolveBulkImportCaps(), {
+                    maxItems: 200,
+                    maxPayloadBytes: 2 * 1024 * 1024,
+                }, `env value "${bad}" must fall back to the defaults`);
+            }
+        },
+    );
+});
+
+test("import-bulk accepts items up to the cap and rejects one over it, writing nothing (issue #764)", async () => {
+    await withBulkCapEnv({ ROUTER_BULK_IMPORT_MAX_ITEMS: "2" }, async () => {
+        const before = (await readdir(routersDir)).sort();
+        // Boundary just below the cap: exactly 2 items import fine.
+        const ok = await invoke(baseCtx(), post("/routers/import-bulk", bulkExportBody()));
+        assert.equal(ok.statusCode, 200, ok.body);
+        assert.equal(ok.json.imported, 2);
+        // Over the cap: 3 items answer a curated 400 with no per-item report,
+        // no echo of the rejected payload, and nothing is written.
+        const tooMany = bulkExportBody();
+        tooMany.routers.push({ version: 1, name: "bulk764-extra", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] });
+        const res = await invoke(baseCtx(), post("/routers/import-bulk", tooMany));
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(res.json.code, "bulk-router-profile-too-many-items");
+        assert.equal(res.json.items, undefined);
+        assert.ok(!res.body.includes("bulk764-extra"), "the rejected payload must never be echoed");
+        assert.deepEqual((await readdir(routersDir)).sort(), before, "an over-cap profile must not write any router");
+    });
+});
+
+test("import-bulk accepts a payload exactly at the cap and rejects one byte over it (issue #764)", async () => {
+    await withBulkCapEnv({ ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES: "1" }, async () => {
+        const profile = {
+            format: BULK_FORMAT,
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            routers: [{ version: 1, name: "bulk764-payload", switching: "manual", routes: [{ name: "r1", models: ["custom/execute"] }] }],
+        };
+        const wireBytes = Buffer.byteLength(JSON.stringify(profile), "utf8");
+        // Boundary exactly at the cap: accepted.
+        process.env.ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES = String(wireBytes);
+        const ok = await invoke(baseCtx(), post("/routers/import-bulk", profile));
+        assert.equal(ok.statusCode, 200, ok.body);
+        assert.equal(ok.json.imported, 1);
+        const before = (await readdir(routersDir)).sort();
+        // One byte below the cap: curated 400, no echo, nothing written.
+        process.env.ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES = String(wireBytes - 1);
+        const res = await invoke(baseCtx(), post("/routers/import-bulk", profile));
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(res.json.code, "bulk-router-profile-payload-too-large");
+        assert.ok(!res.body.includes("bulk764-payload"), "the rejected payload must never be echoed");
+        assert.deepEqual((await readdir(routersDir)).sort(), before, "an oversized payload must not write any router");
+    });
+});

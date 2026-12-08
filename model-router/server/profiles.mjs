@@ -39,6 +39,7 @@ import { readRouterFiles } from "../persistence/router-files.mjs";
 import { withRoutersLock } from "../persistence/routers-lock.mjs";
 import { writeAtomic } from "../persistence/atomic-write.mjs";
 import { ROUTERS_DIR } from "../persistence/paths.mjs";
+import { readEnv } from "../routing/env.mjs";
 
 const PROFILE_FORMAT = "copilot-model-router-profile";
 const PROFILE_VERSION = 1;
@@ -55,6 +56,37 @@ const ROUTER_PROFILE_VERSION = 1;
 // check instead of being misread.
 export const BULK_ROUTER_PROFILE_FORMAT = "copilot-model-router-bulk-router-profile";
 const BULK_ROUTER_PROFILE_VERSION = 1;
+
+// Issue #764: DoS caps for the bulk import. A giant envelope could otherwise
+// burn memory/CPU on per-item validation before any write. Both are env-
+// configurable (see routing/env.mjs) with safe defaults; invalid or
+// non-positive values fall back to the default (no kill-switch: a DoS surface
+// never disables its own guard).
+export const DEFAULT_BULK_IMPORT_MAX_ITEMS = 200;
+export const DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
+
+/** Positive-integer env parse with fallback (same pattern as resolveRateLimitPerMin). */
+function resolvePositiveIntEnv(name, fallback) {
+    const parsed = Number.parseInt(readEnv(name), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * Issue #764: resolve the effective bulk-import caps. A positive numeric
+ * options override (tests, future tuning) wins; otherwise the env vars
+ * ROUTER_BULK_IMPORT_MAX_ITEMS / ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES are
+ * parsed, falling back to the safe defaults.
+ * @param {{ maxItems?: number, maxPayloadBytes?: number }} [options]
+ */
+export function resolveBulkImportCaps({ maxItems, maxPayloadBytes } = {}) {
+    const items = typeof maxItems === "number" && Number.isFinite(maxItems) && maxItems > 0
+        ? Math.floor(maxItems)
+        : resolvePositiveIntEnv("ROUTER_BULK_IMPORT_MAX_ITEMS", DEFAULT_BULK_IMPORT_MAX_ITEMS);
+    const bytes = typeof maxPayloadBytes === "number" && Number.isFinite(maxPayloadBytes) && maxPayloadBytes > 0
+        ? Math.floor(maxPayloadBytes)
+        : resolvePositiveIntEnv("ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES", DEFAULT_BULK_IMPORT_MAX_PAYLOAD_BYTES);
+    return { maxItems: items, maxPayloadBytes: bytes };
+}
 
 // Strict field whitelists (issue #736). Export picks only these keys, and
 // import rejects any unknown key — which is also what makes an injected
@@ -425,12 +457,19 @@ export async function exportBulkRouterProfiles(rawNames) {
  *   import survives. The failure propagates as a curated ClientError (the
  *   original one when it already is one, otherwise
  *   "bulk-router-profile-write-failed"), never a raw persistence error.
+ * - issue #764: DoS caps — the item count and the serialized payload size are
+ *   checked BEFORE per-item validation or any write, and a breach answers a
+ *   curated ClientError ("bulk-router-profile-too-many-items" /
+ *   "bulk-router-profile-payload-too-large") that never echoes the payload.
+ *   The caps come from resolveBulkImportCaps (env-configurable, safe defaults).
  *
  * @param {any} profile - the bulk profile document (format, version, exportedAt, routers[])
- * @param {{ baseRevision?: string }} [options] - optional routers revision for 412 conflict detection.
+ * @param {{ baseRevision?: string, maxItems?: number, maxPayloadBytes?: number }} [options] -
+ *   optional routers revision for 412 conflict detection and optional cap overrides
+ *   (issue #764: tests/tuning; the env vars win when omitted).
  * @returns {Promise<object>} { results, imported, revision, undos }
  */
-export async function importBulkRouterProfiles(profile, { baseRevision } = {}) {
+export async function importBulkRouterProfiles(profile, { baseRevision, maxItems, maxPayloadBytes } = {}) {
     if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
         throw new ClientError("El perfil bulk de routers importado debe ser un objeto JSON.", "bulk-router-profile-invalid");
     }
@@ -448,6 +487,22 @@ export async function importBulkRouterProfiles(profile, { baseRevision } = {}) {
     }
     if (!Array.isArray(profile.routers) || profile.routers.length === 0) {
         throw new ClientError("El perfil bulk no incluye ningún router.", "bulk-router-profile-missing-routers");
+    }
+    // Issue #764: DoS caps, enforced before per-item validation or any write —
+    // a rejected envelope never echoes its content back.
+    const caps = resolveBulkImportCaps({ maxItems, maxPayloadBytes });
+    if (profile.routers.length > caps.maxItems) {
+        throw new ClientError(
+            `El perfil bulk supera el máximo de ${caps.maxItems} routers permitidos; la importación quedó cancelada.`,
+            "bulk-router-profile-too-many-items",
+        );
+    }
+    const payloadBytes = Buffer.byteLength(JSON.stringify(profile), "utf8");
+    if (payloadBytes > caps.maxPayloadBytes) {
+        throw new ClientError(
+            `El perfil bulk supera el tamaño máximo permitido de ${caps.maxPayloadBytes} bytes; la importación quedó cancelada.`,
+            "bulk-router-profile-payload-too-large",
+        );
     }
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);

@@ -183,7 +183,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |
 | POST | `/routers/import-router` | `200 { router, revision, undos }` (issue #736) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-bulk` | `200` whitelisted bulk profile of the selected routers (issue #750) | `400` `ClientError`, `500` generic |
-| POST | `/routers/import-bulk` | `200 { results, imported, revision, undos }` (issue #750) | `412` revision conflict, `400` `ClientError` (with `items` on `bulk-router-profile-invalid-items`), `500` generic |
+| POST | `/routers/import-bulk` | `200 { results, imported, revision, undos }` (issue #750) | `412` revision conflict, `400` `ClientError` (with `items` on `bulk-router-profile-invalid-items`; `bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large` on the issue #764 caps), `500` generic |
 | GET | `/routers/apply-preview` | `200 { preview, name, before, routing, diff, unresolved, matched }` — dry-run de `POST /routers/apply`, sin persistir nada (issue #772) | `404` `router-not-found` (nombre inexistente), `400` `no-routers-to-apply` / `ClientError`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
@@ -306,7 +306,13 @@ first write, so a stale base still surfaces **412**. Issue #760: a failed
 intermediate write rolls the whole batch back — routers already written are
 restored to their pre-import bytes, the undo levels this run pushed are dropped,
 and the failure answers a curated **400** (`bulk-router-profile-write-failed`),
-never a raw `500`. `routing.json` is untouched.
+never a raw `500`. `routing.json` is untouched. Issue #764 caps the import as a
+DoS surface: before validating or writing anything, a profile with more than
+`ROUTER_BULK_IMPORT_MAX_ITEMS` routers (default 200) answers **400**
+(`bulk-router-profile-too-many-items`) and a payload larger than
+`ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (default 2 MiB, measured as UTF-8 bytes of
+the received profile) answers **400** (`bulk-router-profile-payload-too-large`);
+the rejected payload is never echoed and no router is written.
 
 Client contract: adopt the returned `routing`/`routers` and `revision` as the
 new baseline instead of retrying with the stale `baseRevision`, and surface the
@@ -407,7 +413,13 @@ preserva el orden explícito de la lista; el import lo valida igual que
 routing-core (entero seguro >= 0). Solo si todo valida, los routers se
 escriben secuencialmente vía `saveRouter` (un snapshot de undo cada uno);
 `baseRevision` se honra en la primera escritura, así que una base obsoleta sigue
-respondiendo **412**. `routing.json` no se toca.
+respondiendo **412**. `routing.json` no se toca. Desde la issue #764 el import
+lleva límites anti-DoS: antes de validar o escribir nada, un perfil con más
+routers que `ROUTER_BULK_IMPORT_MAX_ITEMS` (200 por defecto) responde **400**
+(`bulk-router-profile-too-many-items`) y un payload mayor que
+`ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB por defecto, medido en bytes UTF-8
+del perfil recibido) responde **400** (`bulk-router-profile-payload-too-large`);
+el payload rechazado nunca se ecoa y no se escribe ningún router.
 
 Contrato del cliente: adoptar el `routing`/`routers` y la `revision` devueltos
 como nueva base en lugar de reintentar con el `baseRevision` obsoleto, y mostrar

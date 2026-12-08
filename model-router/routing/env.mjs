@@ -35,6 +35,12 @@ export const ENV_SCHEMA = {
     // or non-positive value falls back to the default. Read per call so tests
     // can flip it between boots.
     ROUTER_RATE_LIMIT_PER_MIN: { default: () => "300" },
+    // Issue #764: DoS caps for the bulk routers import (POST /routers/import-bulk).
+    // Max items per request and max payload size in bytes; resolved per call by
+    // server/profiles.mjs resolveBulkImportCaps, which falls back to the default
+    // for missing/invalid/non-positive values.
+    ROUTER_BULK_IMPORT_MAX_ITEMS: { default: () => "200" },
+    ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES: { default: () => "2097152" },
     NODE_ENV: { default: () => "" },
 };
 

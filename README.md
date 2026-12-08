@@ -501,7 +501,13 @@ respondiendo `412`. Si una escritura intermedia falla, el lote se revierte por
 completo (issue #760, mismo patrón snapshot/rollback que `POST /routers/import`):
 los routers ya escritos vuelven a su estado previo, se descartan los niveles de
 **Deshacer** que empujó esa ejecución y el fallo responde un `400` curado
-(`bulk-router-profile-write-failed`), nunca `500`. `routing.json` no se toca. Su
+(`bulk-router-profile-write-failed`), nunca `500`. `routing.json` no se toca.
+Desde la issue #764 el import lleva límites anti-DoS: antes de validar o escribir
+nada, un perfil con más routers que `ROUTER_BULK_IMPORT_MAX_ITEMS` (200 por
+defecto) o un payload mayor que `ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB por
+defecto, en bytes UTF-8 del perfil recibido) responde `400`
+(`bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large`),
+sin eco del payload rechazado y sin escribir ningún router. Su
 modal de confirmación también enseña el **preview diff** de #747 por ítem (issue
 #765: crear/actualizar/conservar con el detalle de campos y pins que cambian)
 antes de escribir nada; el render usa solo DOM seguro (`textContent`, nunca
@@ -624,7 +630,13 @@ If an intermediate write fails, the whole batch rolls back (issue #760, the same
 snapshot/rollback pattern as `POST /routers/import`): routers already written are
 restored to their previous state, the **Undo** levels this run pushed are dropped,
 and the failure replies a curated `400` (`bulk-router-profile-write-failed`), never
-`500`. `routing.json` is untouched. Its confirmation modal also renders the #747
+`500`. `routing.json` is untouched. Since issue #764 the import carries DoS caps:
+before validating or writing anything, a profile with more routers than
+`ROUTER_BULK_IMPORT_MAX_ITEMS` (200 by default) or a payload larger than
+`ROUTER_BULK_IMPORT_MAX_PAYLOAD_BYTES` (2 MiB by default, UTF-8 bytes of the
+received profile) replies `400` (`bulk-router-profile-too-many-items` /
+`bulk-router-profile-payload-too-large`), without echoing the rejected payload and
+without writing any router. Its confirmation modal also renders the #747
 **preview diff** per item (issue #765: create/update/keep with the field-level and
 pin changes) before anything is written; the render uses only safe DOM
 (`textContent`, never `innerHTML`).

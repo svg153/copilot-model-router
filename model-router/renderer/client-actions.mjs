@@ -76,6 +76,9 @@ function errorCodeDetail(code) {
     case "bulk-router-profile-invalid-items": return L("Algunos routers del perfil bulk no pasaron la validación; import cancelado.", "Some routers in the bulk profile failed validation; import cancelled.");
     // Issue #760: fallo de escritura en el bulk import — el servidor restaura el estado previo.
     case "bulk-router-profile-write-failed": return L("La importación en lote falló al escribir uno de los routers; se restauró el estado anterior de los routers.", "The bulk import failed while writing one of the routers; the previous routers state was restored.");
+    // Issue #764: límites DoS del import bulk — rechazo curado antes de validar/escribir.
+    case "bulk-router-profile-too-many-items": return L("El perfil bulk supera el máximo de routers permitidos; la importación quedó cancelada.", "The bulk profile exceeds the maximum number of routers allowed; the import was cancelled.");
+    case "bulk-router-profile-payload-too-large": return L("El perfil bulk supera el tamaño máximo permitido; la importación quedó cancelada.", "The bulk profile exceeds the maximum allowed size; the import was cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     // Issue #745: transporte/enrutado — cada respuesta de error del servidor
     // lleva un código estable que el canvas traduce.
