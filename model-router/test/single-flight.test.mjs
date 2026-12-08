@@ -241,6 +241,59 @@ test("stableContextKey: circular references do not throw", () => {
     const b = { name: "loop", self: { name: "loop" } };
     assert.equal(stableContextKey(a), stableContextKey(a), "same object twice must be stable");
     assert.doesNotThrow(() => stableContextKey(b));
+    // A true cycle (a reference reached while still on the traversal path)
+    // must still collapse to the stable marker.
+    assert.ok(stableContextKey(a).includes("[Circular]"), "real cycles still produce [Circular]");
+    // An indirect true cycle (reached through an intermediate object) also collapses.
+    const c = { name: "outer" };
+    c.link = { ref: c };
+    assert.ok(stableContextKey(c).includes("[Circular]"), "indirect real cycles still produce [Circular]");
+    // b has no real cycle (the inner objects are distinct), so it stays fully serialized.
+    assert.ok(!stableContextKey(b).includes("[Circular]"));
+});
+
+// Issue #722: a shared but acyclic reference must serialize fully on every
+// occurrence; only true cycles collapse to "[Circular]".
+test("stableContextKey: shared acyclic references produce the full key, not [Circular]", () => {
+    const shared = { id: 1, tag: "meta" };
+    const ctx = { a: shared, b: shared };
+    const key = stableContextKey(ctx);
+    assert.ok(!key.includes("[Circular]"), "shared acyclic references must not collapse to [Circular]");
+    assert.equal(key, '{"a":{"id":1,"tag":"meta"},"b":{"id":1,"tag":"meta"}}');
+
+    // The old bug made {a: X, b: X} collide with the literal
+    // {a: {id:1,tag:"meta"}, b: "[Circular]"}; the keys must now differ.
+    const literal = { a: { id: 1, tag: "meta" }, b: "[Circular]" };
+    assert.notEqual(key, stableContextKey(literal), "shared-reference and literal [Circular] keys must not collide");
+
+    // Shared references inside nested/array positions too.
+    const nested = { list: [shared, shared], meta: shared };
+    assert.ok(!stableContextKey(nested).includes("[Circular]"));
+    assert.equal(
+        stableContextKey(nested),
+        '{"list":[{"id":1,"tag":"meta"},{"id":1,"tag":"meta"}],"meta":{"id":1,"tag":"meta"}}'
+    );
+});
+
+// Issue #722: contexts that share the same nested reference but differ in
+// insertion order are semantically equal and must coalesce.
+test("singleFlight: contexts sharing references coalesce regardless of insertion order", async () => {
+    let callCount = 0;
+    const labels = { provider: "byok", region: "eu" };
+    const upstream = async (ctx) => {
+        callCount++;
+        await new Promise((resolve) => { setTimeout(resolve, 30); });
+        return ctx;
+    };
+    const coalesced = singleFlight(upstream, (ctx) => stableContextKey(ctx));
+
+    const ctxA = { team: "alpha", labels, extra: labels };
+    const ctxB = { extra: labels, labels, team: "alpha" };
+
+    const results = await Promise.all([coalesced(ctxA), coalesced(ctxB)]);
+
+    assert.equal(callCount, 1, "semantically equal shared-reference contexts must coalesce");
+    assert.strictEqual(results[0], results[1]);
 });
 
 test("stableContextKey: Date values are serialized deterministically", () => {

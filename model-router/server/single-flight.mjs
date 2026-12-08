@@ -3,11 +3,16 @@
  * different nested key insertion order produce the same JSON string
  * (issue #709). Arrays keep element order; primitives (including Date, which
  * JSON.stringify serializes deterministically via toJSON) pass through
- * unchanged. Circular references collapse to a stable marker instead of
- * throwing.
+ * unchanged. True cycles (a reference reached while it is still on the
+ * current traversal path) collapse to a stable marker instead of throwing.
+ * Shared but acyclic references are fully serialized: `seen` tracks the
+ * active path only, so a value is removed once its subtree is done (issue
+ * #722 -- without the delete, the second occurrence of any shared reference
+ * became "[Circular]", losing coalescing and colliding with literal
+ * {a: X, b: "[Circular]"} structures).
  *
  * @param {unknown} value
- * @param {WeakSet<object>} [seen] -- cycle guard for repeated references.
+ * @param {WeakSet<object>} [seen] -- active-path cycle guard.
  * @returns {unknown}
  */
 function canonicalize(value, seen = new WeakSet()) {
@@ -15,12 +20,16 @@ function canonicalize(value, seen = new WeakSet()) {
     if (value instanceof Date) return value; // serialized deterministically by JSON.stringify
     if (seen.has(value)) return "[Circular]";
     seen.add(value);
-    if (Array.isArray(value)) return value.map((item) => canonicalize(item, seen));
-    const sorted = {};
-    for (const key of Object.keys(value).sort()) {
-        sorted[key] = canonicalize(value[key], seen);
+    try {
+        if (Array.isArray(value)) return value.map((item) => canonicalize(item, seen));
+        const sorted = {};
+        for (const key of Object.keys(value).sort()) {
+            sorted[key] = canonicalize(value[key], seen);
+        }
+        return sorted;
+    } finally {
+        seen.delete(value);
     }
-    return sorted;
 }
 
 /**
