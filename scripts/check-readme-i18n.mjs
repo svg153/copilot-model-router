@@ -11,6 +11,10 @@
 //      reorder in both READMEs keeps the pairs mapped.
 // Sub-level heading counts (###/####) must also match, so a whole subsection
 // cannot be dropped from one language without failing the check.
+//
+// Issue #712: the `npm run X` commands cited in the READMEs are also checked —
+// every cited script must exist in package.json and both languages must cite
+// the same set of commands.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -199,6 +203,54 @@ export function checkSections(esText, enText) {
   return problems;
 }
 
+/**
+ * Issue #712: extract the npm script names cited as `npm run <name>` in a README.
+ * Names may contain letters, digits, colons, underscores and hyphens (e.g.
+ * `check:readme:i18n`, `profile:startup:gate`). Order is irrelevant; the result
+ * is a set so repeated citations collapse.
+ */
+export function extractNpmRunCommands(text) {
+  const commands = new Set();
+  const re = /\bnpm run ([A-Za-z0-9][A-Za-z0-9:_-]*)/g;
+  let match;
+  while ((match = re.exec(normalizeEol(text))) !== null) commands.add(match[1]);
+  return commands;
+}
+
+/** Script names declared in package.json (the source of truth for `npm run X`). */
+export function readScriptNames(packagePath = resolve(repoRoot, 'package.json')) {
+  const pkg = JSON.parse(readFileSync(packagePath, 'utf8'));
+  return new Set(Object.keys(pkg.scripts ?? {}));
+}
+
+/**
+ * Issue #712: every `npm run X` cited in either README must exist in
+ * package.json scripts, and both languages must cite the same set of commands.
+ */
+export function checkCommands(esText, enText, scripts) {
+  const problems = [];
+  const esCmds = extractNpmRunCommands(esText);
+  const enCmds = extractNpmRunCommands(enText);
+  for (const [label, cmds] of [['README.md', esCmds], ['README.en.md', enCmds]]) {
+    for (const cmd of [...cmds].sort()) {
+      if (!scripts.has(cmd)) {
+        problems.push(`${label}: cita «npm run ${cmd}» pero ese script no existe en package.json.`);
+      }
+    }
+  }
+  for (const cmd of [...esCmds].sort()) {
+    if (!enCmds.has(cmd)) {
+      problems.push(`Paridad de comandos rota: «npm run ${cmd}» aparece en README.md (ES) pero no en README.en.md (EN).`);
+    }
+  }
+  for (const cmd of [...enCmds].sort()) {
+    if (!esCmds.has(cmd)) {
+      problems.push(`Paridad de comandos rota: «npm run ${cmd}» aparece en README.en.md (EN) pero no en README.md (ES).`);
+    }
+  }
+  return problems;
+}
+
 /** The language switcher must be present in both files. */
 export function checkLangLink(esText, enText) {
   const problems = [];
@@ -212,11 +264,12 @@ export function checkLangLink(esText, enText) {
 }
 
 /** Full check: returns an array of problem descriptions (empty = green). */
-export function checkParity(esText, enText, counts) {
+export function checkParity(esText, enText, counts, scripts = readScriptNames()) {
   return [
     ...checkLangLink(esText, enText),
     ...checkCounters(esText, enText, counts),
     ...checkSections(esText, enText),
+    ...checkCommands(esText, enText, scripts),
   ];
 }
 
@@ -234,7 +287,7 @@ if (isMain) {
   } else {
     const problems = checkParity(readReadme(README_ES_PATH), readReadme(README_EN_PATH), counts);
     if (problems.length === 0) {
-      console.log('OK — README ES/EN en paridad (contadores y secciones):', JSON.stringify(counts));
+      console.log('OK — README ES/EN en paridad (contadores, secciones y comandos npm):', JSON.stringify(counts));
       process.exit(0);
     }
     console.error('ERROR: ' + problems.length + ' problema(s) de paridad ES/EN:');

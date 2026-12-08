@@ -22,6 +22,9 @@ import {
   checkCounters,
   checkSections,
   checkLangLink,
+  extractNpmRunCommands,
+  readScriptNames,
+  checkCommands,
 } from '../../scripts/check-readme-i18n.mjs';
 
 const counts = readCounts();
@@ -125,6 +128,37 @@ test('section map covers both READMEs with identical structure', () => {
   // Name-based map (issue #250): compare as sets, order is irrelevant.
   assert.deepEqual([...esSections].sort(), [...spanish].sort());
   assert.deepEqual([...enSections].sort(), [...english].sort());
+});
+
+// Issue #712: cited `npm run X` commands must exist in package.json and both
+// READMEs must cite the same set.
+
+test('extractNpmRunCommands collects cited script names, deduplicated (issue #712)', () => {
+  const text = [
+    'Run `npm run lint` first.',
+    '| `npm run check:readme:i18n` | parity |',
+    '`npm run lint` again, and `npm run profile:startup:gate` too.',
+    'Bare `npm run` without a name is not a command citation.',
+  ].join('\n');
+  const cmds = extractNpmRunCommands(text);
+  assert.deepEqual([...cmds].sort(), ['check:readme:i18n', 'lint', 'profile:startup:gate']);
+});
+
+test('checkCommands fails when a README cites a script missing from package.json (issue #712)', () => {
+  const problems = checkCommands('`npm run lint` y `npm run fantasma`.', 'Lint and `npm run ghost-script`.', new Set(['lint']));
+  assert.ok(problems.some((p) => p.includes('README.md') && p.includes('fantasma') && p.includes('no existe')));
+  assert.ok(problems.some((p) => p.includes('README.en.md') && p.includes('ghost-script') && p.includes('no existe')));
+});
+
+test('checkCommands fails when the cited command sets differ between languages (issue #712)', () => {
+  const scripts = new Set(['lint', 'test', 'solo-es']);
+  const problems = checkCommands('`npm run lint` y `npm run solo-es`.', 'Lint and `npm run test`.', scripts);
+  assert.ok(problems.some((p) => p.includes('solo-es') && p.includes('pero no en README.en.md')));
+  assert.ok(problems.some((p) => p.includes('«npm run test»') && p.includes('pero no en README.md')));
+});
+
+test('checkCommands is green on the real READMEs against package.json (issue #712)', () => {
+  assert.deepEqual(checkCommands(es, en, readScriptNames()), []);
 });
 
 test('checkSections stays green when both READMEs reorder sections coherently (issue #250)', () => {

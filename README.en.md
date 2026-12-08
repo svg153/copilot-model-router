@@ -258,6 +258,14 @@ procedure that turns that ownership into a real gate (require a CODEOWNER review
 `.github/workflows/*` and `scripts/check-release-integrity.mjs`) lives in
 [`docs/branch-protection.md`](docs/branch-protection.md).
 
+Since issue #230 the same protection is also applicable and verifiable from the
+command line, with no dependencies: `node scripts/apply-branch-protection.mjs --dry-run`
+(read-only, reports the gap and exits 0 even when the rule is missing) and `--apply`
+(PUT followed by a verification GET; exit 0 only if both agree).
+`npm run apply:branch-protection` is the dry-run alias. The required
+status-check contexts are enumerated from the real check-runs of a CI-covered pull
+request (`lint`, `release-integrity` and the four `test` matrix legs).
+
 ## Usage
 
 Open the **Model Router** panel from the canvas, change what you want and press
