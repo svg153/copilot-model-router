@@ -481,6 +481,67 @@ document.getElementById("tabs").addEventListener("keydown", function (event) {
   buttons[next].focus();
 });
 // Issue #667: end #667 block
+
+// Issue #771: global keyboard shortcuts — begin #771 block
+// Ctrl+S guarda el enrutado (misma acción que «Guardar y aplicar»), "/" abre
+// la pestaña Catálogo y enfoca su búsqueda, y Alt+1..N cambia de pestaña.
+// Nunca se disparan cuando el foco está en un campo de texto (input, textarea
+// o elemento contenteditable) ni con un modal abierto, de modo que los
+// handlers existentes de tablist y modales siguen ganando.
+function shortcutTypingTarget(target) {
+  var tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
+  return tag === "INPUT" || tag === "TEXTAREA" || Boolean(target && target.isContentEditable);
+}
+
+function shortcutModalOpen() {
+  try { return Boolean(document.querySelector(".fb-backdrop")); } catch (_) { return false; }
+}
+
+/**
+ * Decide si un keydown activa un atajo global. Devuelve null (ignorar),
+ * "save", "search" o { tab: índice 0-based }. Lógica pura: solo lee el evento.
+ */
+function resolveShortcut(event) {
+  if (!event || event.defaultPrevented) return null;
+  if (shortcutTypingTarget(event.target)) return null;
+  if (shortcutModalOpen()) return null;
+  var key = event.key;
+  if (key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) return "search";
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "s" || key === "S")) return "save";
+  if (event.altKey && !event.ctrlKey && !event.metaKey) {
+    // Prioriza event.code para no depender de la distribución de teclado
+    // (AltGr produce otro event.key en varias distribuciones).
+    var m = /^(?:Digit|Numpad)([1-9])$/.exec(String(event.code || ""));
+    var digit = m ? m[1] : (/^[1-9]$/.test(key) ? key : null);
+    if (digit) return { tab: Number(digit) - 1 };
+  }
+  return null;
+}
+
+function handleGlobalShortcut(event) {
+  var action = resolveShortcut(event);
+  if (!action) return;
+  if (action === "save") {
+    event.preventDefault();
+    applyRouting();
+    return;
+  }
+  if (action === "search") {
+    event.preventDefault();
+    activateTab("catalog");
+    var input = document.getElementById("catalogSearch");
+    if (input && input.focus) input.focus();
+    return;
+  }
+  var buttons = document.querySelectorAll("#tabs button");
+  if (action.tab < buttons.length) {
+    event.preventDefault();
+    activateTab(buttons[action.tab].dataset.tab);
+  }
+}
+
+document.addEventListener("keydown", handleGlobalShortcut);
+// Issue #771: end #771 block
 document.getElementById("apply").addEventListener("click", applyRouting);
 document.getElementById("reset").addEventListener("click", resetRouting);
 document.getElementById("refresh").addEventListener("click", refreshData);
