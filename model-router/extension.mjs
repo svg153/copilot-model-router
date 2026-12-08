@@ -136,7 +136,7 @@ const coalescedCatalogFetch = singleFlight(
         `${refresh ? "refresh" : "fresh"}|${refreshData ? "refreshData" : "cache"}`
 );
 
-async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false } = {}) {
+async function fetchCatalog(session, { refresh = false, providerLabels, refreshData = false, killSwitch = true } = {}) {
     const labels = providerLabels ?? DEFAULT_PROVIDER_LABELS;
     const now = Date.now();
     let catalog;
@@ -147,8 +147,10 @@ async function fetchCatalog(session, { refresh = false, providerLabels, refreshD
     }
     // Provider kill-switch (issue #643): applied per call so flipping the env
     // var reactivates a provider on the next fetch; the TTL cache stays
-    // unfiltered and untouched.
-    return applyProviderKillSwitch(catalog);
+    // unfiltered and untouched. Issue #664: callers that validate saved pins
+    // (the persistence catalog loader) opt out via killSwitch=false — the
+    // kill-switch must degrade routing, not block saving valid pins.
+    return killSwitch ? applyProviderKillSwitch(catalog) : catalog;
 }
 
 /** The public benchmark leaderboard the canvas's Benchmarks tab renders. */
@@ -338,7 +340,11 @@ const session = await joinSession({
 //
 // Registered before the first loadRouting() so a machine with no saved config
 // derives its defaults from the catalog it actually has.
-setDefaultCatalogLoader(async () => (await fetchCatalog(session, {})).providers);
+// Issue #664: killSwitch=false keeps the loader on the unfiltered catalog, so
+// pin validation (assertValidModelPins) never rejects a valid pin just because
+// its provider is temporarily disabled by the kill-switch. Routing degradation
+// for disabled providers happens on the request path (server/routes.mjs).
+setDefaultCatalogLoader(async () => (await fetchCatalog(session, { killSwitch: false })).providers);
 const initialRouting = await loadRouting();
 await applySubagentSettings(session, initialRouting);
 const initialCatalog = await fetchCatalog(session, {
