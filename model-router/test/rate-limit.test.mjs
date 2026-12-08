@@ -228,10 +228,14 @@ function makeReqRes({ method = "POST", url = "/routing", headers = {} } = {}) {
     res.statusCode = undefined;
     res.responseHeaders = undefined;
     res.bodyChunks = [];
+    // Issue #815: fake setHeader; writeHead merges it like Node does (explicit
+    // writeHead headers win over setHeader ones).
+    res.setHeaders = {};
+    res.setHeader = (name, value) => { res.setHeaders[name] = String(value); };
     res.writeHead = (status, headers) => {
         res.headersSent = true;
         res.statusCode = status;
-        res.responseHeaders = headers;
+        res.responseHeaders = { ...res.setHeaders, ...headers };
     };
     res.end = (body) => {
         if (body !== undefined) res.bodyChunks.push(String(body));
@@ -250,12 +254,19 @@ test("POSTs past the limit get a 429 with Retry-After; GETs are never counted", 
     for (let i = 0; i < 2; i++) {
         const { req, res } = makeReqRes({ headers: { "x-router-token": TOKEN } });
         handle(req, res).catch(() => {});
+        // Issue #815: an allowed POST carries the unified RateLimit-* pair.
+        assert.equal(res.setHeaders["RateLimit-Limit"], "2", `POST ${i + 1} echoes the POST budget`);
+        assert.equal(res.setHeaders["RateLimit-Remaining"], String(1 - i), `POST ${i + 1} reports the budget left`);
     }
     const deniedReq = makeReqRes({ headers: { "x-router-token": TOKEN } });
     await handle(deniedReq.req, deniedReq.res);
     assert.equal(deniedReq.res.statusCode, 429, "the third POST inside the window is refused");
     assert.equal(deniedReq.res.responseHeaders["Retry-After"], "60", "Retry-After carries the seconds left");
     assert.equal(deniedReq.res.responseHeaders["Cache-Control"], "no-store", "the 429 keeps no-store");
+    // Issue #815: the POST 429 now ships the same RateLimit-* pair as the
+    // per-route gate, next to Retry-After.
+    assert.equal(deniedReq.res.responseHeaders["RateLimit-Limit"], "2", "the POST 429 echoes the budget");
+    assert.equal(deniedReq.res.responseHeaders["RateLimit-Remaining"], "0", "a denied POST reports zero remaining");
     const payload = JSON.parse(deniedReq.res.bodyChunks.join(""));
     assert.equal(typeof payload.error, "string");
     assert.ok(payload.error.length > 0, "the 429 carries sanitized text");

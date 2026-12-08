@@ -52,6 +52,7 @@ import {
     rateLimitKey,
     readBody,
     sendJson,
+    setRateLimitHeaders,
     tokenMatches,
 } from "./http.mjs";
 import { connect } from "./sse.mjs";
@@ -233,13 +234,21 @@ export function createRequestHandler(ctx) {
                 );
                 return;
             }
+            // Issue #815: allowed GETs carry the same RateLimit-* pair as the
+            // 429 (ungated paths report limit 0 -> no headers).
+            setRateLimitHeaders(res, {
+                limitPerMinute: routeDecision.limitPerMinute,
+                remaining: routeDecision.remaining,
+            });
         }
 
         // Issue #751: in-memory sliding-window rate limit on POSTs. Bucketed by
         // token (hashed) when one is supplied, else by client address, so an
         // unauthenticated flood cannot exhaust the canvas's own bucket either.
-        // Exceeded -> sanitized 429 with a Retry-After header (seconds); the
-        // bucket key never reaches any log.
+        // Issue #815: the 429 now carries the same RateLimit-* pair as the
+        // per-route gate next to Retry-After, and an allowed POST ships
+        // RateLimit-Limit + RateLimit-Remaining; the bucket key never reaches
+        // any header or log.
         if (req.method === "POST") {
             const decision = postRateLimiter.check(
                 rateLimitKey(req.headers, req.socket?.remoteAddress)
@@ -249,10 +258,18 @@ export function createRequestHandler(ctx) {
                     res,
                     429,
                     { error: RATE_LIMITED_ERROR },
-                    { "Retry-After": String(decision.retryAfterSeconds) }
+                    {
+                        "Retry-After": String(decision.retryAfterSeconds),
+                        "RateLimit-Limit": String(postRateLimiter.limitPerMinute),
+                        "RateLimit-Remaining": "0",
+                    }
                 );
                 return;
             }
+            setRateLimitHeaders(res, {
+                limitPerMinute: postRateLimiter.limitPerMinute,
+                remaining: decision.remaining,
+            });
         }
 
         if (req.method === "POST" && !tokenMatches(req.headers["x-router-token"], entry.token)) {
