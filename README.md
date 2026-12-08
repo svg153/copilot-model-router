@@ -110,7 +110,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   (`applyOk`, `applyFail`, `importOk`) más totales, donde `undoOk` solo vive en totales porque el
   *undo* no tiene identidad de router. `GET /routers/metrics` las expone de forma read-only como
   `{ history, metrics }` y, a diferencia del resto de GETs, exige `X-Router-Token`: sin token
-  válido responde `401` y la respuesta lleva `Cache-Control: no-store`.
+  válido responde `401` y la respuesta lleva `Cache-Control: no-store`. El registro y los
+  contadores son **puro estado en memoria por diseño**: nunca se escriben en disco, así que
+  reiniciar el servidor (o la extensión) los pone a cero — `GET /routers/metrics` vuelve a
+  servir `{ history: [], metrics }` vacío, sin forma de recuperarlos tras el reinicio (issue #821).
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico

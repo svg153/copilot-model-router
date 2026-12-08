@@ -99,7 +99,10 @@ per router) and managed from the canvas **Routers** tab.
   totals, where `undoOk` lives only in totals because undo has no router identity.
   `GET /routers/metrics` exposes them read-only as `{ history, metrics }` and, unlike the rest
   of the GETs, requires `X-Router-Token`: without a valid token it answers `401`, and the reply
-  carries `Cache-Control: no-store`.
+  carries `Cache-Control: no-store`. The log and the counters are **pure in-memory state by
+  design**: they are never written to disk, so restarting the server (or the extension) resets
+  them to zero — `GET /routers/metrics` serves `{ history: [], metrics }` empty again, with no
+  way to recover them after the restart (issue #821).
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`
