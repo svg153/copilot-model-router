@@ -2,7 +2,7 @@
 // raw writeFile. Test verifies undo consistency when a failure is injected
 // between the two marker writes (snapshot marker + root mirror).
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
