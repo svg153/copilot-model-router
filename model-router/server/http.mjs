@@ -12,6 +12,12 @@ export const MAX_BODY_BYTES = 256 * 1024;
 // Issue #751: in-memory sliding-window rate limit for token-guarded POSTs.
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const DEFAULT_RATE_LIMIT_PER_MIN = 300;
+// Issue #761: hard cap on tracked bucket keys (memory hardening). The hit Map
+// is LRU-bounded at this many keys: a purge runs whenever the cap is exceeded,
+// first dropping buckets whose window has fully expired, then (only if still
+// over the cap) the least-recently-hit buckets. A non-positive maxKeys means
+// "no cap" (kill-switch convention, same as limitPerMinute).
+export const DEFAULT_MAX_RATE_LIMIT_KEYS = 10_000;
 
 /**
  * Issue #751: resolve the effective per-minute budget. A numeric deps override
@@ -49,13 +55,40 @@ export function rateLimitKey(headers, remoteAddress) {
  * semantics, same convention as requestTimeoutMs). `check` returns
  * { allowed, retryAfterSeconds } — retryAfterSeconds is how long until the
  * oldest hit in the window expires (minimum 1 so the header is never "0").
+ *
+ * Issue #761: bounded memory. The Map is capped at `maxKeys` (default
+ * DEFAULT_MAX_RATE_LIMIT_KEYS = 10,000) so a long-lived server with rotating
+ * tokens or many source addresses cannot grow it without limit. Every hit
+ * re-inserts its key (Map iteration order doubles as LRU order); once the cap
+ * is exceeded a purge drops fully-expired buckets first and, only if still
+ * over the cap, the least-recently-hit buckets. The observable semantics for
+ * keys inside the window and the LRU-refreshed keys are unchanged: same
+ * threshold, same window, same 429 + Retry-After contract.
  */
 export function createRateLimiter({
     limitPerMinute = DEFAULT_RATE_LIMIT_PER_MIN,
     windowMs = RATE_LIMIT_WINDOW_MS,
+    maxKeys = DEFAULT_MAX_RATE_LIMIT_KEYS,
     now = () => Date.now(),
 } = {}) {
     const hits = new Map();
+
+    // Issue #761: memory purge, invoked only when the LRU cap is exceeded.
+    // Pass 1 removes buckets whose newest hit is older than the window (they
+    // could never deny again). Pass 2 removes the least-recently-hit buckets
+    // (Map insertion order, refreshed on every hit) until the cap holds.
+    function evict(t) {
+        if (!(maxKeys > 0)) return;
+        for (const [key, list] of hits) {
+            if (list[list.length - 1] + windowMs <= t) hits.delete(key);
+        }
+        while (hits.size > maxKeys) {
+            const oldest = hits.keys().next();
+            if (oldest.done) break;
+            hits.delete(oldest.value);
+        }
+    }
+
     return {
         check(key) {
             if (!(limitPerMinute > 0)) return { allowed: true, retryAfterSeconds: 0 };
@@ -69,8 +102,15 @@ export function createRateLimiter({
                 return { allowed: false, retryAfterSeconds };
             }
             list.push(t);
+            // Re-insert so Map order reflects recency (LRU); then enforce cap.
+            hits.delete(key);
             hits.set(key, list);
+            if (hits.size > maxKeys) evict(t);
             return { allowed: true, retryAfterSeconds: 0 };
+        },
+        // Issue #761: tracked bucket count (bounded by maxKeys); used by tests.
+        get size() {
+            return hits.size;
         },
     };
 }

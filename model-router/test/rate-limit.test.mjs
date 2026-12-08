@@ -16,6 +16,7 @@ const home = await mkdtemp(join(tmpdir(), "model-router-751-"));
 process.env.COPILOT_HOME = home;
 
 const {
+    DEFAULT_MAX_RATE_LIMIT_KEYS,
     DEFAULT_RATE_LIMIT_PER_MIN,
     RATE_LIMIT_WINDOW_MS,
     createRateLimiter,
@@ -100,6 +101,76 @@ test("the default budget is at least 300 requests per minute", () => {
         assert.equal(limiter.check("a").allowed, true);
     }
     assert.equal(limiter.check("a").allowed, false);
+});
+
+// --------------------------------------------------------------------------
+// 1b) Issue #761: bounded memory — expired purge + LRU cap, no behaviour change.
+// --------------------------------------------------------------------------
+
+test("Issue #761: expired keys are purged when the key cap is exceeded", () => {
+    const clock = makeClock();
+    const limiter = createRateLimiter({ limitPerMinute: 10, maxKeys: 5, now: clock.now });
+    for (let i = 0; i < 5; i++) {
+        assert.equal(limiter.check(`stale-${i}`).allowed, true);
+    }
+    assert.equal(limiter.size, 5, "the map holds the five fresh buckets");
+    clock.advance(RATE_LIMIT_WINDOW_MS + 1); // every stale bucket is now dead
+    assert.equal(limiter.check("fresh").allowed, true);
+    // The insert overshoots the cap (6 > 5): the purge drops the expired ones.
+    assert.equal(limiter.size, 1, "fully-expired buckets never survive the purge");
+});
+
+test("Issue #761: the LRU cap never evicts keys that keep being hit", () => {
+    const clock = makeClock();
+    const cap = 3;
+    const limiter = createRateLimiter({ limitPerMinute: 10, maxKeys: cap, now: clock.now });
+    // "hot" is re-touched between every other-key insert, so it is always the
+    // most recently used and survives the cap pressure untouched.
+    let allowed = 0;
+    for (let i = 0; i < 6; i++) {
+        if (limiter.check("hot").allowed) allowed++;
+        if (i < 4) limiter.check(`other-${i}`);
+        assert.ok(limiter.size <= cap, `the map stays capped at ${cap}`);
+    }
+    assert.equal(allowed, 6, "the hot key was never evicted mid-run");
+    while (limiter.check("hot").allowed) { /* drain the rest of the budget */ }
+    assert.equal(limiter.check("hot").allowed, false, "the hot key still hits its limit");
+});
+
+test("Issue #761: over-cap purge drops the least-recently-hit active bucket", () => {
+    const clock = makeClock();
+    const limiter = createRateLimiter({ limitPerMinute: 10, maxKeys: 3, now: clock.now });
+    limiter.check("a");
+    limiter.check("b");
+    limiter.check("c");
+    limiter.check("a"); // refreshes "a"; "b" becomes the least-recently-used
+    assert.equal(limiter.check("d").allowed, true); // 4 keys > cap of 3 -> purge
+    assert.equal(limiter.size, 3, "the purge trims back to the cap");
+    // "b" was the LRU victim: its bucket is gone, so it gets a fresh budget.
+    assert.equal(limiter.check("b").allowed, true, "the evicted LRU bucket starts over");
+    // "a" and "c" were kept: their existing hits still count against them.
+    for (let i = 0; i < 8; i++) {
+        assert.equal(limiter.check("a").allowed, true, `a keeps its original budget (${i + 1})`);
+    }
+    assert.equal(limiter.check("a").allowed, false, "a's surviving hits are still enforced");
+});
+
+test("Issue #761: a non-positive maxKeys means no cap and no purge", () => {
+    const clock = makeClock();
+    const limiter = createRateLimiter({ limitPerMinute: 10, maxKeys: 0, now: clock.now });
+    for (let i = 0; i < 50; i++) {
+        limiter.check(`k${i}`);
+    }
+    assert.equal(limiter.size, 50, "maxKeys <= 0 disables the cap (kill-switch convention)");
+});
+
+test("Issue #761: the factory default bounds the map at DEFAULT_MAX_RATE_LIMIT_KEYS", () => {
+    assert.ok(DEFAULT_MAX_RATE_LIMIT_KEYS >= 1000, `default cap is ${DEFAULT_MAX_RATE_LIMIT_KEYS}`);
+    const limiter = createRateLimiter({ limitPerMinute: 10, now: makeClock().now });
+    for (let i = 0; i < DEFAULT_MAX_RATE_LIMIT_KEYS + 250; i++) {
+        limiter.check(`k${i}`);
+    }
+    assert.ok(limiter.size <= DEFAULT_MAX_RATE_LIMIT_KEYS, `size ${limiter.size} stays within the cap`);
 });
 
 // --------------------------------------------------------------------------
