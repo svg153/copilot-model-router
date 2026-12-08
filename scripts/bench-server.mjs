@@ -44,6 +44,8 @@
 //   node scripts/bench-server.mjs [--iters N] [--soft-factor F] [--hard-factor F]
 //       [--baseline PATH] [--update-baseline] [--no-gate] [--flow NAME]
 //   BENCH_SERVER_ITERS=N is honoured when --iters is absent.
+//   BENCH_SERVER_BULK_ROUTERS=N shrinks the bulkUpsert200 dataset (default
+//   200); the contract test uses a small value so the suite stays fast on CI.
 //
 // Exit codes (same convention as #275): 0 clean (soft warnings allowed),
 // 1 hard budget breach, 2 usage error (missing baseline, bad option value).
@@ -67,7 +69,9 @@ const DEFAULT_BASELINE = resolve(REPO_ROOT, "scripts", "bench-server.baseline.js
 const CATALOG_PROVIDERS = 12;
 const CATALOG_MODELS_PER_PROVIDER = 80; // 960 models total
 const ROUTING_SUBAGENTS = 40;
-const BULK_IMPORT_ROUTERS = 200;
+// Shrinking below 200 makes the flow contract-only (not comparable to the
+// committed baseline); only the test harness does this.
+const BULK_IMPORT_ROUTERS = Number.parseInt(process.env.BENCH_SERVER_BULK_ROUTERS ?? "", 10) || 200;
 
 // 3 (not the renderer bench's 5): bulkUpsert200 dominates the runtime — each
 // saveRouter re-snapshots the whole routers directory, so a 200-item import
