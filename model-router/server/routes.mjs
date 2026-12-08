@@ -28,6 +28,7 @@ import {
     undoRouters,
     withRoutingLock,
     applyProviderKillSwitch,
+    isSafeRouterName,
 } from "../routing.mjs";
 import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import { exportRoutingProfile, importRoutingProfile } from "./profiles.mjs";
@@ -183,11 +184,21 @@ export function createRequestHandler(ctx) {
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
                     const router = wanted ? all.find((r) => r.name === wanted) : all[0];
                     if (!router) {
+                        // Issue #690: never echo raw user input. The name is only
+                        // included when it passes the router-name validation
+                        // (isSafeRouterName: shape + reserved list), so control
+                        // characters, oversized strings or markup cannot flow
+                        // into the response; anything else gets a generic message.
                         sendJson(
                             res,
                             400,
                             wanted
-                                ? { error: `No existe el router «${wanted}».`, code: "router-not-found" }
+                                ? {
+                                    error: isSafeRouterName(wanted)
+                                        ? `No existe el router «${wanted}».`
+                                        : "No existe el router.",
+                                    code: "router-not-found",
+                                }
                                 : { error: "No hay routers que aplicar.", code: "no-routers-to-apply" },
                         );
                         return;

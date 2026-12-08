@@ -44,6 +44,7 @@ export {
         parseDisabledProviders,
         readDisabledProviders,
         applyProviderKillSwitch,
+    isSafeRouterName,
 } from "./routing-core.mjs";
 
 export {

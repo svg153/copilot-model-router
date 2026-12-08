@@ -62,6 +62,8 @@ const EXPECTED_FACADE = {
     parseDisabledProviders: core,
     readDisabledProviders: core,
     applyProviderKillSwitch: core,
+    // router-name validation (routing/routers.mjs re-export from core), #690
+    isSafeRouterName: core,
     // persistence: paths + routing.json + routers directory IO
     ARTIFACT_DIR: persistence,
     ROUTING_FILE: persistence,

@@ -227,6 +227,28 @@ test("POST /routers/apply for an unknown router keeps its controlled 400", async
     assert.equal(body.error, "No existe el router «inexistent».");
 });
 
+test("POST /routers/apply never echoes an invalid router name (issue #690)", async () => {
+    // Injected payloads that fail isSafeRouterName (markup, control chars,
+    // oversized) must never flow into the response; the reply stays a curated
+    // 400 with the stable code and a generic message instead.
+    const payloads = [
+        "<script>alert(1)</script>",
+        "evil\u0000name\u001b[2J",
+        "x".repeat(500),
+        "../../etc/passwd",
+    ];
+    for (const name of payloads) {
+        const { res, text, body } = await postJson("routers/apply", { name });
+        assert.equal(res.status, 400, `status kept for ${JSON.stringify(name.slice(0, 20))}`);
+        assert.equal(body.code, "router-not-found", `stable code kept for ${JSON.stringify(name.slice(0, 20))}`);
+        assert.equal(body.error, "No existe el router.");
+        assert.ok(!text.includes(name.slice(0, 100)), "raw injected input leaked to the response");
+        for (const leaked of ["<script>", "\u0000", "\u001b", "\\u0000", "\\u001b"]) {
+            assert.ok(!text.includes(leaked), `control characters or markup leaked: ${JSON.stringify(leaked)}`);
+        }
+    }
+});
+
 test("guards outside the error pipeline are untouched (403 token, 404 route)", async () => {
     const noToken = await fetch(`${base()}routing`, { method: "POST", body: "{}" });
     assert.equal(noToken.status, 403);
