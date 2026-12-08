@@ -249,7 +249,7 @@ test("POST /routers/apply never echoes an invalid router name (issue #690)", asy
         const { res, text, body } = await postJson("routers/apply", { name });
         assert.equal(res.status, 400, `status kept for ${JSON.stringify(name.slice(0, 20))}`);
         assert.equal(body.code, "router-not-found", `stable code kept for ${JSON.stringify(name.slice(0, 20))}`);
-        assert.equal(body.error, "No existe el router.");
+        assert.equal(body.error, "Router not found.");
         assert.ok(!text.includes(name.slice(0, 100)), "raw injected input leaked to the response");
         for (const leaked of ["<script>", "\u0000", "\u001b", "\\u0000", "\\u001b"]) {
             assert.ok(!text.includes(leaked), `control characters or markup leaked: ${JSON.stringify(leaked)}`);

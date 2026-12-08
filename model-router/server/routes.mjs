@@ -195,7 +195,7 @@ export function createRequestHandler(ctx) {
                                 ? {
                                     error: isSafeRouterName(wanted)
                                         ? `The router «${wanted}» does not exist.`
-                                        : "No existe el router.",
+                                        : "Router not found.",
                                     code: "router-not-found",
                                 }
                                 : { error: "There are no routers to apply.", code: "no-routers-to-apply" },
