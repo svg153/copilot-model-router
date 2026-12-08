@@ -20,7 +20,15 @@ import {
     serverSnapshot,
     setupLoopbackServer,
     teardownLoopbackServer,
+    walkButtons,
 } from "./helpers.mjs";
+
+// Texto plano de un subárbol del toy DOM (para asertar el preview diff de #747).
+function collectText(node, out = []) {
+    if (typeof node.textContent === "string" && node.textContent) out.push(node.textContent);
+    for (const child of node.children || []) collectText(child, out);
+    return out;
+}
 
 const FAST_LANE = {
     version: 1,
@@ -312,4 +320,41 @@ test("moveRouter reordena la lista y persiste la prioridad (#746)", async () => 
     const reloaded = await (await fetch(`${base()}routers`)).json();
     assert.deepEqual(reloaded.routers.slice(0, 3).map((r) => r.name), ["re-c", "re-a", "re-b"]);
     assert.deepEqual(reloaded.routers.slice(0, 3).map((r) => r.priority), [1, 2, 3]);
+});
+
+// Issue #747: el modal de importación pinta un preview diff (add/update/keep)
+// y el POST a /routers/import-router solo ocurre al pulsar confirmar.
+// Último test del fichero: modifica fast-lane en el servidor (ya sembrado y
+// restaurado por los tests de rename/undo) y no depende del estado posterior.
+test("el modal de importación muestra el preview diff antes de confirmar (#747)", async () => {
+    const payload = await (await fetch(`${base()}routers`)).json();
+    const client = mountRoutersClient({
+        routers: plain(payload.routers),
+        routersRevision: payload.revision,
+    });
+    const incoming = plain(FAST_LANE);
+    incoming.displayName = "Fast lane v2";
+    incoming.routes[0].models = ["custom/plan"];
+    client.sandbox.confirmImportRouterProfile({
+        format: "copilot-model-router-router-profile",
+        version: 1,
+        router: incoming,
+    });
+    assert.equal(client.modalCount, 1);
+    const text = collectText(client.modals[0]).join("\n");
+    assert.match(text, /Preview de cambios/);
+    assert.match(text, /actualizar router «fast-lane»/);
+    assert.match(text, /ruta «cheap-docs» · pins: custom\/flash → custom\/plan/);
+    assert.equal(client.posts.length, 0, "abrir el preview no escribe nada en el servidor");
+
+    const confirm = walkButtons(client.modals[0]).find((b) => b.textContent === "Importar router");
+    assert.ok(confirm, "el botón de confirmar sigue disponible tras el preview");
+    await confirm.onclick();
+    assert.equal(client.posts.length, 1);
+    assert.equal(client.posts[0].path, "/routers/import-router");
+    assert.equal(client.posts[0].body.router.displayName, "Fast lane v2");
+
+    const after = await (await fetch(`${base()}routers`)).json();
+    const stored = after.routers.find((r) => r.name === "fast-lane");
+    assert.equal(stored.displayName, "Fast lane v2", "el servidor persiste el router importado");
 });

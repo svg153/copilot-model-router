@@ -616,6 +616,188 @@ function doImportProfile() {
   input.click();
 }
 
+// --- Issue #747: preview diff de importación -------------------------------
+//
+// Antes de confirmar un import el modal muestra qué routers se crearán, se
+// actualizarán o se conservarán, con los cambios de campo (título visible,
+// descripción, modo de cambio, prioridad, pins/rutas) contra la lista actual.
+// Las funciones de cómputo devuelven objetos planos para poder testearlas sin
+// DOM; el render usa solo DOM seguro (el()/textContent, nunca innerHTML).
+//
+// Entrada del diff: { name, action: "add" | "update" | "keep", changes: [...] }
+// Cada change: { kind: "field" | "route-added" | "route-removed",
+//                route: string|null, field: string|null, from, to }
+
+/** Forma comparable de un router: solo los campos que el diff muestra. */
+function importDiffRouterShape(router) {
+  var source = router && typeof router === "object" ? router : {};
+  var routes = Array.isArray(source.routes) ? source.routes : [];
+  return {
+    displayName: typeof source.displayName === "string" ? source.displayName : "",
+    description: typeof source.description === "string" ? source.description : "",
+    switching: source.switching === "auto" ? "auto" : "manual",
+    priority: Number.isSafeInteger(source.priority) && source.priority >= 0 ? source.priority : null,
+    routes: routes.map(function (route) {
+      var entry = route && typeof route === "object" ? route : {};
+      return {
+        name: typeof entry.name === "string" ? entry.name : "",
+        models: (Array.isArray(entry.models) ? entry.models : []).join(","),
+        effort: typeof entry.effort === "string" ? entry.effort : "",
+        when: typeof entry.when === "string" ? entry.when : "",
+        guidance: typeof entry.guidance === "string" ? entry.guidance : "",
+        enforcement: entry.enforcement === "required" ? "required" : "preferred"
+      };
+    })
+  };
+}
+
+/** Lista de cambios de campo entre el router actual y el que llega en el perfil. */
+function importDiffRouterFields(before, after) {
+  var a = importDiffRouterShape(before);
+  var b = importDiffRouterShape(after);
+  var changes = [];
+  ["displayName", "description", "switching", "priority"].forEach(function (field) {
+    if (a[field] !== b[field]) changes.push({ kind: "field", route: null, field: field, from: a[field], to: b[field] });
+  });
+  function byName(list) {
+    var map = {};
+    list.forEach(function (route) { map[route.name] = route; });
+    return map;
+  }
+  var beforeRoutes = byName(a.routes);
+  var afterRoutes = byName(b.routes);
+  Object.keys(afterRoutes).forEach(function (name) {
+    if (!beforeRoutes[name]) {
+      changes.push({ kind: "route-added", route: name, field: null, from: null, to: afterRoutes[name].models });
+      return;
+    }
+    ["models", "effort", "when", "guidance", "enforcement"].forEach(function (field) {
+      if (beforeRoutes[name][field] !== afterRoutes[name][field]) {
+        changes.push({ kind: "field", route: name, field: field, from: beforeRoutes[name][field], to: afterRoutes[name][field] });
+      }
+    });
+  });
+  Object.keys(beforeRoutes).forEach(function (name) {
+    if (!afterRoutes[name]) {
+      changes.push({ kind: "route-removed", route: name, field: null, from: beforeRoutes[name].models, to: null });
+    }
+  });
+  return changes;
+}
+
+/** Diff para un perfil de router suelto (issue #736): toca solo ese router. */
+function computeImportRouterDiff(profile, currentRouters) {
+  var incoming = profile && profile.router && typeof profile.router === "object" ? profile.router : null;
+  var current = Array.isArray(currentRouters) ? currentRouters : [];
+  var entries = [];
+  if (!incoming || typeof incoming.name !== "string" || !incoming.name) return { mode: "router", entries: entries };
+  var existing = null;
+  current.forEach(function (router) { if (router && router.name === incoming.name) existing = router; });
+  if (!existing) {
+    entries.push({ name: incoming.name, action: "add", changes: [] });
+  } else {
+    var changes = importDiffRouterFields(existing, incoming);
+    entries.push({ name: incoming.name, action: changes.length ? "update" : "keep", changes: changes });
+  }
+  current.forEach(function (router) {
+    if (router && typeof router.name === "string" && router.name !== incoming.name) {
+      entries.push({ name: router.name, action: "keep", changes: [] });
+    }
+  });
+  return { mode: "router", entries: entries };
+}
+
+/**
+ * Diff para un perfil completo (issue #642). El servidor no borra routers al
+ * importar: los que no están en el perfil se conservan tal cual ("keep"), así
+ * que el preview nunca promete borrados que el import no ejecuta.
+ */
+function computeImportProfileDiff(profile, currentRouters) {
+  var current = Array.isArray(currentRouters) ? currentRouters : [];
+  var incoming = profile && Array.isArray(profile.routers) ? profile.routers : [];
+  var entries = [];
+  incoming.forEach(function (router) {
+    var name = router && typeof router.name === "string" ? router.name : "";
+    if (!name) return;
+    var existing = null;
+    current.forEach(function (entry) { if (entry && entry.name === name) existing = entry; });
+    if (!existing) {
+      entries.push({ name: name, action: "add", changes: [] });
+    } else {
+      var changes = importDiffRouterFields(existing, router);
+      entries.push({ name: name, action: changes.length ? "update" : "keep", changes: changes });
+    }
+  });
+  current.forEach(function (router) {
+    var name = router && typeof router.name === "string" ? router.name : "";
+    if (!name) return;
+    var covered = incoming.some(function (entry) { return entry && entry.name === name; });
+    if (!covered) entries.push({ name: name, action: "keep", changes: [] });
+  });
+  return { mode: "profile", entries: entries };
+}
+
+/** Valor de un campo del diff listo para pintar (nunca undefined ni null crudo). */
+function importDiffFormatValue(value) {
+  if (value === null || value === undefined || value === "") return L("(sin valor)", "(empty)");
+  return String(value);
+}
+
+/** Línea de texto de un cambio individual, con etiquetas ES/EN. */
+function importDiffDescribeChange(change) {
+  var labels = {
+    displayName: L("título visible", "display title"),
+    description: L("descripción", "description"),
+    switching: L("modo de cambio", "switching mode"),
+    priority: L("prioridad", "priority"),
+    models: L("pins", "pins"),
+    effort: L("esfuerzo", "effort"),
+    when: "when",
+    guidance: "guidance",
+    enforcement: L("exigencia", "enforcement")
+  };
+  if (change.kind === "route-added") {
+    return "+ " + L("ruta «", "route «") + change.route + L("» (pins: ", "» (pins: ") + importDiffFormatValue(change.to) + ")";
+  }
+  if (change.kind === "route-removed") {
+    return "− " + L("ruta «", "route «") + change.route + L("» (pins: ", "» (pins: ") + importDiffFormatValue(change.from) + ")";
+  }
+  var scope = change.route ? L("ruta «", "route «") + change.route + L("» · ", "» · ") : "";
+  return "· " + scope + (labels[change.field] || change.field) + ": " +
+    importDiffFormatValue(change.from) + " → " + importDiffFormatValue(change.to);
+}
+
+/** Pinta el preview diff dentro del modal de confirmación (solo DOM seguro). */
+function renderImportDiffPreview(diff, host) {
+  if (!host || !diff || !Array.isArray(diff.entries)) return;
+  host.append(el("h4", { className: "tiny", textContent: L("Preview de cambios", "Change preview") }));
+  if (!diff.entries.some(function (entry) { return entry.action !== "keep"; })) {
+    host.append(el("p", {
+      className: "sub",
+      textContent: L(
+        "Todo coincide con el estado actual: el import no cambiará ningún router.",
+        "Everything matches the current state: the import will not change any router.")
+    }));
+  }
+  diff.entries.forEach(function (entry) {
+    var lines = el("div", { style: { marginTop: "6px" } });
+    if (entry.action === "add") {
+      lines.append(el("div", { className: "mono tiny", textContent: "＋ " + L("crear router «", "create router «") + entry.name + "»" }));
+    } else if (entry.action === "update") {
+      lines.append(el("div", { className: "mono tiny", textContent: "～ " + L("actualizar router «", "update router «") + entry.name + "»" }));
+      entry.changes.forEach(function (change) {
+        lines.append(el("div", { className: "mono tiny muted", textContent: importDiffDescribeChange(change) }));
+      });
+    } else {
+      lines.append(el("div", {
+        className: "mono tiny muted",
+        textContent: "· " + L("router «", "router «") + entry.name + L("» sin cambios (se conserva)", "» unchanged (kept)")
+      }));
+    }
+    host.append(lines);
+  });
+}
+
 function confirmImportProfile(profile) {
   var chrome = modalChrome(L("Importar perfil", "Import profile"), " rev-modal");
   var modal = chrome.modal;
@@ -625,6 +807,11 @@ function confirmImportProfile(profile) {
       "Importar este perfil reemplazará el enrutado actual y los routers guardados. El servidor valida el perfil antes de escribir y «Deshacer» restaura los routers en un solo paso. ¿Continuar?",
       "Importing this profile will replace the current routing and the saved routers. The server validates the profile before writing and \"Undo\" restores the routers in a single step. Continue?")
   }));
+  // Issue #747: el preview diff se pinta antes del botón de confirmar; el
+  // import solo se aplica si el usuario pulsa «Importar y reemplazar».
+  var diffHost = el("div", {});
+  modal.append(diffHost);
+  renderImportDiffPreview(computeImportProfileDiff(profile, routers), diffHost);
   var actions = el("div", { className: "rev-actions" });
   actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
   var go = el("button", { type: "button", className: "danger", textContent: L("Importar y reemplazar", "Import and replace") });
@@ -702,6 +889,11 @@ function confirmImportRouterProfile(profile) {
       routerName + L("». El enrutado actual no se toca y «Deshacer» revierte el cambio en un solo paso. ¿Continuar?",
       "». The current routing is untouched and \"Undo\" reverts the change in a single step. Continue?")
   }));
+  // Issue #747: preview diff del router único contra la lista actual antes
+  // de confirmar; la escritura solo ocurre con «Importar router».
+  var routerDiffHost = el("div", {});
+  modal.append(routerDiffHost);
+  renderImportDiffPreview(computeImportRouterDiff(profile, routers), routerDiffHost);
   var actions = el("div", { className: "rev-actions" });
   actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
   var go = el("button", { type: "button", className: "danger", textContent: L("Importar router", "Import router") });

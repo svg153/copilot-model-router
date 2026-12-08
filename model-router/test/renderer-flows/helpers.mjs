@@ -243,6 +243,7 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
         get savedRouting() { return sandbox.savedRouting; },
         get dirty() { return sandbox.dirty; },
         get modalCount() { return modals.length; },
+        get modals() { return modals; },
         setDraft(draft) { sandbox.routerEditorDraft = draft; },
         renderRouters: () => sandbox.renderRouters(),
         applyBroadcast: (data) => sandbox.applyBroadcastRoutersUndos(data),

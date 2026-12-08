@@ -449,7 +449,14 @@ con un `ClientError` legible y, si la revisión de routing cambió desde la expo
 (`baseRevision`), responde `412` en vez de pisar el estado local. La importación
 reemplaza la configuración entera en un solo paso y queda revertible con un único
 **Deshacer**. El canvas añade los botones **Exportar** y **Importar** (con modal de
-confirmación) junto a **Deshacer**.
+confirmación) junto a **Deshacer**. Antes de confirmar, el modal de importación
+pinta un **preview diff** (issue #747): por cada router indica si se **creará**
+(`＋`), se **actualizará** (`～`, con el detalle de campos y pins que cambian:
+nombre, descripción, modo, prioridad y por ruta los pines/effort/guidance) o se
+**conserva** sin cambios (`·`) — el servidor nunca borra routers ausentes del
+perfil, así que el preview jamás promete borrados. Nada se escribe hasta pulsar
+**Importar y reemplazar**; el render usa solo DOM seguro (`textContent`, nunca
+`innerHTML`).
 
 Export/import por router individual (`GET /routers/export-router`, `POST
 /routers/import-router`, issue #736): `GET /routers/export-router?name=<router>`
@@ -462,7 +469,9 @@ claves del documento y de las rutas → pines contra el catálogo vivo), respond
 con un `ClientError` curado ante cualquier dato malformado y escribe el router vía
 `saveRouter`: honra `baseRevision` con `412` en conflicto y queda revertible por la
 pila de **Deshacer** de routers. El canvas añade un botón **Exportar** por tarjeta de
-router y reconoce este formato al importar.
+router y reconoce este formato al importar. Su modal de confirmación también
+ensena el preview diff de #747 (crear/actualizar/conservar con el detalle de
+campos que cambian) antes de escribir nada.
 
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
@@ -517,7 +526,14 @@ as `POST /save`), rejects malformed data with a readable `ClientError` and, when
 routing revision changed since the export (`baseRevision`), replies `412` instead of
 overwriting local state. Import replaces the whole configuration in a single step and
 is revertible with one **Undo**. The canvas adds **Export** and **Import** buttons
-(with a confirmation modal) next to **Undo**.
+(with a confirmation modal) next to **Undo**. Before confirming, the import modal
+renders a **preview diff** (issue #747): per router it shows whether it will be
+**created** (`＋`), **updated** (`～`, listing the fields and pins that change:
+name, description, switching mode, priority and, per route, pins/effort/guidance)
+or **kept** unchanged (`·`) — the server never deletes routers missing from the
+profile, so the preview never promises deletions. Nothing is written until
+**Import and replace** is clicked; the render uses safe DOM only (`textContent`,
+never `innerHTML`).
 
 EN: Per-router export/import (`GET /routers/export-router`, `POST
 /routers/import-router`, issue #736): `GET /routers/export-router?name=<router>`
@@ -530,7 +546,9 @@ document and route keys → model pins against the live catalog), replies `400` 
 a curated `ClientError` on anything malformed and writes the router via
 `saveRouter`: it honors `baseRevision` with `412` on conflict and is revertible
 through the usual routers **Undo** stack. The canvas adds an **Export** button on
-every router card and recognizes this format on import.
+every router card and recognizes this format on import. Its confirmation modal
+also shows the #747 preview diff (create/update/keep with the field-level changes)
+before anything is written.
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are
