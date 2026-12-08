@@ -10,9 +10,14 @@
 export class ClientError extends Error {
     /**
      * @param {string} message - safe-to-echo user-facing text (no paths or secrets).
+     * @param {string} [code] - issue #666: stable machine-readable code (closed set,
+     * kebab-case). The server ships `{ error, code }`; the canvas maps known codes to
+     * localized text (L(es, en)) so the raw message language never leaks into the UI.
+     * Unknown codes fall back to the raw text, so a version skew cannot blank errors.
      */
-    constructor(message) {
+    constructor(message, code) {
         super(message);
         this.name = "ClientError";
+        if (code) this.code = code;
     }
 }

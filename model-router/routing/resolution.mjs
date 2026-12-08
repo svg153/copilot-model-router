@@ -158,7 +158,7 @@ export function assertValidModelPins(routing, models) {
     const invalid = findInvalidModelPins(routing, models);
     if (!invalid.length) return;
     const details = invalid.map(({ where, id }) => `${where} → «${id}»`).join("; ");
-    throw new ClientError(`Pin(s) de modelo no confirmados por el catálogo actual: ${details}.`);
+    throw new ClientError(`Pin(s) de modelo no confirmados por el catálogo actual: ${details}.`, "pins-unconfirmed");
 }
 
 /**

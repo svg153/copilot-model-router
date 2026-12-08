@@ -73,7 +73,7 @@ function routerConflictError(current, routers) {
     // The conflict payload rides on the error as extra fields; declared here so
     // checkJs sees the widened shape without touching runtime behaviour.
     const error = /** @type {import("./routing-core.mjs").ClientError & { status?: number; routers?: unknown; revision?: string }} */ (
-        new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).")
+        new ClientError("Otra escritura guardó cambios en los routers antes que tú (entre procesos distintos la detección es solo de mejor esfuerzo).", "revision-conflict")
     );
     error.status = 412;
     error.routers = routers;
@@ -95,7 +95,7 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
     // 400, never a path (issue #162).
     const from = typeof originalName === "string" ? originalName.trim() : "";
     const isRename = Boolean(from) && from !== router.name;
-    if (isRename && !isSafeRouterName(from)) throw new ClientError("Nombre de router inválido.");
+    if (isRename && !isSafeRouterName(from)) throw new ClientError("Nombre de router inválido.", "invalid-router-name");
     const json = `${JSON.stringify(router, null, 2)}\n`;
     // Issue #167: from here the whole mutation — reconcile, revision check,
     // snapshot, write — is one step serialised against every other routers
@@ -136,7 +136,7 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
  */
 export async function deleteRouter(name, { baseRevision } = {}) {
     const slug = typeof name === "string" ? name.trim() : "";
-    if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.");
+    if (!isSafeRouterName(slug)) throw new ClientError("Nombre de router inválido.", "invalid-router-name");
     // Issue #167: same commit-point serialisation as saveRouter.
     return withRoutersLock(async () => {
         await reconcileRoutersUnlocked();
@@ -148,7 +148,7 @@ export async function deleteRouter(name, { baseRevision } = {}) {
         try {
             await unlink(join(ROUTERS_DIR, `${slug}.json`));
         } catch {
-            throw new ClientError(`No existe el router «${slug}».`);
+            throw new ClientError(`No existe el router «${slug}».`, "router-not-found");
         }
         return { revision: await routersRevision(), undos: await routersUndoDepth() };
     });
@@ -169,7 +169,7 @@ export async function undoRouters() {
     return withRoutersLock(async () => {
         await reconcileRoutersUnlocked();
         let levels = await readLevels();
-        if (!levels.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.");
+        if (!levels.length) throw new ClientError("No hay una versión anterior de los routers que deshacer.", "no-undo-snapshot");
         let changed = false;
         while (levels.length && !changed) {
             const level = levels[levels.length - 1];
@@ -180,7 +180,7 @@ export async function undoRouters() {
         await writeRootMarkerMirror(levels);
         if (!changed) {
             // Only dead snapshots were left: the directory already matched every level.
-            throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.");
+            throw new ClientError("No hay cambios que deshacer: los routers ya están en esa versión.", "undo-noop");
         }
         return { routers: await loadRouters(), revision: await routersRevision(), undos: levels.length };
     });
@@ -348,12 +348,12 @@ export async function undoRouting() {
     try {
         prevRaw = await readFile(ROUTING_BAK_FILE, "utf8");
     } catch {
-        throw new ClientError("No hay una versión anterior que deshacer.");
+        throw new ClientError("No hay una versión anterior que deshacer.", "no-undo-backup");
     }
     try {
         parseRouting(prevRaw);
     } catch {
-        throw new ClientError("La copia de seguridad está dañada; no se puede deshacer.");
+        throw new ClientError("La copia de seguridad está dañada; no se puede deshacer.", "undo-backup-corrupt");
     }
     let curRaw = null;
     try {
@@ -362,7 +362,7 @@ export async function undoRouting() {
         /* routing.json missing: undo just restores the backup */
     }
     if (curRaw === prevRaw)
-        throw new ClientError("No hay cambios que deshacer: el enrutado ya está en esa versión.");
+        throw new ClientError("No hay cambios que deshacer: el enrutado ya está en esa versión.", "undo-noop");
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
     await writeAtomic(ROUTING_FILE, prevRaw);
     // Issue #639: the swap-back of the replaced file into routing.json.bak goes

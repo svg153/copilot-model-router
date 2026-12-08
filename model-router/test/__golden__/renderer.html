@@ -3858,10 +3858,47 @@ async function post(path, body) {
     try {
       var payload = await response.json();
       if (payload && typeof payload.error === "string") { error.serverError = payload.error; error.payload = payload; }
+      // Issue #666: código de error estable del servidor; lo usa errorCodeDetail
+      // para traducir el mensaje en vez de mostrar el texto crudo del servidor.
+      if (payload && typeof payload.code === "string") { error.code = payload.code; }
     } catch (_) { /* sin cuerpo JSON: el status es toda la información */ }
     throw error;
   }
   return response.json();
+}
+
+/**
+ * Issue #666: mapa cerrado code→texto localizado del servidor. Se evalúa con
+ * L() en el momento del render (nunca en carga) para respetar el cambio de
+ * idioma. Un código desconocido devuelve "" y friendlyError cae al texto crudo
+ * del servidor, de modo que un descuadre de versiones nunca deja errores en
+ * blanco.
+ */
+function errorCodeDetail(code) {
+  switch (code) {
+    case "body-too-large": return L("El cuerpo de la petición supera el tamaño máximo permitido.", "The request body exceeds the maximum allowed size.");
+    case "invalid-json-body": return L("El cuerpo de la petición no es JSON válido.", "The request body is not valid JSON.");
+    case "request-timeout": return L("La solicitud tardó demasiado; inténtalo de nuevo.", "The request timed out; please try again.");
+    case "invalid-router-doc": return L("El router no pasó la validación; revisa su formato.", "The router failed validation; check its format.");
+    case "router-no-valid-routes": return L("El router no tiene rutas válidas que aplicar.", "The router has no valid routes to apply.");
+    case "revision-conflict": return L("Otra escritura guardó cambios antes que tú; recarga y reintenta.", "Another write saved changes before you; reload and retry.");
+    case "invalid-router-name": return L("Nombre de router inválido.", "Invalid router name.");
+    case "router-not-found": return L("Ese router no existe.", "That router does not exist.");
+    case "no-routers-to-apply": return L("No hay routers que aplicar.", "There are no routers to apply.");
+    case "pins-unconfirmed": return L("Hay pins de modelo no confirmados por el catálogo actual.", "Some model pins are not confirmed by the current catalog.");
+    case "routing-locked": return L("Otra escritura del enrutado está en curso; espera un momento.", "Another routing write is in progress; wait a moment.");
+    case "no-undo-snapshot": return L("No hay una versión anterior de los routers que deshacer.", "There is no earlier routers version to undo.");
+    case "undo-noop": return L("No hay cambios que deshacer.", "There are no changes to undo.");
+    case "no-undo-backup": return L("No hay una versión anterior que deshacer.", "There is no earlier version to undo.");
+    case "undo-backup-corrupt": return L("La copia de seguridad está dañada; no se puede deshacer.", "The backup copy is corrupted; cannot undo.");
+    case "undo-snapshot-corrupt": return L("La instantánea de deshacer está dañada y no se puede restaurar.", "The undo snapshot is corrupted and cannot be restored.");
+    case "invalid-profile": return L("El perfil importado no es válido.", "The imported profile is invalid.");
+    case "profile-bad-format": return L("El perfil no tiene el formato esperado.", "The profile does not have the expected format.");
+    case "profile-bad-version": return L("La versión del perfil no es compatible.", "The profile version is not compatible.");
+    case "profile-missing-routing": return L("El perfil no incluye un objeto routing válido.", "The profile does not include a valid routing object.");
+    case "profile-missing-routers": return L("El perfil debe incluir un array routers.", "The profile must include a routers array.");
+    default: return "";
+  }
 }
 
 /**
@@ -3893,8 +3930,14 @@ function friendlyError(error) {
              "Retry shortly; if it persists, press «Refresh» to reload the data.");
   }
   if (status) {
+    // Issue #666: un código conocido aporta su texto localizado; uno desconocido
+    // (o ausente) cae al detalle crudo del servidor como antes.
+    var codeText = errorCodeDetail(error && error.code);
+    var body = codeText
+      ? codeText + " "
+      : detail ? L("Detalle: ", "Details: ") + detail + ". " : "";
     return L("El servidor rechazó la petición (HTTP " + status + "). ", "The server rejected the request (HTTP " + status + "). ") +
-           (detail ? L("Detalle: ", "Details: ") + detail + ". " : "") +
+           body +
            L("Revisa lo cambiado e inténtalo de nuevo.", "Review the changes and try again.");
   }
   return L("Error inesperado: ", "Unexpected error: ") + (message || L("desconocido", "unknown"));

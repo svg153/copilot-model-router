@@ -1,0 +1,205 @@
+// Issue #666: end-to-end error i18n. The server ships `{ error, code }` on
+// every curated ClientError (and on the request-timeout reply); the canvas maps
+// the stable code to localized text via errorCodeDetail + friendlyError, with
+// the raw server text as fallback so a version skew can never blank errors out.
+//
+// Two layers are covered:
+//  1. server/routes.mjs emits the code next to the message (real dispatcher,
+//     mocked req/res, throwaway COPILOT_HOME — same harness as #305).
+//  2. renderer/client-actions.mjs translates known codes in both languages and
+//     falls back for unknown ones (real shipped source, test-only evaluation —
+//     the `new Function()` pattern is prohibited in production, see #497).
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+import { removeTempDir } from "./suite-helpers.mjs";
+
+// --- server layer ------------------------------------------------------------
+
+const home = await mkdtemp(join(tmpdir(), "model-router-666-"));
+process.env.COPILOT_HOME = home;
+const artifacts = join(home, "extensions", "model-router", "artifacts");
+await mkdir(artifacts, { recursive: true });
+await writeFile(
+    join(artifacts, "routing.json"),
+    JSON.stringify({ version: 1, roles: { plan: { model: "custom/plan", effort: "high" } }, subagents: { agents: {} } })
+);
+
+const { createRequestHandler } = await import("../server/routes.mjs");
+
+const stubCatalog = { providers: [{ id: "custom", models: [{ id: "custom/plan" }] }] };
+const stubBenchmarks = { rows: [], meta: {}, source: "none" };
+
+class MockRes extends EventEmitter {
+    constructor() {
+        super();
+        this.statusCode = 0;
+        this.headers = {};
+        this.chunks = [];
+        this.headersSent = false;
+        this.writableEnded = false;
+    }
+    writeHead(status, headers = {}) {
+        this.statusCode = status;
+        Object.assign(this.headers, headers);
+        this.headersSent = true;
+        return this;
+    }
+    write(chunk) { this.chunks.push(String(chunk)); return true; }
+    end(chunk) { if (chunk != null) this.chunks.push(chunk.toString("utf8")); this.writableEnded = true; this.emit("finish"); return this; }
+    get body() { return this.chunks.join(""); }
+    get json() { try { return JSON.parse(this.body); } catch { return null; } }
+}
+
+class MockReq extends EventEmitter {
+    constructor({ method = "GET", url = "/", headers = {}, body = null } = {}) {
+        super();
+        this.method = method;
+        this.url = url;
+        this.headers = headers;
+        this.destroyed = false;
+        if (body != null) setImmediate(() => { this.emit("data", Buffer.from(body)); this.emit("end"); });
+    }
+    setTimeout() { return this; }
+    destroy() { this.destroyed = true; }
+}
+
+let logged;
+before(() => { logged = []; });
+after(async () => { await removeTempDir(home); });
+
+function baseCtx() {
+    const entry = { clients: new Set(), heartbeats: new Map(), token: "testtoken", boundPort: 0 };
+    return {
+        entry,
+        fetchCatalog: async () => stubCatalog,
+        fetchBenchmarks: async () => stubBenchmarks,
+        reportUnexpected: (error) => logged.push(error),
+        notifyAfterPersist: async () => ({ applied: true, warning: "", warningCode: "" }),
+        withDegraded: (diag) => ({ ...(diag ?? {}), degraded: [] }),
+        broadcastRoutersDepth: async () => {},
+        requestTimeoutMs: 0,
+        sseMaxConnections: 4,
+        sseHeartbeatMs: 20_000,
+        sseRetryMs: 3_000,
+        vendorDir: artifacts,
+    };
+}
+
+async function invoke(ctx, reqOpts) {
+    const req = new MockReq(reqOpts);
+    const res = new MockRes();
+    await createRequestHandler(ctx)(req, res);
+    return res;
+}
+
+const post = (url, body) => ({ method: "POST", url, headers: { "x-router-token": "testtoken" }, body: JSON.stringify(body) });
+
+test("malformed JSON body answers 400 with error and the invalid-json-body code", async () => {
+    const res = await invoke(baseCtx(), { method: "POST", url: "/routing", headers: { "x-router-token": "testtoken" }, body: "{not json" });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.error, "request body is not valid JSON");
+    assert.equal(res.json.code, "invalid-json-body");
+    assert.equal(res.headers["Cache-Control"], "no-store");
+});
+
+test("routers undo with no history answers 400 carrying the no-undo-snapshot code", async () => {
+    const res = await invoke(baseCtx(), post("/routers/undo", {}));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json.code, "no-undo-snapshot");
+    assert.match(res.json.error, /deshacer/i);
+});
+
+// --- renderer layer ----------------------------------------------------------
+
+const { CLIENT_ACTIONS } = await import("../renderer/routing-view.mjs");
+
+// Same extractor shape as degraded-warning-i18n.test.mjs: grab a function body
+// up to its column-0 closing brace so the test runs the real shipped code.
+function topLevelFunction(source, header) {
+    const start = source.indexOf(header);
+    assert.notEqual(start, -1, `${header} no está en client-actions`);
+    const end = source.indexOf("\n}", start);
+    assert.notEqual(end, -1, `${header} no cierra al inicio de línea`);
+    return source.slice(start, end + 2);
+}
+
+const errorCodeDetail = topLevelFunction(CLIENT_ACTIONS, "function errorCodeDetail(code) {");
+const friendlyError = topLevelFunction(CLIENT_ACTIONS, "function friendlyError(error) {");
+
+/** ⛔ PATRÓN PROHIBIDO EN PRODUCCIÓN (#497): `new Function()` aquí SOLO evalúa
+ * el código shipped con un UI_LANG fijo para verificar code→texto localizado. */
+function renderError(lang, error) {
+    const factory = new Function(
+        "UI_LANG",
+        "error",
+        `function L(es, en) { return UI_LANG === "en" ? en : es; }
+         ${errorCodeDetail}
+         ${friendlyError}
+         return friendlyError(error);`
+    );
+    return factory(lang, error);
+}
+
+test("a known code renders localized text in Spanish", () => {
+    const out = renderError("es", { status: 400, code: "router-not-found", serverError: "No existe el router «x»." });
+    assert.ok(out.includes("Ese router no existe."), out);
+    assert.ok(!out.includes("Detalle:"), "el texto crudo no debe anteponerse cuando hay código conocido");
+});
+
+test("a known code renders localized text in English (the point of #666)", () => {
+    const out = renderError("en", { status: 400, code: "router-not-found", serverError: "No existe el router «x»." });
+    assert.ok(out.includes("That router does not exist."), out);
+    assert.ok(!out.includes("No existe el router"), "la UI EN no debe filtrar el texto ES del servidor");
+});
+
+test("an unknown code falls back to the raw server text, never blanks it", () => {
+    const out = renderError("en", { status: 400, code: "someFutureCode", serverError: "texto crudo del servidor" });
+    assert.ok(out.includes("texto crudo del servidor"), out);
+    assert.ok(out.includes("Details:"), out);
+});
+
+test("a status error without code keeps the previous raw-detail behaviour", () => {
+    const out = renderError("es", { status: 400, serverError: "mensaje viejo" });
+    assert.ok(out.includes("mensaje viejo"), out);
+});
+
+// --- closed-set contract between server codes and renderer map ---------------
+
+// Every code the server can emit must exist in the renderer map (both ways):
+// a new server code without a translation silently degrades to raw text, and
+// an orphan map entry hides a server code that was never wired up.
+const SERVER_CODES = [
+    "invalid-router-doc",
+    "revision-conflict",
+    "invalid-router-name",
+    "router-not-found",
+    "no-undo-snapshot",
+    "undo-noop",
+    "no-undo-backup",
+    "undo-backup-corrupt",
+    "router-no-valid-routes",
+    "pins-unconfirmed",
+    "routing-locked",
+    "undo-snapshot-corrupt",
+    "body-too-large",
+    "invalid-json-body",
+    "invalid-profile",
+    "profile-bad-format",
+    "profile-bad-version",
+    "profile-missing-routing",
+    "profile-missing-routers",
+    "request-timeout",
+    "no-routers-to-apply",
+];
+
+const mapCodes = [...errorCodeDetail.matchAll(/case "([a-z0-9-]+)":/g)].map((m) => m[1]);
+for (const code of SERVER_CODES) {
+    assert.ok(mapCodes.includes(code), `el código del servidor «${code}» no está en el mapa errorCodeDetail`);
+}
+for (const code of mapCodes) {
+    assert.ok(SERVER_CODES.includes(code), `«${code}» está en el mapa pero el servidor nunca lo emite`);
+}

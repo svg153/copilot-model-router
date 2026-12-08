@@ -82,19 +82,19 @@ export async function exportRoutingProfile() {
 export async function importRoutingProfile(profile, { baseRevision } = {}) {
     // --- Schema validation (before any write) ---
     if (!profile || typeof profile !== "object" || Array.isArray(profile)) {
-        throw new ClientError("El perfil importado debe ser un objeto JSON con los campos format, version, routing y routers.");
+        throw new ClientError("El perfil importado debe ser un objeto JSON con los campos format, version, routing y routers.", "invalid-profile");
     }
     if (profile.format !== PROFILE_FORMAT) {
-        throw new ClientError(`Formato de perfil no reconocido: se espera "${PROFILE_FORMAT}".`);
+        throw new ClientError(`Formato de perfil no reconocido: se espera "${PROFILE_FORMAT}".`, "profile-bad-format");
     }
     if (profile.version !== PROFILE_VERSION) {
-        throw new ClientError(`Versión de perfil no compatible: se espera version ${PROFILE_VERSION}, got ${profile.version}.`);
+        throw new ClientError(`Versión de perfil no compatible: se espera version ${PROFILE_VERSION}, got ${profile.version}.`, "profile-bad-version");
     }
     if (!profile.routing || typeof profile.routing !== "object" || Array.isArray(profile.routing)) {
-        throw new ClientError("El perfil no incluye un objeto routing válido.");
+        throw new ClientError("El perfil no incluye un objeto routing válido.", "profile-missing-routing");
     }
     if (!Array.isArray(profile.routers)) {
-        throw new ClientError("El perfil debe incluir un array routers (aunque esté vacío).");
+        throw new ClientError("El perfil debe incluir un array routers (aunque esté vacío).", "profile-missing-routers");
     }
 
     // --- Pin validation against live catalog ---
@@ -114,7 +114,7 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
                 // cast declares the widened shape for checkJs (same pattern as
                 // the routers 412 in routing-persistence.mjs).
                 const error = /** @type {import("../routing-core.mjs").ClientError & { status?: number; revision?: string; routing?: object }} */ (
-                    new ClientError("Otra escritura guardó cambios en el enrutado antes que tú; recarga y reintenta.")
+                    new ClientError("Otra escritura guardó cambios en el enrutado antes que tú; recarga y reintenta.", "revision-conflict")
                 );
                 error.status = 412;
                 error.revision = current;

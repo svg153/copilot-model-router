@@ -125,7 +125,7 @@ async function acquire(lockFile, { timeoutMs, pollMs, staleMs }) {
                 continue;
             }
             if (Date.now() >= deadline) {
-                throw new ClientError("Otra escritura de routing.json está en curso; espera un momento y vuelve a intentarlo.");
+                throw new ClientError("Otra escritura de routing.json está en curso; espera un momento y vuelve a intentarlo.", "routing-locked");
             }
             await sleep(pollMs);
         }

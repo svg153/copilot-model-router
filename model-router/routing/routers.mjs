@@ -76,7 +76,7 @@ const ROLE_ROUTE_HINTS = {
  */
 export function applyRouterPatch(router, catalog = []) {
     if (!router || typeof router !== "object" || !Array.isArray(router.routes) || !router.routes.length) {
-        throw new ClientError("El router no tiene rutas válidas que aplicar.");
+        throw new ClientError("El router no tiene rutas válidas que aplicar.", "router-no-valid-routes");
     }
     const models = modelsFromCatalog(catalog);
     /** @type {Record<string, import("./types.mjs").RolePin>} */

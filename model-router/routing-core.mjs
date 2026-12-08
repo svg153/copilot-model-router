@@ -42,56 +42,59 @@ export { ROUTER_NAME_RE, ROUTER_NAME_RESERVED_RE, isSafeRouterName, parseRouting
  */
 export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {}) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
-        throw new ClientError("El router debe ser un objeto JSON.");
+        throw new ClientError("El router debe ser un objeto JSON.", "invalid-router-doc");
     }
     if (doc.version !== undefined && doc.version !== 1) {
-        throw new ClientError("El router debe tener version: 1.");
+        throw new ClientError("El router debe tener version: 1.", "invalid-router-doc");
     }
     const name = typeof doc.name === "string" ? doc.name.trim() : "";
     // isSafeRouterName, not the bare regex: the name becomes a filename
     // (issue #162 — lowercase Windows device names pass the regex).
     if (!isSafeRouterName(name)) {
         throw new ClientError(
-            "Nombre de router inválido: 1-64 caracteres en minúsculas (letras, dígitos y guiones), empezando por letra o dígito."
+            "Nombre de router inválido: 1-64 caracteres en minúsculas (letras, dígitos y guiones), empezando por letra o dígito.",
+                        "invalid-router-name"
         );
     }
     const switching = doc.switching === undefined ? "manual" : doc.switching;
     if (switching !== "auto" && switching !== "manual") {
-        throw new ClientError(`El router «${name}»: switching debe ser "auto" o "manual".`);
+        throw new ClientError(`El router «${name}»: switching debe ser "auto" o "manual".`, "invalid-router-doc");
     }
     if (!Array.isArray(doc.routes) || !doc.routes.length) {
-        throw new ClientError(`El router «${name}» necesita al menos una ruta.`);
+        throw new ClientError(`El router «${name}» necesita al menos una ruta.`, "invalid-router-doc");
     }
     const list = Array.isArray(models) ? models : [];
     const seen = new Set();
     const routes = doc.routes.map((route, index) => {
         if (!route || typeof route !== "object" || Array.isArray(route)) {
-            throw new ClientError(`El router «${name}»: la ruta #${index + 1} debe ser un objeto.`);
+            throw new ClientError(`El router «${name}»: la ruta #${index + 1} debe ser un objeto.`, "invalid-router-doc");
         }
         const routeName = typeof route.name === "string" ? route.name.trim() : "";
         if (!ROUTER_NAME_RE.test(routeName)) {
             throw new ClientError(
-                `El router «${name}»: nombre de ruta inválido en la ruta #${index + 1}; usa el mismo formato que el nombre del router.`
+                `El router «${name}»: nombre de ruta inválido en la ruta #${index + 1};                 usa el mismo formato que el nombre del router.`,
+                                "invalid-router-doc"
             );
         }
         if (seen.has(routeName)) {
-            throw new ClientError(`El router «${name}»: nombre de ruta duplicado «${routeName}».`);
+            throw new ClientError(`El router «${name}»: nombre de ruta duplicado «${routeName}».`, "invalid-router-doc");
         }
         seen.add(routeName);
         if (!Array.isArray(route.models) || !route.models.length) {
-            throw new ClientError(`El router «${name}»: la ruta «${routeName}» necesita al menos un modelo.`);
+            throw new ClientError(`El router «${name}»: la ruta «${routeName}» necesita al menos un modelo.`, "invalid-router-doc");
         }
         const modelIds = [];
         for (const raw of route.models) {
             if (typeof raw !== "string" || !raw.trim()) {
-                throw new ClientError(`El router «${name}»: la ruta «${routeName}» tiene un modelo vacío o no textual.`);
+                throw new ClientError(`El router «${name}»: la ruta «${routeName}» tiene un modelo vacío o no textual.`, "invalid-router-doc");
             }
             const id = raw.trim();
             const resolved = resolveOrNull(id, list);
             if (resolved === null) {
                 if (strictModels && list.length) {
                     throw new ClientError(
-                        `El router «${name}»: el modelo «${id}» de la ruta «${routeName}» no se resuelve contra el catálogo actual.`
+                        `El router «${name}»: el modelo «${id}» de la ruta «${routeName}»                         no se resuelve contra el catálogo actual.`,
+                                                "pins-unconfirmed"
                     );
                 }
                 modelIds.push(id);
@@ -102,13 +105,15 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
         const effort = route.effort === undefined || route.effort === null ? undefined : route.effort;
         if (effort !== undefined && !EFFORT_LEVELS.includes(effort)) {
             throw new ClientError(
-                `El router «${name}»: effort inválido «${effort}» en la ruta «${routeName}»; usa ${EFFORT_LEVELS.join(", ")}.`
+                `El router «${name}»: effort inválido «${effort}» en la ruta «${routeName}»;                 usa ${EFFORT_LEVELS.join(", ")}.`,
+                                "invalid-router-doc"
             );
         }
         const enforcement = route.enforcement === undefined ? "preferred" : route.enforcement;
         if (!MODEL_POLICIES.includes(enforcement)) {
             throw new ClientError(
-                `El router «${name}»: enforcement debe ser "preferred" o "required" en la ruta «${routeName}».`
+                `El router «${name}»:                 enforcement debe ser "preferred" o "required" en la ruta «${routeName}».`,
+                                "invalid-router-doc"
             );
         }
         const out = { name: routeName, models: modelIds };

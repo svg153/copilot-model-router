@@ -62,7 +62,7 @@ export function readBody(req) {
         req.on("data", (chunk) => {
             size += chunk.length;
             if (size > MAX_BODY_BYTES) {
-                reject(new ClientError("request body too large"));
+                reject(new ClientError("request body too large", "body-too-large"));
                 req.destroy();
                 return;
             }
@@ -77,7 +77,7 @@ export function readBody(req) {
             try {
                 resolve(JSON.parse(raw));
             } catch {
-                reject(new ClientError("request body is not valid JSON"));
+                reject(new ClientError("request body is not valid JSON", "invalid-json-body"));
             }
         });
         req.on("error", reject);

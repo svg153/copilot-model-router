@@ -100,7 +100,7 @@ export function createRequestHandler(ctx) {
             scheduleTimeoutFn(req, requestTimeoutMs, () => {
                 req[REQUEST_TIMED_OUT] = true;
                 if (!res.headersSent) {
-                    sendJson(res, 408, { error: REQUEST_TIMEOUT_ERROR });
+                    sendJson(res, 408, { error: REQUEST_TIMEOUT_ERROR, code: "request-timeout" });
                 }
                 req.destroy();
             });
@@ -183,7 +183,13 @@ export function createRequestHandler(ctx) {
                     const wanted = typeof body?.name === "string" ? body.name.trim() : "";
                     const router = wanted ? all.find((r) => r.name === wanted) : all[0];
                     if (!router) {
-                        sendJson(res, 400, { error: wanted ? `No existe el router «${wanted}».` : "No hay routers que aplicar." });
+                        sendJson(
+                            res,
+                            400,
+                            wanted
+                                ? { error: `No existe el router «${wanted}».`, code: "router-not-found" }
+                                : { error: "No hay routers que aplicar.", code: "no-routers-to-apply" },
+                        );
                         return;
                     }
                     const catalog = applyProviderKillSwitch(await fetchCatalog({ refresh: true }));
@@ -234,8 +240,9 @@ export function createRequestHandler(ctx) {
                     return;
                 }
                 // Issue #108: only curated ClientError messages reach the client.
+                                        // Issue #666: ship the stable code too so the canvas can localize.
                 if (error instanceof ClientError) {
-                    sendJson(res, 400, { error: error.message });
+                                            sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
                     return;
                 }
                 reportUnexpected(error);
@@ -323,8 +330,9 @@ export function createRequestHandler(ctx) {
                 sendJson(res, 200, payload);
             } catch (error) {
                 // Issue #108: only curated ClientError messages reach the client.
+                                // Issue #666: ship the stable code too so the canvas can localize.
                 if (error instanceof ClientError) {
-                    sendJson(res, 400, { error: error.message });
+                                    sendJson(res, 400, error.code ? { error: error.message, code: error.code } : { error: error.message });
                     return;
                 }
                 reportUnexpected(error);

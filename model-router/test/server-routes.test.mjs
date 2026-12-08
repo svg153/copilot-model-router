@@ -148,6 +148,8 @@ test("malformed JSON body is a curated 400 (ClientError contract)", async () => 
     const res = await invoke(baseCtx().ctx, { method: "POST", url: "/routing", headers: { "x-router-token": "testtoken" }, body: "{not json" });
     assert.equal(res.statusCode, 400);
     assert.equal(res.json.error, "request body is not valid JSON");
+    // Issue #666: the stable code rides along so the canvas can localize it.
+    assert.equal(res.json.code, "invalid-json-body");
 });
 
 test("stale baseRevision triggers optimistic-concurrency 412 with the current state", async () => {

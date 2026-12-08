@@ -184,7 +184,12 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 
 Error contract (issues #108/#116/#120): only curated `ClientError` messages reach
 the canvas (validation → 400, revision conflict → 412 with `conflict: true` and
-the current state). An unexpected failure replies with a generic 500 and the
+the current state). Since issue #666 curated 400 replies also carry a stable
+machine-readable `code` (kebab-case closed set, e.g. `invalid-router-doc`,
+`revision-conflict`) next to `error`; the canvas maps known codes to localized
+text (`errorCodeDetail` in `renderer/client-actions.mjs`) and unknown codes fall
+back to the raw message, so a version skew can never blank errors out. An
+unexpected failure replies with a generic 500 and the
 detail goes only to the machine-local extension log. Once `routing.json` is
 already written, a failure in a *post-persist* step (subagent-settings push or
 SSE broadcast) degrades to a **200 carrying the fresh revision** plus a `warning`
@@ -192,7 +197,13 @@ and a stable `warningCode`, recorded in the diagnostics.
 
 Contrato de errores (issues #108/#116/#120): al canvas solo llegan los mensajes
 `ClientError` curados (validación → 400, conflicto de revisión → 412 con
-`conflict: true` y el estado actual). Un fallo inesperado responde un 500 genérico
+`conflict: true` y el estado actual). Desde el issue #666 las respuestas 400
+curadas llevan además un `code` estable legible por máquina (conjunto cerrado en
+kebab-case, p. ej. `invalid-router-doc`, `revision-conflict`) junto a `error`; el
+canvas traduce los códigos conocidos a texto localizado (`errorCodeDetail` en
+`renderer/client-actions.mjs`) y los desconocidos caen al mensaje crudo, de modo
+que un descuadre de versiones nunca deja errores en blanco. Un fallo inesperado
+responde un 500 genérico
 y el detalle va solo al log local de la extensión. Una vez `routing.json` ya está
 escrito, un fallo en un paso *post-persistencia* (empuje de ajustes de subagente o
 difusión SSE) degrada a un **200 con la revisión nueva** más un `warning` y un

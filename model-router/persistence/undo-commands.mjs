@@ -103,10 +103,10 @@ function validateSnapshotContent(files) {
         try {
             doc = JSON.parse(content.replace(/^\uFEFF/, ""));
         } catch {
-            throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+            throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE, "undo-snapshot-corrupt");
         }
         if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
-            throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+                        throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE, "undo-snapshot-corrupt");
         }
     }
 }
@@ -132,7 +132,7 @@ async function readValidatedSnapshot(dir) {
         /* sin .meta legible: la completitud no es verificable */
     }
     if (revision !== null && fingerprintFiles(files) !== revision) {
-        throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE);
+        throw new ClientError(CORRUPT_SNAPSHOT_MESSAGE, "undo-snapshot-corrupt");
     }
     return { files, verified: revision !== null };
 }
