@@ -164,6 +164,11 @@ function sseHideStaleBanner() {
       // El servidor emite { routing, revision }; se acepta tambien el routing
       // crudo para no romper con versiones anteriores del evento.
       var next = data && data.routing ? data.routing : data;
+      // Issue #711: fallback defensivo — solo un objeto plano no-nulo es un
+      // estado valido; cualquier otra forma (string, array, null, JSON raro)
+      // se descarta sin pisar el estado, savedRouting ni la revision. El
+      // contrato versionado vive en renderer/message-contract.mjs.
+      if (!next || typeof next !== "object" || Array.isArray(next)) return;
       state = next;
       savedRouting = cloneConfig(next);
       if (data && typeof data.revision === "string") routingRevision = data.revision;
@@ -190,6 +195,9 @@ function sseHideStaleBanner() {
       if (field === "event") type = value;
       else if (field === "data") dataLines.push(value);
     }
+    // Issue #711: todo tipo de evento fuera del contrato (renderer/
+    // message-contract.mjs) se descarta en silencio: el canvas sigue vivo con
+    // el ultimo estado conocido ante mensajes desconocidos o malformados.
     if (type !== "routing" || dataLines.length === 0) return;
     var payload;
     try {
