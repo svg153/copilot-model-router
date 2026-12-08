@@ -6,6 +6,32 @@ Histórico de las versiones anteriores a las que recoge [CHANGELOG.md](CHANGELOG
 Releases older than the ones listed in [CHANGELOG.md](CHANGELOG.md). `release.yml`
 moves the sections that drop out of that file here, unchanged.
 
+## [1.0.181] - 2026-12-08
+
+- fix(server): serialize /routers/apply under the cross-process lock ([#648](https://github.com/svg153/copilot-model-router/pull/648))
+- test: make fs-error injection suites deterministic on Windows (#634) ([#649](https://github.com/svg153/copilot-model-router/pull/649))
+- fix(persistence): atomic router undo snapshot + integrity-checked restore ([#651](https://github.com/svg153/copilot-model-router/pull/651))
+- perf(server): coalescer peticiones concurrentes de catálogo (single-flight) ([#650](https://github.com/svg153/copilot-model-router/pull/650))
+- fix(persistence): swap-back de .bak en undoRouting con writeAtomic (#639) ([#652](https://github.com/svg153/copilot-model-router/pull/652))
+- feat(renderer): sincronizar tema del panel con color tokens de VS Code ([#653](https://github.com/svg153/copilot-model-router/pull/653))
+- feat(server): per-provider kill-switch to degrade gracefully (#643) ([#654](https://github.com/svg153/copilot-model-router/pull/654))
+- feat(server): routing profile export/import with secret sanitization ([#655](https://github.com/svg153/copilot-model-router/pull/655))
+- fix(ci): correct release.yml step indent (releases pipeline) (#656) ([#657](https://github.com/svg153/copilot-model-router/pull/657))
+- ci: gate de validación estricta de workflows YAML ([#672](https://github.com/svg153/copilot-model-router/pull/672))
+- docs: sincronizar README/docs round 22 ([#673](https://github.com/svg153/copilot-model-router/pull/673))
+- fix(persistence): cache de enrichment con writeAtomic ([#670](https://github.com/svg153/copilot-model-router/pull/670))
+- fix(persistence): RENAME_MARKER con writeAtomic ([#671](https://github.com/svg153/copilot-model-router/pull/671))
+- fix(persistence): atomic profile import between routing and routers (#663) ([#675](https://github.com/svg153/copilot-model-router/pull/675))
+- security(server): sanitize and schema-check workflow prompts (#665) ([#676](https://github.com/svg153/copilot-model-router/pull/676))
+- feat(renderer): end-to-end error i18n via stable server codes ([#678](https://github.com/svg153/copilot-model-router/pull/678))
+- a11y(renderer): tab bar role=tablist/tab and keyboard navigation ([#677](https://github.com/svg153/copilot-model-router/pull/677))
+- feat(renderer): estimated cost per model and router in the Bench tab ([#680](https://github.com/svg153/copilot-model-router/pull/680))
+- fix(server): single-flight key includes refresh flag (#662) ([#674](https://github.com/svg153/copilot-model-router/pull/674))
+- fix(server): align pin validation with unfiltered catalog under kill-switch ([#681](https://github.com/svg153/copilot-model-router/pull/681))
+- test(e2e): dedicated error-path suite (412, undo, catalog outage, apply under lock) ([#679](https://github.com/svg153/copilot-model-router/pull/679))
+
+
+
 ## [1.0.180] - 2026-12-07
 
 - docs: clarify historical 88/84/82 floors in testing-ci.md ([#644](https://github.com/svg153/copilot-model-router/pull/644))
