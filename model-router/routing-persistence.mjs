@@ -25,7 +25,7 @@
 //   persistence/rename-journal.mjs write-ahead rename journal + journaled commit (#180)
 //   persistence/recovery.mjs       startup/mutation reconcile (#178)
 
-import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, unlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -121,8 +121,8 @@ export async function saveRouter(doc, { baseRevision, originalName } = {}) {
             // When the snapshot was skipped the marker still belongs to the top level.
             const payload = JSON.stringify({ from, to: router.name });
             await mkdir(ROUTERS_BAK_DIR, { recursive: true });
-            if (snapshotDir) await writeFile(join(snapshotDir, RENAME_MARKER), payload, "utf8");
-            await writeFile(join(ROUTERS_BAK_DIR, RENAME_MARKER), payload, "utf8");
+            if (snapshotDir) await writeAtomic(join(snapshotDir, RENAME_MARKER), payload);
+            await writeAtomic(join(ROUTERS_BAK_DIR, RENAME_MARKER), payload);
         } else {
             await writeAtomic(join(ROUTERS_DIR, `${router.name}.json`), json);
         }
