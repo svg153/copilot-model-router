@@ -72,6 +72,32 @@ options surface to `{ label, model, reasoningEffort }` plus the result shapes
 `{ ok, reason }` / `{ ok, router, route, model, effort, reason }` for
 router-decide).
 
+### 6. Prompt sanitization / Sanitización de prompts (issue #665)
+
+Everything untrusted that `workflow.mjs` interpolates into a stage prompt — the
+caller's `task`, the supplied `targets`, and the orchestration model's own
+output — passes through `sanitizePromptValue` before it reaches a prompt. The
+sanitizer drops C0 control characters, escapes the fence characters (`<`, `>`)
+and `---` runs with a zero-width space so a payload cannot close an untrusted
+block or fake a section boundary, and caps length per field (`SANITIZE_LIMITS`;
+oversized values end with `...[truncated]`). Task and worker-output payloads are
+additionally wrapped in `<<<Label ... Label>>>` untrusted-data blocks.
+
+La salida del Orchestrate se valida con `parseOrchestration` (el patrón de
+`parseRouteDecision`): se tolera prosa o cercas de código alrededor del JSON y
+luego se comprueba el schema estrictamente — `summary` string no vacío, `targets`
+array de strings con tope de cantidad (`MAX_ORCHESTRATION_TARGETS`) y de longitud
+por elemento. Cualquier salida inválida aborta antes de la fase Plan, de modo que
+una tarea maliciosa no puede inducir descomposiciones o unidades destructivas.
+Targets son unidades de trabajo de texto libre (no ids de agentes), así que el
+límite equivalente a una allowlist es la validación estructural más los techos de
+cantidad y longitud.
+
+Los tests de esta superficie viven en
+[`../model-router/test/workflow.test.mjs`](../model-router/test/workflow.test.mjs)
+(bloque "Issue #665"): inyección de delimitadores, tipos incorrectos,
+desbordamiento de longitud y falsificación de boundaries en Verify.
+
 ## Update process / Proceso de actualización
 
 When the Copilot runtime changes an SDK API:
