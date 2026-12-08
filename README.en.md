@@ -12,7 +12,7 @@ Read this in other languages: [ES](README.md) | [EN](README.en.md)
 | --- | --- |
 | **Model Router** canvas | Configure the model and reasoning effort for Orchestrate, Plan, Execute, and Verify, and pin a model and enforcement policy for each subagent. |
 | Model catalog | Read live from the session, so it reflects your actual plan and providers. |
-| **Comparative** tab | Public benchmark ranking, quality/price chart, one recommendation per subagent type and **filters by vendor and by model**. |
+| **Comparative** tab | Public benchmark ranking, quality/price chart, one recommendation per subagent type, **filters by vendor and by model** and **estimated cost per model and router** (tokens × catalog price; «n/a» when the price is missing or incomplete). |
 | **3D** tab | Three-dimensional map of the 70 measured models (quality, price and speed) with a reference frame, grid and axis labels. It starts with only the models you can actually pick and has its own filters for estimates, models without price and vendor. It is only loaded when the tab is opened. |
 | `plan-then-execute` workflow | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
 | Subagent settings | Applied to the live session via `session.rpc.tools.updateSubagentSettings`. |

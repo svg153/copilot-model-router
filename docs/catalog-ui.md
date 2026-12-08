@@ -178,3 +178,33 @@ Los modelos **sin precio público** se dibujan **huecos** (solo aristas, semitra
 en un carril discontinuo aparte, rotulado *sin precio público*, fuera del eje X. Antes se
 apilaban en el extremo derecho y parecían los más caros del gráfico. La línea de estado
 indica cuántos son.
+
+## 5. Estimated cost per model and router / Coste estimado por modelo y router
+
+The **Comparativa** tab carries an estimated-cost section (issue #669, inspired by the
+OpenRouter spending view). You enter the input and output tokens of a session and the
+panel multiplies them by the catalog prices (rate per 1M tokens from
+`model-router/data/models-enriched.json`):
+
+- **Per model**: pick any catalog model and see the estimated input, output and total
+  cost for the entered tokens.
+- **Per router**: each saved router lists its unique models with their estimated cost
+  and a simple sum as the router total. Session-level totals are not available in the
+  panel, so the estimate degrades to per-router aggregation.
+- **Missing or incomplete prices** (no `cost.input`/`cost.output` in the snapshot)
+  show **«n/a»** instead of a partially wrong calculation — including the router total,
+  which stays «n/a» when any of its models lacks a complete price.
+
+La pestaña **Comparativa** lleva una sección de coste estimado (issue #669, inspirada en
+la vista de gasto de OpenRouter). Indica los tokens de entrada y salida de una sesión
+y el panel los multiplica por los precios del catálogo (tarifa por 1M de tokens de
+`model-router/data/models-enriched.json`):
+
+- **Por modelo**: elige cualquier modelo del catálogo y ve el coste estimado de entrada,
+  salida y total para los tokens indicados.
+- **Por router**: cada router guardado lista sus modelos únicos con su coste estimado y
+  una suma simple como total del router. Los totales por sesión no están disponibles en
+  el panel, así que el cálculo degrada a agregado por router.
+- **Precios ausentes o incompletos** (sin `cost.input`/`cost.output` en la
+  instantánea) muestran **«n/a»** en vez de un cálculo parcial incorrecto — el total del
+  router también se queda en «n/a» si algún modelo no publica precio completo.
