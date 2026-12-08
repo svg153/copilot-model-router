@@ -566,6 +566,15 @@ Its protections:
   60 s. Tune the budget with the `ROUTER_RATE_LIMIT_PER_MIN` env var (positive
   integer; invalid values fall back to the default). Memory-only, no new dependencies,
   and the token is never written to any log.
+- **Per-route rate limiter (issue #801)**: the token-free GET surface (`/`, `/routing`,
+  `/defaults`, `/routers`, `/routers/metrics`, `/catalog`, `/data` and the
+  exports/`/routers/apply-preview`) carries independent per-route budgets (120/min on
+  state reads, 60/min on catalog and data, 30/min on exports and preview), on the same
+  60 s sliding window. Exceeding one route's budget answers **429** with `Retry-After`,
+  `RateLimit-Limit` and `RateLimit-Remaining`; exhausting a route never throttles
+  another (buckets isolated per route and client). The SSE `/events` stream (own slot
+  cap), the cacheable `/vendor/*` assets and 404s stay ungated, and POSTs remain
+  under the #751 token/IP budget. Memory-only, no new dependencies.
 
 Test command note: run the suite with `npm test` (via `scripts/run-tests.mjs`, which injects `NODE_ENV=test`). Beyond
 the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0.1` port with
