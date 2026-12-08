@@ -200,6 +200,13 @@ Result: **279 models, 279 with vendor, 240 with price, 70 with benchmarks and 57
 
 ## Installation
 
+**Align your runtime with CI (#738).** CI runs the main jobs on Node 22 (matrix
+22/24 in `.github/workflows/test.yml`). Before touching code, run `nvm use` at
+the repo root to read `.nvmrc` and align your local version; on Windows use the
+equivalent (`fnm`, `volta` or `nvm-windows`). `engines.node` in `package.json`
+is advisory (`>=22`): it does not block Node 26, but aligning dev and CI avoids
+runtime drift like the one that masked the #734 bug.
+
 ### Option A — from the app (recommended)
 
 Ask the Copilot agent to install the extension from this folder of the repo:
