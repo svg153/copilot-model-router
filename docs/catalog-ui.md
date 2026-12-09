@@ -217,7 +217,7 @@ small windows). One width breakpoint keeps the tab panels usable below it:
 | Breakpoint | Effect |
 | --- | --- |
 | **≤ 720px** | **Routers**: each label/control row (the fixed `120px` grids) stacks into a single column, so labels sit above their controls. **Comparativa**: the recommendation cards collapse to one column and the full benchmarks table keeps a `640px` minimum width, so `.tablewrap` scrolls it horizontally instead of squashing columns. |
-| **≥ 720px (desktop)** | No change: the tab bars, cards and tables render exactly as before (pinned by the golden `styles.css`). |
+| **≥ 721px (desktop)** | No change: the tab bars, cards and tables render exactly as before (pinned by the golden `styles.css`). `max-width: 720px` is inclusive, so exactly 720px still uses the stacked layout. |
 
 The rules live in the `@media (max-width: 720px)` block at the end of
 `model-router/renderer/styles-constants.mjs` and are scoped to `#panel-routers`
@@ -232,7 +232,7 @@ usables los paneles por debajo de él:
 | Punto de ruptura | Efecto |
 | --- | --- |
 | **≤ 720px** | **Routers**: cada fila etiqueta/control (las rejillas fijas de `120px`) se apila en una sola columna, de modo que las etiquetas quedan encima de sus controles. **Comparativa**: las tarjetas de recomendación colapsan a una columna y la tabla completa de benchmarks mantiene un ancho mínimo de `640px`, así que `.tablewrap` la desplaza horizontalmente en lugar de aplastar columnas. |
-| **≥ 720px (escritorio)** | Sin cambios: las barras de pestañas, las tarjetas y las tablas se renderizan exactamente igual que antes (fijado por el golden `styles.css`). |
+| **≥ 721px (escritorio)** | Sin cambios: las barras de pestañas, las tarjetas y las tablas se renderizan exactamente igual que antes (fijado por el golden `styles.css`). `max-width: 720px` es inclusivo, así que en exactamente 720px sigue aplicándose el apilado. |
 
 Las reglas viven en el bloque `@media (max-width: 720px)` al final de
 `model-router/renderer/styles-constants.mjs` y están acotadas a `#panel-routers`
