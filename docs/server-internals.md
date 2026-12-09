@@ -241,36 +241,51 @@ upstream fetch is launched; the remaining N−1 callers receive the same result.
 The public contract is unchanged: same signature, same error behavior, same cache
 semantics.
 
-## 4. Volatile history and metrics (issue #821) / Historial y métricas volátiles (issue #821)
+## 4. History and metrics durability (issues #821 / #898) / Durabilidad del historial y las métricas (issues #821 / #898)
 
-`model-router/persistence/history.mjs` is **pure in-memory state**: the
-append-only routing-change log and the per-router/totals counters behind
-`GET /routers/metrics` live only in the server process. They are **never
-persisted to disk** — this is by design, not a gap. Consequences:
+Issue #898 changed the #821 design: the decision log is now **durable**, while
+the metrics counters stay volatile.
 
-- Restarting the server (reloading the extension, opening a new canvas window,
-  or any crash + relaunch) resets everything to zero: the next
-  `GET /routers/metrics` answers with `{ history: [], metrics }` — empty log,
-  zero counters, empty per-router map.
-- There is **no way to recover** previous history or counters after a restart;
-  the only durable record of a routing change is the `routers/` folder and the
-  undo stack it backs, both of which survive restarts.
-- The in-memory bounds still apply within a run: rotation drops entries past
-  `ROUTING_HISTORY_MAX` (50), and the LRU cap (`ROUTER_METRICS_MAX_ROUTERS`,
-  200) evicts stalest per-router buckets. Volatility and boundedness are
-  orthogonal: even without a restart, old data is dropped to keep memory flat.
+- **History (durable)**: `model-router/persistence/history-store.mjs`
+  (`createPersistentRoutingHistory`) wraps the pure in-memory tracker
+  (`persistence/history.mjs`, `createRoutingHistory`). Every landed mutation
+  appends in memory AND rewrites `artifacts/routing-history.json` atomically
+  (the same `writeAtomic` tmp+rename path `routing.json` uses, #127/#164). At
+  boot the server calls `restore()`, which re-seeds the log from disk — the
+  decision log **survives restarts**. The cap is
+  `ROUTING_HISTORY_MAX_ENTRIES` (default **500**, env-overridable); past the
+  cap the oldest entries are dropped FIFO, in memory and on disk alike.
+  Entries only ever carry `{ at, event, router }` strings — no provider text,
+  no error messages, no paths — and restore drops any field outside that
+  whitelist, so a tampered file cannot smuggle raw error text back in. A
+  corrupt file is quarantined to `routing-history.json.corrupt` (#843 pattern)
+  and the log starts empty; a failed persist never breaks the mutation that
+  triggered it. `GET /routers/metrics` exposes the persistence state as
+  `persistence: { persisted, entries, cap, file }` (basename only).
+- **Metrics (volatile)**: the `applyOk`/`applyFail`/`importOk`/`undoOk`
+  counters and the per-router LRU map (`ROUTER_METRICS_MAX_ROUTERS`, 200) are
+  still in-memory only and reset on restart — by design, not a gap.
 
-ES: `model-router/persistence/history.mjs` es **puro estado en memoria**: el registro
-append-only de cambios de routing y los contadores por router y totales que sirve
-`GET /routers/metrics` viven solo en el proceso del servidor. **Nunca se persisten en
-disco** — es por diseño, no un hueco. Consecuencias: reiniciar el servidor (recargar la
-extensión, abrir otra ventana de canvas, o cualquier crash + relanzamiento) lo pone todo
-a cero: el siguiente `GET /routers/metrics` responde con `{ history: [], metrics }` —
-registro vacío, contadores a cero, mapa por router vacío. **No hay forma de recuperar**
-el historial ni los contadores tras un reinicio; el único registro duradero de un cambio
-de routing es la carpeta `routers/` y la pila de *undo* que respalda, que sí sobreviven a
-los reinicios. Los límites en memoria siguen aplicando dentro de una misma ejecución: la
-rotación descarta entradas por encima de `ROUTING_HISTORY_MAX` (50) y el cap LRU
-(`ROUTER_METRICS_MAX_ROUTERS`, 200) evicta los buckets de router más anticuados.
-Volatilidad y acotamiento son ortogonales: aunque no haya reinicio, los datos antiguos se
-descartan para mantener la memoria plana.
+ES: la issue #898 cambió el diseño de la #821: el registro de decisiones ahora
+es **duradero**, mientras los contadores de métricas siguen siendo volátiles.
+
+- **Historial (duradero)**: `model-router/persistence/history-store.mjs`
+  (`createPersistentRoutingHistory`) envuelve al tracker puro en memoria
+  (`persistence/history.mjs`, `createRoutingHistory`). Cada mutación
+  confirmada appendea en memoria Y reescribe `artifacts/routing-history.json`
+  de forma atómica (la misma ruta `writeAtomic` tmp+rename que `routing.json`,
+  #127/#164). Al arrancar el servidor llama a `restore()`, que re-siembra el
+  registro desde disco — el log de decisiones **sobrevive a los reinicios**. El
+  cap es `ROUTING_HISTORY_MAX_ENTRIES` (**500** por defecto, sobrescribible por
+  env); al superarlo se descartan las entradas más antiguas FIFO, en memoria y
+  en disco por igual. Las entradas solo llevan las cadenas `{ at, event,
+  router }` — nada de texto del proveedor, mensajes de error ni rutas — y
+  restore descarta cualquier campo fuera de esa whitelist, así que un archivo
+  manipulado no puede colar texto crudo de errores. Un archivo corrupto se
+  cuarentena en `routing-history.json.corrupt` (patrón #843) y el registro
+  arranca vacío; un fallo al persistir nunca rompe la mutación que lo
+  disparó. `GET /routers/metrics` expone el estado de persistencia como
+  `persistence: { persisted, entries, cap, file }` (solo el basename).
+- **Métricas (volátiles)**: los contadores `applyOk`/`applyFail`/`importOk`/
+  `undoOk` y el mapa LRU por router (`ROUTER_METRICS_MAX_ROUTERS`, 200) siguen
+  siendo solo de memoria y se reinician al reiniciar — por diseño, no un hueco.

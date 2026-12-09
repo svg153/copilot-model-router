@@ -113,15 +113,20 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
 - **Historial append-only y métricas por router (issue #786)**: el servidor mantiene un
   registro append-only en memoria de cada cambio de routing exitoso (guardar/eliminar/deshacer
   routers, importación de perfiles, aplicar router y guardar/resetear/deshacer el routing) con
-  rotación acotada: al superar 50 entradas (`ROUTING_HISTORY_MAX`) se descartan las más antiguas;
+  rotación acotada: al superar el cap (por defecto 500 entradas, configurable con
+  `ROUTING_HISTORY_MAX_ENTRIES`) se descartan las más antiguas (FIFO);
   los cambios fallidos nunca entran en el historial. Junto al registro cuenta métricas por router
   (`applyOk`, `applyFail`, `importOk`) más totales, donde `undoOk` solo vive en totales porque el
   *undo* no tiene identidad de router. `GET /routers/metrics` las expone de forma read-only como
   `{ history, metrics }` y, a diferencia del resto de GETs, exige `X-Router-Token`: sin token
-  válido responde `401` y la respuesta lleva `Cache-Control: no-store`. El registro y los
-  contadores son **puro estado en memoria por diseño**: nunca se escriben en disco, así que
-  reiniciar el servidor (o la extensión) los pone a cero — `GET /routers/metrics` vuelve a
-  servir `{ history: [], metrics }` vacío, sin forma de recuperarlos tras el reinicio (issue #821).
+  válido responde `401` y la respuesta lleva `Cache-Control: no-store`. El registro es
+  **duradero** (issue #898): se persiste en `artifacts/routing-history.json` con escritura
+  atómica y sobrevive a reinicios del servidor o la extensión; un fichero corrupto se
+  pone en cuarentena (`routing-history.json.corrupt`) y el historial arranca vacío. La
+  respuesta incluye `persistence: { persisted, entries, cap, file }`. Los contadores
+  siguen siendo **puro estado en memoria por diseño** (issue #821): nunca se escriben
+  en disco, así que un reinicio los pone a cero y `GET /routers/metrics` vuelve a
+  servir `metrics` vacío, sin forma de recuperarlos tras el reinicio.
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico

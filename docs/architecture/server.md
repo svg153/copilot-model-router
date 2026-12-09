@@ -240,7 +240,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/catalog` | `200 { catalog, diagnostics }` | `500` generic |
 | GET | `/data` | `200` benchmarks | `500` generic |
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
-| GET | `/routers/metrics` | `200 { history, metrics }` — append-only routing-change history + in-memory per-router metrics, read-only (issue #786) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `500` generic |
+| GET | `/routers/metrics` | `200 { history, metrics, persistence }` — append-only routing-change history + in-memory per-router metrics, read-only (issue #786; `persistence` state added by #898) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |
@@ -401,14 +401,21 @@ with bounded rotation: once the log exceeds `ROUTING_HISTORY_MAX` entries
 never appended. Alongside the log it counts in-memory metrics: `applyOk`,
 `applyFail` and `importOk` per router plus `totals`, where `undoOk` lives only in
 totals because undo has no router identity. `GET /routers/metrics` exposes the
-`snapshot()` read-only as `{ history, metrics }` and deliberately requires
+`snapshot()` read-only as `{ history, metrics, persistence }` and deliberately requires
 `X-Router-Token` — an exception to the token-free GET convention — answering
 `401 { error: "missing or invalid X-Router-Token", code:
 "invalid-router-token" }` without it. The reply carries `Cache-Control: no-store`
 like every dynamic response. Issue #814: the per-router LRU cap
 (`ROUTER_METRICS_MAX_ROUTERS`, default 200) is env-overridable via
 `resolveRouterMetricsMaxRouters`; invalid values fall back to the default with
-a warning.
+a warning. Issue #898: the log itself is now durable — `persistence/history-store.mjs`
+(`createPersistentRoutingHistory`) rewrites `artifacts/routing-history.json`
+atomically after every append and `restore()` re-seeds it at boot, so the
+decision log survives restarts. The persisted cap is
+`ROUTING_HISTORY_MAX_ENTRIES` (default 500, env-overridable, FIFO past the
+cap); entries carry only `{ at, event, router }` strings, a corrupt file is
+quarantined to `routing-history.json.corrupt` (#843) and the log starts empty,
+and the metrics counters stay in-memory only.
 
 Cuando un POST lleva `baseRevision` — la huella de contenido de `routing.json` /
 routers (primeros 16 caracteres hex del sha256 del contenido del fichero) que el
@@ -546,13 +553,21 @@ antiguas. Los cambios fallidos cuentan como métricas pero nunca se appendean.
 Junto al registro cuenta métricas en memoria: `applyOk`, `applyFail` e
 `importOk` por router más `totals`, donde `undoOk` vive solo en totales porque
 undo no tiene identidad de router. `GET /routers/metrics` expone el `snapshot()`
-de forma read-only como `{ history, metrics }` y exige deliberadamente
+de forma read-only como `{ history, metrics, persistence }` y exige deliberadamente
 `X-Router-Token` — excepción a la convención de GETs sin token — respondiendo
 `401 { error: "missing or invalid X-Router-Token", code: "invalid-router-token" }`
 si falta. La respuesta lleva `Cache-Control: no-store` como toda respuesta
 dinámica. Desde la issue #814 el cap LRU por router
 (`ROUTER_METRICS_MAX_ROUTERS`, 200 por defecto) es sobrescribible por env vía
 `resolveRouterMetricsMaxRouters`; los valores inválidos vuelven al default con
-un aviso.
+un aviso. Desde la issue #898 el registro en sí es duradero:
+`persistence/history-store.mjs` (`createPersistentRoutingHistory`) reescribe
+`artifacts/routing-history.json` de forma atómica tras cada append y
+`restore()` lo re-siembra al arrancar, así que el log de decisiones sobrevive a
+los reinicios. El cap persistido es `ROUTING_HISTORY_MAX_ENTRIES` (500 por
+defecto, sobrescribible por env, FIFO al superarlo); las entradas llevan solo
+las cadenas `{ at, event, router }`, un archivo corrupto se cuarentena en
+`routing-history.json.corrupt` (#843) y el registro arranca vacío, y los
+contadores de métricas siguen siendo solo de memoria.
 
 See also: [`data-pipeline.md`](data-pipeline.md) (troubleshooting / solución de problemas).

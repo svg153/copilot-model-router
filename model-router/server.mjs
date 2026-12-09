@@ -31,7 +31,9 @@ import {
 import { SSE_HEARTBEAT_MS, SSE_MAX_CONNECTIONS, SSE_RETRY_MS } from "./server/sse.mjs";
 import { createPersistence } from "./server/persistence.mjs";
 // Issue #786: append-only routing history + per-router metrics tracker.
-import { createRoutingHistory } from "./persistence/history.mjs";
+// Issue #898: disk-backed decision history — the same bounded tracker as
+// #786 plus atomic persistence (routing-history.json) that survives restarts.
+import { createPersistentRoutingHistory } from "./persistence/history-store.mjs";
 import { createRequestHandler } from "./server/routes.mjs";
 import { computeInlineHashesLater } from "./server/renderer-lazy.mjs";
 import { createStartupProfiler } from "./server/profile.mjs";
@@ -150,8 +152,11 @@ export async function startServer(deps) {
 
     const persistence = createPersistence({ entry, reportUnexpected, broadcast, applySubagentSettings });
     // Issue #786: one bounded history/metrics tracker per server instance,
-    // served read-only by GET /routers/metrics.
-    const routingHistory = createRoutingHistory();
+    // served read-only by GET /routers/metrics. Issue #898: the log is
+    // persisted to routing-history.json (capped, atomic) and restored here so
+    // it survives restarts; a corrupt file degrades to an empty log.
+    const routingHistory = createPersistentRoutingHistory();
+    await routingHistory.restore();
     const handle = createRequestHandler({
         entry,
         fetchCatalog,
