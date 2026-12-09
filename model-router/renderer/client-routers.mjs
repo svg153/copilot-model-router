@@ -782,6 +782,19 @@ function wireRoutersTab() {
     importBtn.dataset.wired = "1";
     importBtn.addEventListener("click", function () { doImportProfile(); });
   }
+  // Issue #915: «Historial» panel buttons. Refresh is on-demand (the panel is
+  // NOT fetched at boot); restore asks for confirmation first. Both handlers
+  // live in the client-actions chunk, which shares this single script scope.
+  var historyRefresh = document.getElementById("routerHistoryRefresh");
+  if (historyRefresh && !historyRefresh.dataset.wired) {
+    historyRefresh.dataset.wired = "1";
+    historyRefresh.addEventListener("click", function () { loadRouterHistory(); });
+  }
+  var historyRestore = document.getElementById("routerHistoryRestore");
+  if (historyRestore && !historyRestore.dataset.wired) {
+    historyRestore.dataset.wired = "1";
+    historyRestore.addEventListener("click", function () { restoreHistorySnapshot(); });
+  }
 }
 `;
 

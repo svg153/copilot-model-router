@@ -276,7 +276,7 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
  * sobre el servidor loopback. Devuelve el sandbox, el registro de peticiones
  * y getters de conveniencia para las aserciones.
  */
-export function mountCoreClient(boot, { uiLang = "es" } = {}) {
+export function mountCoreClient(boot, { uiLang = "es", withRouters = false } = {}) {
     const requests = [];
     const coreTimers = [];
     const nodes = new Map();
@@ -349,6 +349,7 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
         renderSubagents: noop,
         renderFailoverTrail: noop,
         renderRouterHealth: noop,
+        renderRouterHistory: noop,
         renderRoutingDefs: noop,
         renderRouters: noop,
         wireRoutersTab: noop,
@@ -367,6 +368,11 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
     };
     createContext(sandbox);
     runInContext(CLIENT_CORE + "\n" + CLIENT_ACTIONS, sandbox);
+    // Issue #915: los flujos del «Historial» necesitan las funciones reales de
+    // CLIENT_ROUTERS (rememberRoutersUndos/adoptRoutersConflict) que el doRestore
+    // invoca tras un restore exitoso o un 412. Se montan después de CORE+ACTIONS
+    // (como en la página real, todo concatenado) y pisan los stubs noop.
+    if (withRouters) runInContext(CLIENT_ROUTERS, sandbox);
     // A partir del boot, cada re-render cuenta (el DOM de juguete no se pinta).
     let renders = 0;
     sandbox.renderAll = () => { renders += 1; };

@@ -140,6 +140,16 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   servidor responde `400` con `failover-export-too-large`. Todo el contenido ya viene
   saneado por `failover-trail.mjs` y por el historial de routing — en el export nunca
   hay texto de errores del proveedor ni secretos.
+- **Panel «Historial» en el canvas (issue #915)**: la pestaña de routers incluye un panel
+  «Historial» que lista el registro de cambios duradero de #786/#898 mediante
+  `GET /routers/history` (con token, `limit` opcional curado —entero positivo clampado a
+  200; un valor inválido responde `400` con `routers-history-bad-limit`—; entradas
+  `{ at, event, router }` más recientes primero) y un botón «Restaurar» que ejecuta
+  `POST /routers/history/restore`. El restore revuelve el snapshot de deshacer más
+  reciente comprobando un `baseRevision` guardado: si otra ventana ya guardó, el
+  servidor responde el `412` curado de siempre y el canvas adopta el estado del
+  servidor; con la pila vacía responde `400` `no-undo-snapshot`. Cada restore
+  confirmado se registra en el log como `router-restore`.
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico

@@ -90,6 +90,8 @@ function errorCodeDetail(code) {
     // Issue #891: export JSON del failover trail — límite inválido y payload sobredimensionado.
     case "failover-export-bad-limit": return L("El parámetro limit del export del failover debe ser un entero positivo.", "The failover export limit parameter must be a positive integer.");
     case "failover-export-too-large": return L("El export del failover trail supera el tamaño máximo permitido.", "The failover trail export exceeds the maximum allowed size.");
+    // Issue #915: panel «Historial» — límite de listado inválido.
+    case "routers-history-bad-limit": return L("El parámetro limit del historial debe ser un entero positivo.", "The history limit parameter must be a positive integer.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     // Issue #745: transporte/enrutado — cada respuesta de error del servidor
     // lleva un código estable que el canvas traduce.
@@ -418,6 +420,87 @@ async function loadRouterHealth() {
   renderRouterHealth();
 }
 
+/**
+ * Issue #915: pulls the «Historial» panel data from GET /routers/history
+ * (token-guarded with the BOOT router token). On-demand only («Actualizar
+ * historial» + after every restore); never from the routerDecide hot path.
+ * Any failure degrades to the panel's empty state instead of breaking the
+ * canvas.
+ */
+async function loadRouterHistory() {
+  try {
+    var response = await fetch("/routers/history", { headers: { "X-Router-Token": ROUTER_TOKEN } });
+    routerHistory = response.ok ? await response.json() : null;
+  } catch (_) {
+    routerHistory = null;
+  }
+  renderRouterHistory();
+}
+
+/**
+ * Issue #915: confirmation modal for the restore button — same chrome as the
+ * bulk-import confirmation (#765): nothing is written until «Restaurar» is
+ * pressed. The restore itself posts the rendered baseRevision; a 412 means
+ * another window saved in between, so the server's listing is adopted and the
+ * conflict is shown instead of clobbering the newer state.
+ */
+function restoreHistorySnapshot() {
+  var chrome = modalChrome(L("Restaurar el último snapshot de routers", "Restore the last routers snapshot"), " rev-modal");
+  var modal = chrome.modal;
+  modal.append(el("p", {
+    className: "rev-warn",
+    textContent: L(
+      "Esto revuelve la pila de snapshots: los routers vuelven al estado guardado justo antes del último cambio y ese nivel se retira. Si otra ventana guardó entre medias, el servidor responde un conflicto 412 con el listado actual y no se escribe nada. ¿Continuar?",
+      "This walks the snapshot stack: routers go back to the state saved right before the last change and that level is popped. If another window saved in between, the server answers a 412 conflict with the current listing and nothing is written. Continue?")
+  }));
+  var actions = el("div", { className: "rev-actions" });
+  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
+  var go = el("button", { type: "button", className: "danger", textContent: L("Restaurar", "Restore") });
+  go.onclick = function () { go.disabled = true; chrome.detach(); return doRestoreHistory(); };
+  actions.append(go);
+  modal.append(actions);
+  try { go.focus(); } catch (_) {}
+}
+
+async function doRestoreHistory() {
+  var statusNode = document.getElementById("routerHistoryStatus");
+  if (statusNode) {
+    statusNode.textContent = L("Restaurando el último snapshot…", "Restoring the last snapshot…");
+    statusNode.dataset.tone = "";
+  }
+  try {
+    var payload = await post("/routers/history/restore", { baseRevision: routersRevision });
+    routers = Array.isArray(payload.routers) ? payload.routers : routers;
+    routersRevision = payload.revision || routersRevision;
+    rememberRoutersUndos(payload);
+    routerEditorDraft = null;
+    renderAll();
+    await loadRouterHistory();
+    if (statusNode) {
+      statusNode.textContent = L("Snapshot restaurado: los routers vuelven al estado guardado justo antes del último cambio. Quedan ",
+        "Snapshot restored: routers are back to the state saved right before the last change. ") +
+        routersUndos + L(" deshacer(es) disponibles.", " undo(s) available.");
+      statusNode.dataset.tone = "ok";
+    }
+  } catch (error) {
+    if (error.status === 412 && error.payload) {
+      adoptRoutersConflict(error.payload);
+      await loadRouterHistory();
+      if (statusNode) {
+        statusNode.textContent = error.payload.error || L("Otra escritura cambió los routers antes que tú; recarga y reintenta.", "Another write changed the routers before you; reload and retry.");
+        statusNode.dataset.tone = "err";
+      }
+      return;
+    }
+    await loadRouterHistory();
+    if (statusNode) {
+      var detail = error && error.payload && error.payload.code ? errorCodeDetail(error.payload.code) : "";
+      statusNode.textContent = L("No se pudo restaurar: ", "Could not restore: ") + friendlyError(error) + (detail ? " — " + detail : "");
+      statusNode.dataset.tone = "err";
+    }
+  }
+}
+
 async function refreshData() {
   setStatus(L("Actualizando catálogo y datos públicos…", "Updating catalog and public data…"));
   try {
@@ -469,6 +552,7 @@ function renderAll() {
   renderSubagents();
   renderFailoverTrail();
   renderRouterHealth();
+  renderRouterHistory();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();

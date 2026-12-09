@@ -28,6 +28,13 @@ import {
 } from "../http.mjs";
 import { sendCuratedError } from "./reply.mjs";
 
+// Issue #915: bounds for the `?limit` parameter of GET /routers/history. The
+// store itself is bounded too (persistence cap), so `limit` only curates the
+// window the «Historial» panel renders; same curated-error contract as
+// /failover/export (#891).
+const ROUTERS_HISTORY_DEFAULT_LIMIT = 20;
+const ROUTERS_HISTORY_MAX_LIMIT = 200;
+
 export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, reportUnexpected }) {
     return async function routersReadRoutes(req, res, url) {
         if (req.method !== "GET") return false;
@@ -123,6 +130,49 @@ export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, r
                 return true;
             }
             sendJson(res, 200, routingHistory.snapshot());
+            return true;
+        }
+
+        if (url.pathname === "/routers/history") {
+            // Issue #915: token-guarded listing for the canvas «Historial»
+            // panel. Same contract as /routers/metrics and /failover/export
+            // (#891): a missing/invalid X-Router-Token is a 401, a bad ?limit
+            // is a curated 400 (never an echo of the input), and the reply
+            // leaves no cacheable trace (sendJson adds no-store). The entries
+            // are the persisted decision log (persistence/history-store.mjs,
+            // #898) as { at, event, router } triples, newest-first — the store
+            // itself keeps them oldest-first. `revision` and `undos` travel
+            // alongside so the restore button can send a fresh baseRevision
+            // and the panel can explain what a restore will pop.
+            if (!tokenMatches(req.headers["x-router-token"], entry.token)) {
+                sendJson(res, 401, { error: "missing or invalid X-Router-Token", code: "invalid-router-token" });
+                return true;
+            }
+            try {
+                const rawLimit = url.searchParams.get("limit");
+                let limit = ROUTERS_HISTORY_DEFAULT_LIMIT;
+                if (rawLimit !== null && rawLimit.trim() !== "") {
+                    const parsed = Number(rawLimit.trim());
+                    if (!Number.isInteger(parsed) || parsed < 1) {
+                        throw new ClientError(
+                            "El parámetro limit debe ser un entero positivo.",
+                            "routers-history-bad-limit"
+                        );
+                    }
+                    limit = Math.min(parsed, ROUTERS_HISTORY_MAX_LIMIT);
+                }
+                const snapshot = routingHistory.snapshot();
+                const entries = snapshot.history.slice(-limit).reverse();
+                sendJson(res, 200, {
+                    entries,
+                    limit,
+                    revision: await routersRevision(),
+                    undos: await routersUndoDepth(),
+                    persistence: snapshot.persistence ?? { persisted: false, entries: snapshot.history.length },
+                });
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
             return true;
         }
 

@@ -261,7 +261,12 @@ the metrics counters stay volatile.
   corrupt file is quarantined to `routing-history.json.corrupt` (#843 pattern)
   and the log starts empty; a failed persist never breaks the mutation that
   triggered it. `GET /routers/metrics` exposes the persistence state as
-  `persistence: { persisted, entries, cap, file }` (basename only).
+  `persistence: { persisted, entries, cap, file }` (basename only). Since
+  issue #915 the log is also canvas-visible: `GET /routers/history`
+  (token-guarded, `?limit` curated) lists the persisted entries newest-first
+  and `POST /routers/history/restore` pops the newest undo snapshot behind a
+  guarded `baseRevision` check — see the endpoint table in
+  `docs/architecture/server.md`.
 - **Metrics (volatile)**: the `applyOk`/`applyFail`/`importOk`/`undoOk`
   counters and the per-router LRU map (`ROUTER_METRICS_MAX_ROUTERS`, 200) are
   still in-memory only and reset on restart — by design, not a gap.
@@ -285,7 +290,13 @@ es **duradero**, mientras los contadores de métricas siguen siendo volátiles.
   cuarentena en `routing-history.json.corrupt` (patrón #843) y el registro
   arranca vacío; un fallo al persistir nunca rompe la mutación que lo
   disparó. `GET /routers/metrics` expone el estado de persistencia como
-  `persistence: { persisted, entries, cap, file }` (solo el basename).
+  `persistence: { persisted, entries, cap, file }` (solo el basename). Desde
+  el issue #915 el registro también es visible en el canvas:
+  `GET /routers/history` (con token, `?limit` curado) lista las entradas
+  persistidas más recientes primero, y `POST /routers/history/restore`
+  revuelve el snapshot de deshacer más reciente tras comprobar un
+  `baseRevision` guardado — ver la tabla de endpoints en
+  `docs/architecture/server.md`.
 - **Métricas (volátiles)**: los contadores `applyOk`/`applyFail`/`importOk`/
   `undoOk` y el mapa LRU por router (`ROUTER_METRICS_MAX_ROUTERS`, 200) siguen
   siendo solo de memoria y se reinician al reiniciar — por diseño, no un hueco.

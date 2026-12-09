@@ -121,6 +121,16 @@ per router) and managed from the canvas **Routers** tab.
   the server answers `400` with `failover-export-too-large`. Everything in the export is
   already sanitized by `failover-trail.mjs` and by the routing history — no provider
   error text and no secrets ever leave in it.
+- **Canvas «Historial» panel (issue #915)**: the routers tab gains a «Historial»
+  panel that lists the durable change log of #786/#898 via `GET /routers/history`
+  (token-guarded, optional curated `limit` —positive integer clamped to 200; an
+  invalid value answers `400` with `routers-history-bad-limit`—; `{ at, event,
+  router }` entries newest-first) and a «Restaurar» button that runs
+  `POST /routers/history/restore`. Restore pops the newest undo snapshot behind a
+  guarded `baseRevision` check: when another window already saved, the server
+  answers the usual curated `412` and the canvas adopts the server state; an empty
+  stack answers `400` `no-undo-snapshot`. Every confirmed restore is recorded in
+  the log as `router-restore`.
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`
