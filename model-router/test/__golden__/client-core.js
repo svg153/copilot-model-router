@@ -15,6 +15,13 @@ var ROUTER_TOKEN = BOOT.routerToken || "";
 // #877); null when the server has not reported one — the «Failover trail»
 // section then shows "n/a" rows instead of breaking the layout.
 var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object" ? BOOT.failoverTrail : null;
+// Router health panel data (issue #890): the drift report from GET
+// /routers/drift and the metrics snapshot from GET /routers/metrics, pulled
+// on demand by loadRouterHealth() (page load + «Refresh data» only, never the
+// routerDecide hot path). null until the first successful fetch — the panel
+// then shows "n/a" rows instead of breaking the layout.
+var routerHealthDrift = null;
+var routerHealthMetrics = null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
 var catalog = catalogGroups(catalogSnapshot);

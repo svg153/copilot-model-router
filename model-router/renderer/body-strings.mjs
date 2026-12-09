@@ -75,6 +75,11 @@ export function routersHtml() {
     return `<section class="panel" data-panel="routers" id="panel-routers" role="tabpanel" aria-labelledby="tab-routers">
   <div class="banner hidden" id="routersBanner"></div>
   <div class="section">
+    <h2><span class="ie">Salud</span><span class="ien">Health</span></h2>
+    <p class="sub"><span class="ie">Panel agregado: drift de los routers guardados contra el catálogo vivo, los modelos fijados activamente, el último trail de failover reportado y las métricas de aplicar/importar/deshacer. Se consulta al abrir la página y con «Actualizar datos»; lo que el servidor no puede reportar se muestra como «n/a».</span><span class="ien">Aggregated panel: drift of the saved routers against the live catalog, the actively pinned models, the last reported failover trail, and the apply/import/undo metrics. Fetched on page load and on «Refresh data»; anything the server cannot report shows as «n/a».</span></p>
+    <dl class="defs" id="routerHealth"></dl>
+  </div>
+  <div class="section">
     <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
     <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
     <div id="routersList"></div>

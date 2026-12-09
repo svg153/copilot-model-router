@@ -17,6 +17,7 @@ Read this in other languages: [ES](README.md) | [EN](README.en.md)
 | `plan-then-execute` workflow | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
 | **Routers** saved | Combine routes with `when` conditions in VS Code style and pin them with «Apply router»; export and import profiles and undo changes from history. |
 | Failover trail | Shows the latest failover-aware routing result: which model served the request, whether the fallback chain was used, and the attempts. |
+| Router health (issue #890) | The «Health» section of the routers panel: stale-id drift, last failover, active pins, and metrics, with no extra work in the routing hot path. |
 | **Guide** tab | Usage guide and data sources with a router decision playground for deterministic dry-runs. |
 | Subagent settings | Applied to the live session via `session.rpc.tools.updateSubagentSettings`. |
 | Policy block | At session start a `<model-routing-policy>` block is injected so the agent routes on purpose. |

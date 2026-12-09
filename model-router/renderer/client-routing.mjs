@@ -424,20 +424,15 @@ function defs(hostId, entries) {
 }
 
 /**
- * Trail de failover del último resultado de enrutado reportado (issue #877):
- * qué modelo sirvió, si se usó la cadena de fallback y los intentos. El
- * contrato puro vive en renderer/failover-trail.mjs y se refleja aquí inline
- * (como client-sse.mjs con message-contract.mjs): solo cadenas no vacías, el
- * campo "error" de los intentos se descarta siempre y los valores ausentes se
- * pintan como «n/a» sin romper el layout. Sin sinks HTML crudos: filas vía
- * defs()/el()/textContent.
+ * Normalized parts of a failover trail (issue #877 contract, mirrored inline):
+ * only non-empty strings, the attempts' "error" field is always discarded and
+ * missing values stay null so callers can paint «n/a» without breaking layout.
  */
-function renderFailoverTrail() {
-  var raw = failoverTrail && typeof failoverTrail === "object" ? failoverTrail : null;
+function failoverTrailParts(raw) {
   var servedBy = null;
   var fallbackUsed = null;
   var attempts = null;
-  if (raw) {
+  if (raw && typeof raw === "object") {
     if (typeof raw.servedBy === "string" && raw.servedBy.trim()) servedBy = raw.servedBy.trim();
     if (raw.fallbackUsed === true || raw.fallbackUsed === false) fallbackUsed = raw.fallbackUsed;
     if (Array.isArray(raw.attempts)) {
@@ -451,11 +446,104 @@ function renderFailoverTrail() {
       if (cleaned.length) attempts = cleaned;
     }
   }
+  return { servedBy: servedBy, fallbackUsed: fallbackUsed, attempts: attempts };
+}
+
+/**
+ * Trail de failover del último resultado de enrutado reportado (issue #877):
+ * qué modelo sirvió, si se usó la cadena de fallback y los intentos. El
+ * contrato puro vive en renderer/failover-trail.mjs y se refleja aquí inline
+ * (como client-sse.mjs con message-contract.mjs); las partes normalizadas se
+ * comparten con el panel de salud (issue #890). Sin sinks HTML crudos: filas
+ * vía defs()/el()/textContent.
+ */
+function renderFailoverTrail() {
+  var parts = failoverTrailParts(failoverTrail);
   var na = "n/a";
   defs("failoverTrail", [
-    [L("Servido por", "Served by"), servedBy === null ? na : servedBy],
-    [L("Fallback usado", "Fallback used"), fallbackUsed === null ? na : (fallbackUsed ? L("sí", "yes") : L("no", "no"))],
-    [L("Intentos", "Attempts"), attempts === null ? na : attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", ")]
+    [L("Servido por", "Served by"), parts.servedBy === null ? na : parts.servedBy],
+    [L("Fallback usado", "Fallback used"), parts.fallbackUsed === null ? na : (parts.fallbackUsed ? L("sí", "yes") : L("no", "no"))],
+    [L("Intentos", "Attempts"), parts.attempts === null ? na : parts.attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", ")]
+  ]);
+}
+
+/**
+ * Panel «Salud» de routers (issue #890): drift de los routers guardados
+ * (GET /routers/drift), pins activos (estado local), último trail de failover
+ * (BOOT.failoverTrail, reutiliza el contrato de #877) y métricas
+ * (GET /routers/metrics). El contrato puro vive en
+ * renderer/router-health.mjs y se refleja aquí inline con el mismo patrón:
+ * solo cadenas, datos ausentes como «n/a» y filas vía defs()/textContent —
+ * nunca innerHTML.
+ */
+function routerHealthPins() {
+  var pins = [];
+  var roles = state.roles || {};
+  ["orchestrate", "plan", "execute", "verify"].forEach(function (role) {
+    var m = roles[role] && typeof roles[role].model === "string" ? roles[role].model.trim() : "";
+    if (m) pins.push(role + ": " + m);
+  });
+  var agents = (state.subagents && state.subagents.agents) || {};
+  Object.keys(agents).forEach(function (type) {
+    var m = agents[type] && typeof agents[type].model === "string" ? agents[type].model.trim() : "";
+    if (m) pins.push(type + ": " + m);
+  });
+  return pins;
+}
+
+function routerHealthDriftText(drift) {
+  var na = "n/a";
+  if (!drift || typeof drift !== "object" || Array.isArray(drift)) return na;
+  if (drift.checked !== true) return L("sin comprobar (catálogo vacío)", "unchecked (empty catalog)");
+  var stale = Array.isArray(drift.stale) ? drift.stale : [];
+  if (!stale.length) return L("sin ids obsoletos", "no stale ids");
+  var parts = [];
+  stale.forEach(function (report) {
+    if (!report || typeof report !== "object" || Array.isArray(report)) return;
+    var name = typeof report.name === "string" && report.name.trim() ? report.name.trim() : "?";
+    var ids = [];
+    (Array.isArray(report.staleIds) ? report.staleIds : []).forEach(function (entry) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+      if (typeof entry.id === "string" && entry.id.trim()) {
+        ids.push(entry.id.trim() + (entry.reason === "unknown" || entry.reason === "ambiguous" ? " (" + entry.reason + ")" : ""));
+      }
+    });
+    parts.push(ids.length ? name + ": " + ids.join(", ") : name);
+  });
+  return parts.length ? parts.join(" · ") : L("sin ids obsoletos", "no stale ids");
+}
+
+function routerHealthMetricsText(metrics) {
+  var na = "n/a";
+  var snapshot = metrics && typeof metrics === "object" && !Array.isArray(metrics) ? metrics : {};
+  var inner = snapshot.metrics && typeof snapshot.metrics === "object" && !Array.isArray(snapshot.metrics) ? snapshot.metrics : {};
+  var totals = inner.totals && typeof inner.totals === "object" && !Array.isArray(inner.totals) ? inner.totals : null;
+  if (!totals) return na;
+  function count(kind) { return Number.isInteger(totals[kind]) && totals[kind] >= 0 ? totals[kind] : 0; }
+  var routerCount = inner.routers && typeof inner.routers === "object" && !Array.isArray(inner.routers) ? Object.keys(inner.routers).length : 0;
+  return L(
+    "aplicar OK: " + count("applyOk") + " · fallo al aplicar: " + count("applyFail") + " · importar OK: " + count("importOk") + " · deshacer OK: " + count("undoOk") + " · routers: " + routerCount,
+    "apply OK: " + count("applyOk") + " · apply fail: " + count("applyFail") + " · import OK: " + count("importOk") + " · undo OK: " + count("undoOk") + " · routers: " + routerCount
+  );
+}
+
+function routerHealthTrailText(raw) {
+  var na = "n/a";
+  var parts = failoverTrailParts(raw);
+  return [
+    L("Servido por", "Served by") + ": " + (parts.servedBy === null ? na : parts.servedBy),
+    L("Fallback usado", "Fallback used") + ": " + (parts.fallbackUsed === null ? na : (parts.fallbackUsed ? L("sí", "yes") : L("no", "no"))),
+    L("Intentos", "Attempts") + ": " + (parts.attempts === null ? na : parts.attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", "))
+  ].join(" · ");
+}
+
+function renderRouterHealth() {
+  var pins = routerHealthPins();
+  defs("routerHealth", [
+    [L("Drift de routers", "Router drift"), routerHealthDriftText(routerHealthDrift)],
+    [L("Pins activos", "Active pins"), pins.length ? pins.join(", ") : L("(sin pins)", "(no pins)")],
+    [L("Último failover", "Last failover"), routerHealthTrailText(failoverTrail)],
+    [L("Métricas", "Metrics"), routerHealthMetricsText(routerHealthMetrics)]
   ]);
 }
 

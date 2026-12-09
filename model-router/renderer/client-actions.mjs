@@ -391,6 +391,30 @@ function resetRouting() {
   doReset();
 }
 
+/**
+ * Issue #890: pulls the health panel data from the existing endpoints —
+ * GET /routers/drift (token-free, TTL-cached server-side) and
+ * GET /routers/metrics (token-guarded with the BOOT router token). On-demand
+ * only (page load + «Refresh data»); never from the routerDecide hot path.
+ * Any failure degrades to the «n/a» empty state instead of breaking the
+ * canvas.
+ */
+async function loadRouterHealth() {
+  try {
+    var driftResponse = await fetch("/routers/drift");
+    routerHealthDrift = driftResponse.ok ? await driftResponse.json() : null;
+  } catch (_) {
+    routerHealthDrift = null;
+  }
+  try {
+    var metricsResponse = await fetch("/routers/metrics", { headers: { "X-Router-Token": ROUTER_TOKEN } });
+    routerHealthMetrics = metricsResponse.ok ? await metricsResponse.json() : null;
+  } catch (_) {
+    routerHealthMetrics = null;
+  }
+  renderRouterHealth();
+}
+
 async function refreshData() {
   setStatus(L("Actualizando catálogo y datos públicos…", "Updating catalog and public data…"));
   try {
@@ -406,6 +430,7 @@ async function refreshData() {
     if (data.source) benchSource = data.source;
     sceneSignature = null;
     if (three) disposeScene();
+    await loadRouterHealth();
     setStatus(L("Datos actualizados.", "Data updated."), "ok");
     renderAll();
   } catch (error) {
@@ -440,6 +465,7 @@ function renderAll() {
   renderRoles();
   renderSubagents();
   renderFailoverTrail();
+  renderRouterHealth();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();
@@ -632,6 +658,9 @@ window.addEventListener("beforeunload", function (event) {
   event.returnValue = "";
 });
 
-renderAll();`,
+renderAll();
+// Issue #890: fetch the health panel data once on load (after the first paint
+// so a slow endpoint never delays the canvas). Failures degrade to «n/a».
+loadRouterHealth();`,
   CLIENT_SSE,
 ].join("\n\n");
