@@ -2,7 +2,7 @@
 // Verify checks it. Each stage pins its configured model rather than using Auto.
 
 import { defineWorkflow } from "@github/copilot-sdk/extension";
-import { loadRouting, loadRouters, parseRouteDecision, routerDecidePrompt } from "./routing.mjs";
+import { loadRouting, loadRouters, parseRouteDecision, routerDecidePrompt, runWithFailover } from "./routing.mjs";
 
 function asText(value) {
     if (value === null || value === undefined) return null;
@@ -48,6 +48,52 @@ export function sanitizePromptValue(value, limit) {
     text = text.replace(/-{3,}/g, (run) => `${run}\u200B`);
     if (text.length > limit) text = text.slice(0, limit - TRUNCATION_MARKER.length) + TRUNCATION_MARKER;
     return text.trim();
+}
+
+// Issue #852: the REAL provider call site of this extension is the delegation
+// stage below — every stage pins a model and calls ctx.agent(...). The opt-in
+// failover chain (#838, routing/failover.mjs) is wired around exactly that
+// call, strictly gated on an explicitly configured fallbackOrder in the
+// applied router: with fallbackOrder absent/empty the runtime is called
+// exactly as before and the observability fields stay null (no new hot-path
+// work — the grill constraint of issue #852).
+//
+// Why runWithFailover and not createFailoverRunner here: the runner coalesces
+// concurrent calls by model id alone, but Execute units share one worker model
+// with distinct prompts — coalescing on the model would cross-wire their
+// outputs. Per-call runWithFailover keeps the same retry semantics (one retry
+// on 5xx/timeout; 4xx, ClientError and user aborts never retry) without that
+// hazard. The catalog/enrichment fetches are not model-pinned provider calls,
+// so failover does not apply to them.
+function createDelegation(ctx, routing) {
+    const active = routing.activeRouter;
+    const fallbackOrder = active && Array.isArray(active.fallbackOrder) ? active.fallbackOrder : [];
+    return {
+        enabled: fallbackOrder.length > 0,
+        /**
+         * One provider call through the opt-in failover chain.
+         * @returns {Promise<{text: any; servedBy: string | null; fallbackUsed: boolean | null}>}
+         */
+        async agent(prompt, options) {
+            if (!fallbackOrder.length) {
+                // Raw result: the orchestrate stage consumes a JSON object, so no
+                // coercion happens here — callers apply asText where they did before.
+                return { text: await ctx.agent(prompt, options), servedBy: null, fallbackUsed: null };
+            }
+            const { result, servedBy, fallbackUsed } = await runWithFailover({
+                call: (model) => ctx.agent(prompt, { ...options, model }),
+                model: options.model,
+                fallbackOrder,
+            });
+            if (fallbackUsed) {
+                ctx.log(
+                    `Delegation "${options.label}" fell back to ${servedBy}: ` +
+                        `the pinned ${options.model} failed over (issue #838 chain).`
+                );
+            }
+            return { text: result, servedBy, fallbackUsed };
+        },
+    };
 }
 
 function untrustedBlock(label, value, limit) {
@@ -197,6 +243,17 @@ export const planThenExecute = defineWorkflow({
     },
     run: async (ctx) => {
         const routing = await loadRouting();
+        // Issue #852: every delegation below goes through this failover-gated
+        // wrapper; the trail reports servedBy/fallbackUsed per stage in the
+        // result (null entries when failover was not configured or ran).
+        const delegation = createDelegation(ctx, routing);
+        const failoverTrail = { enabled: delegation.enabled, stages: {} };
+        const trailStage = (stage, outcome) => {
+            (failoverTrail.stages[stage] ??= []).push({
+                servedBy: outcome.servedBy,
+                fallbackUsed: outcome.fallbackUsed,
+            });
+        };
 
         const task = typeof ctx.args.task === "string" ? ctx.args.task.trim() : "";
         if (!task) {
@@ -222,12 +279,11 @@ export const planThenExecute = defineWorkflow({
             const fallback = { model: routing.roles[role].model, effort: routing.roles[role].effort };
             if (explicit) return { model: explicit, effort: fallback.effort };
             if (!autoRouter) return fallback;
-            const text = asText(
-                await ctx.agent(routerDecidePrompt(autoRouter, taskText, role), {
-                    label: `decide:${role}`,
-                    model: routing.roles.execute.model,
-                })
-            );
+            const decided = await delegation.agent(routerDecidePrompt(autoRouter, taskText, role), {
+                label: `decide:${role}`,
+                model: routing.roles.execute.model,
+            });
+            const text = asText(decided.text);
             const decision = parseRouteDecision(text, autoRouter);
             if (!decision || !decision.model) {
                 ctx.log(
@@ -250,21 +306,23 @@ export const planThenExecute = defineWorkflow({
 
         ctx.phase("Orchestrate");
         ctx.log(`Orchestrate stage on ${orchestrateModel}`);
-        const output = await ctx.agent(orchestratePrompt(task, suppliedTargets), {
+        const orchestrateOutcome = await delegation.agent(orchestratePrompt(task, suppliedTargets), {
             label: "orchestrate",
             model: orchestrateModel,
             reasoningEffort: orchestratePick.effort,
         });
+        trailStage("orchestrate", orchestrateOutcome);
+        const output = orchestrateOutcome.text;
         // Schema-check before any target can steer parallel execution, the same
         // defensive pattern parseRouteDecision uses for the decider answer.
         const parsedOrchestration = parseOrchestration(output);
         if (parsedOrchestration.status === "json") {
             ctx.log("Orchestrate stage returned invalid JSON.");
-            return { ok: false, stage: "orchestrate", orchestrateModel, reason: "Invalid orchestration JSON" };
+            return { ok: false, stage: "orchestrate", orchestrateModel, reason: "Invalid orchestration JSON", failover: failoverTrail };
         }
         if (parsedOrchestration.status === "schema") {
             ctx.log("Orchestrate stage returned no valid decomposition or targets; aborting before Plan.");
-            return { ok: false, stage: "orchestrate", orchestrateModel, reason: "Invalid orchestration decomposition or targets" };
+            return { ok: false, stage: "orchestrate", orchestrateModel, reason: "Invalid orchestration decomposition or targets", failover: failoverTrail };
         }
         const orchestration = parsedOrchestration.orchestration;
         const planningTargets = [...new Set([...orchestration.targets, ...suppliedTargets])];
@@ -272,27 +330,32 @@ export const planThenExecute = defineWorkflow({
 
         ctx.phase("Plan");
         ctx.log(`Plan stage on ${planModel}`);
-        const plan = asText(
-            await ctx.agent(planPrompt(task, planningTargets, orchestration), {
-                label: "plan",
-                model: planModel,
-                reasoningEffort: planPick.effort,
-            })
-        );
+        const planOutcome = await delegation.agent(planPrompt(task, planningTargets, orchestration), {
+            label: "plan",
+            model: planModel,
+            reasoningEffort: planPick.effort,
+        });
+        trailStage("plan", planOutcome);
+        const plan = asText(planOutcome.text);
         if (!plan) {
             ctx.log("Plan stage returned nothing; aborting before spending worker credits.");
-            return { ok: false, stage: "plan", planModel };
+            return { ok: false, stage: "plan", planModel, failover: failoverTrail };
         }
 
         ctx.phase("Execute");
         const units = targets;
         ctx.log(`Execute stage: ${units.length} unit(s) on ${workerModel}`);
         const executed = await ctx.pipeline(units, (previous, item, index) =>
-            ctx.agent(executePrompt(task, plan, String(item)), {
-                label: `exec:${index}`,
-                model: workerModel,
-                reasoningEffort: workerPick.effort,
-            })
+            delegation
+                .agent(executePrompt(task, plan, String(item)), {
+                    label: `exec:${index}`,
+                    model: workerModel,
+                    reasoningEffort: workerPick.effort,
+                })
+                .then((outcome) => {
+                    trailStage("execute", outcome);
+                    return outcome.text;
+                })
         );
 
         const results = executed.map((output, index) => ({
@@ -312,13 +375,13 @@ export const planThenExecute = defineWorkflow({
             verifyModel = verifyPick.model;
             ctx.phase("Verify");
             ctx.log(`Verify stage on ${verifyModel}`);
-            verification = asText(
-                await ctx.agent(verifyPrompt(task, plan, results), {
-                    label: "verify",
-                    model: verifyModel,
-                    reasoningEffort: verifyPick.effort,
-                })
-            );
+            const verifyOutcome = await delegation.agent(verifyPrompt(task, plan, results), {
+                label: "verify",
+                model: verifyModel,
+                reasoningEffort: verifyPick.effort,
+            });
+            trailStage("verify", verifyOutcome);
+            verification = asText(verifyOutcome.text);
         }
 
         ctx.log(`plan-then-execute complete: ${ctx.runId}`);
@@ -331,6 +394,9 @@ export const planThenExecute = defineWorkflow({
                 execute: workerModel,
                 verify: verifyModel || routing.roles.verify.model,
             },
+            // Issue #852: servedBy/fallbackUsed per delegation stage (null when
+            // failover was not configured — observability, never a silent switch).
+            failover: failoverTrail,
             orchestration,
             planningTargets,
             targets,
@@ -386,9 +452,12 @@ export const routerDecide = defineWorkflow({
             return { ok: false, reason: wanted ? `No router named "${wanted}" exists.` : "No active or unique router to decide with." };
         }
         const model = ctx.args.model || routing.roles.execute.model;
+        // Issue #852: the decider is a delegation call too — same gated failover.
+        const delegation = createDelegation(ctx, routing);
         ctx.phase("Decide");
         ctx.log(`router-decide on ${model} for router "${router.name}"`);
-        const text = asText(await ctx.agent(routerDecidePrompt(router, task, "task"), { label: "decide", model }));
+        const decided = await delegation.agent(routerDecidePrompt(router, task, "task"), { label: "decide", model });
+        const text = asText(decided.text);
         const decision = parseRouteDecision(text, router);
         if (!decision) {
             ctx.log("router-decide: decider answer did not name a valid route");
@@ -402,6 +471,8 @@ export const routerDecide = defineWorkflow({
             model: decision.model,
             effort: decision.effort,
             reason: decision.reason,
+            servedBy: decided.servedBy,
+            fallbackUsed: decided.fallbackUsed,
         };
     },
 });
