@@ -15,6 +15,9 @@ Read this in other languages: [ES](README.md) | [EN](README.en.md)
 | **Comparative** tab | Public benchmark ranking, quality/price chart, one recommendation per subagent type, **filters by vendor and by model** and **estimated cost per model and router** (tokens × catalog price; «n/a» when the price is missing or incomplete). |
 | **3D** tab | Three-dimensional map of the 70 measured models (quality, price and speed) with a reference frame, grid and axis labels. It starts with only the models you can actually pick and has its own filters for estimates, models without price and vendor. It is only loaded when the tab is opened. |
 | `plan-then-execute` workflow | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
+| **Routers** saved | Combine routes with `when` conditions in VS Code style and pin them with «Apply router»; export and import profiles and undo changes from history. |
+| Failover trail | Shows the latest failover-aware routing result: which model served the request, whether the fallback chain was used, and the attempts. |
+| **Guide** tab | Usage guide and data sources with a router decision playground for deterministic dry-runs. |
 | Subagent settings | Applied to the live session via `session.rpc.tools.updateSubagentSettings`. |
 | Policy block | At session start a `<model-routing-policy>` block is injected so the agent routes on purpose. |
 | Data snapshot | `model-router/data/models-enriched.json`: vendor, price, benchmark notes and speed for 279 models, regenerated every week by a GitHub Action. |
