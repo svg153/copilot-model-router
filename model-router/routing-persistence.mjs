@@ -45,7 +45,7 @@ import {
 } from "./routing-core.mjs";
 
 import { writeAtomic } from "./persistence/atomic-write.mjs";
-import { RENAME_MARKER, ROUTERS_BAK_DIR, ROUTERS_DIR, ROUTING_BAK_FILE, ROUTING_FILE } from "./persistence/paths.mjs";
+import { RENAME_MARKER, ROUTERS_BAK_DIR, ROUTERS_DIR, ROUTING_BAK_FILE, ROUTING_CORRUPT_FILE, ROUTING_FILE } from "./persistence/paths.mjs";
 import { loadRouters, routersRevision } from "./persistence/router-files.mjs";
 import { commitJournaledRename } from "./persistence/rename-journal.mjs";
 import { reconcileRoutersUnlocked } from "./persistence/recovery.mjs";
@@ -195,15 +195,27 @@ export async function undoRouters() {
  * A write identical to the current file carries no information; skipping the copy in
  * that case keeps a good backup alive through repeated no-op saves and resets. */
 async function backupRouting(nextJson) {
+    let raw;
     try {
-        const raw = await readFile(ROUTING_FILE, "utf8");
-        parseRouting(raw);
-        if (typeof nextJson === "string" && raw === nextJson) return false;
-        await copyFile(ROUTING_FILE, ROUTING_BAK_FILE);
-        return true;
+        raw = await readFile(ROUTING_FILE, "utf8");
     } catch {
+        return false; // missing or unreadable: there is nothing valid to back up
+    }
+    try {
+        parseRouting(raw);
+    } catch {
+        // Issue #843: the current file is corrupt. Quarantine its exact bytes in
+        // routing.json.corrupt BEFORE any write can replace them, so corruption
+        // is never destroyed without an explicit, inspectable copy (no silent
+        // data loss). If the quarantine copy itself fails the error propagates:
+        // failing the save is better than overwriting bytes we could not keep.
+        await copyFile(ROUTING_FILE, ROUTING_CORRUPT_FILE);
+        warnCorruptRoutingOnce("routing.json está dañado; sus bytes se han conservado en routing.json.corrupt antes de sobrescribirlo.");
         return false;
     }
+    if (typeof nextJson === "string" && raw === nextJson) return false;
+    await copyFile(ROUTING_FILE, ROUTING_BAK_FILE);
+    return true;
 }
 
 async function loadBackupRouting() {
@@ -221,9 +233,22 @@ async function loadBackupRouting() {
 // not touched yet must not block every unrelated save.
 const warnedInvalidPins = new Set();
 
-/** Test seam: forgets which unresolvable pins were already warned about. */
+// Issue #843: safe-mode diagnostics. A corrupt/unreadable routing.json degrades
+// to the backup or the defaults, but the degradation must not be silent: one
+// warning per process tells the user what happened and how to recover.
+let warnedCorruptRouting = false;
+
+function warnCorruptRoutingOnce(detail) {
+    if (warnedCorruptRouting) return;
+    warnedCorruptRouting = true;
+    console.warn(`[model-router] ${detail}`);
+}
+
+/** Test seam: forgets which unresolvable pins were already warned about (#388)
+ * and resets the once-per-process corrupt-routing warning (#843). */
 export function resetInvalidPinWarnings() {
     warnedInvalidPins.clear();
+    warnedCorruptRouting = false;
 }
 
 /**
@@ -258,6 +283,8 @@ export async function loadRouting(catalog) {
         // A missing file is the normal first-run case. Anything else (a lock held
         // by a scanner, a permissions blip) must not silently become the new truth.
         if (error?.code !== "ENOENT") {
+            // Issue #843: unreadable file — degrade safely, but say so once.
+            warnCorruptRoutingOnce("routing.json no se pudo leer; el servidor continúa en modo seguro con la última copia válida (routing.json.bak) o los valores por defecto.");
             const recovered = await loadBackupRouting();
             if (recovered) return heal(recovered);
         }
@@ -268,6 +295,10 @@ export async function loadRouting(catalog) {
     } catch {
         // Corrupt on disk: prefer the last known-good config over generated defaults.
         const recovered = await loadBackupRouting();
+        // Issue #843: safe mode must be visible, never silent.
+        warnCorruptRoutingOnce(recovered
+            ? "routing.json está dañado; modo seguro: se restauró la última copia válida (routing.json.bak). Restaura o corrige tu configuración desde el panel de routing."
+            : "routing.json está dañado y no hay copia de seguridad válida; modo seguro: se usan los valores por defecto. Restaura tu configuración desde el panel de routing o copiando artifacts/routing.json.bak sobre routing.json.");
         if (recovered) return heal(recovered);
         return heal(mergeRouting(defaultRoutingFor(cat), null));
     }
@@ -387,13 +418,26 @@ export async function undoRouting(catalog) {
     }
     if (curRaw === prevRaw)
         throw new ClientError("No hay cambios que deshacer: el enrutado ya está en esa versión.", "undo-noop");
+    // Issue #843: if the current file is corrupt, its bytes are quarantined and
+    // are NOT copied into routing.json.bak — a good backup must never be
+    // replaced by garbage the undo is meant to replace.
+    let corruptCurrent = false;
+    if (curRaw !== null) {
+        try {
+            parseRouting(curRaw);
+        } catch {
+            corruptCurrent = true;
+            await copyFile(ROUTING_FILE, ROUTING_CORRUPT_FILE);
+            warnCorruptRoutingOnce("routing.json está dañado; sus bytes se han conservado en routing.json.corrupt antes de que el undo lo reemplace.");
+        }
+    }
     await mkdir(dirname(ROUTING_FILE), { recursive: true });
     await writeAtomic(ROUTING_FILE, prevRaw);
     // Issue #639: the swap-back of the replaced file into routing.json.bak goes
     // through writeAtomic (tmp + rename) like every other persistence write, so
     // a crash mid-copy leaves the previous backup byte-for-byte intact instead
     // of a truncated file that would corrupt the next undo's restore.
-    if (curRaw === null) await unlink(ROUTING_BAK_FILE).catch(() => {});
+    if (curRaw === null || corruptCurrent) await unlink(ROUTING_BAK_FILE).catch(() => {});
     else await writeAtomic(ROUTING_BAK_FILE, curRaw);
     return loadRouting(catalog);
 }

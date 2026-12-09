@@ -60,6 +60,7 @@ const DOC_RELATIVE_RE = /^[./]{1,2}\//;
 export const RUNTIME_PATHS = new Set([
   'artifacts/routing.json',
   'artifacts/routing.json.bak',
+  'artifacts/routing.json.corrupt',
   'model-router/artifacts/routing.json',
   'routers/',
   'routers.bak/',

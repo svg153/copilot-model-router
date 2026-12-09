@@ -443,6 +443,28 @@ se recupera automáticamente el `.bak` en lugar de caer a los valores por defect
 que un *Restaurar por defecto* accidental o un archivo corrupto se puede deshacer a
 mano copiando el `.bak` sobre el `.json`.
 
+### Router corrupto: modo seguro y recuperación
+
+Si `routing.json` está dañado (JSON truncado o inválido) o no se puede leer, el
+servidor **no falla**: arranca en *modo seguro*.
+
+- **Detección**: al leer `routing.json` en el arranque (o en la primera lectura),
+  un JSON que no parsea dispara un aviso una vez por proceso en el log local de la
+  extensión: `[model-router] routing.json está dañado; modo seguro: …`. El canvas
+  nunca recibe el detalle interno.
+- **Comportamiento en modo seguro**: si existe `artifacts/routing.json.bak` y parsea,
+  se restaura esa última copia válida; si no, se usan los valores por defecto. El
+  archivo corrupto **no se modifica** en la ruta de lectura.
+- **Sin pérdida silenciosa**: cualquier escritura posterior (`POST /routing`,
+  `/reset`, `/routers/import`, `undo`) cuarentena los bytes corruptos en
+  `artifacts/routing.json.corrupt` **antes** de sobrescribirlos, y un `undo` nunca
+  copia un archivo corrupto dentro del `.bak`. Si la cuarentena fallara, el guardado
+  aborta en vez de destruir los bytes.
+- **Recuperación manual**: inspecciona `routing.json.corrupt` y restaura tu
+  configuración copiando `routing.json.bak` sobre `routing.json` (o corrigiendo el
+  JSON a mano), o usa *Restaurar por defecto* desde el panel. El gate de regresión
+  de este flujo es `model-router/test/routing-corrupt-startup.test.mjs`.
+
 Opcionalmente, `COPILOT_ROUTER_FSYNC=1` refuerza cada escritura atómica: el fichero
 temporal se sincroniza a disco (en Windows, `FlushFileBuffers`) antes del `rename`,
 así que un corte de luz no puede dejar un destino cuyos bytes nunca llegaron al

@@ -12,6 +12,12 @@ import { COPILOT_HOME } from "../routing-core.mjs";
 export const ARTIFACT_DIR = join(COPILOT_HOME, "extensions", "model-router", "artifacts");
 export const ROUTING_FILE = join(ARTIFACT_DIR, "routing.json");
 export const ROUTING_BAK_FILE = `${ROUTING_FILE}.bak`;
+/**
+ * Issue #843: quarantine for a routing.json that fails to parse. Written right
+ * before any write would replace the corrupt bytes, so corruption is never
+ * destroyed without an explicit copy the user can inspect and restore from.
+ */
+export const ROUTING_CORRUPT_FILE = `${ROUTING_FILE}.corrupt`;
 
 export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
 export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;

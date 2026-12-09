@@ -404,6 +404,28 @@ parse, the `.bak` is recovered automatically instead of falling back to the defa
 accidental *Restaurar por defecto* or a corrupted file can be undone by hand by copying the
 `.bak` over the `.json`.
 
+### Corrupt router: safe mode and recovery
+
+If `routing.json` is damaged (truncated or invalid JSON) or cannot be read, the server
+**does not fail**: it boots in *safe mode*.
+
+- **Detection**: when `routing.json` is read at boot (or on the first read), JSON that
+  does not parse emits one warning per process in the local extension log:
+  `[model-router] routing.json está dañado; modo seguro: …`. The canvas never receives
+  the internal detail.
+- **Safe-mode behavior**: if `artifacts/routing.json.bak` exists and parses, that last
+  valid copy is restored; otherwise the built-in defaults are used. The corrupt file is
+  **not modified** on the read path.
+- **No silent data loss**: any subsequent write (`POST /routing`, `/reset`,
+  `/routers/import`, `undo`) quarantines the corrupt bytes in
+  `artifacts/routing.json.corrupt` **before** overwriting them, and an `undo` never
+  copies a corrupt file into the `.bak`. If the quarantine copy fails, the save aborts
+  instead of destroying the bytes.
+- **Manual recovery**: inspect `routing.json.corrupt` and restore your configuration by
+  copying `routing.json.bak` over `routing.json` (or fixing the JSON by hand), or use
+  *Restaurar por defecto* from the panel. The regression gate for this flow is
+  `model-router/test/routing-corrupt-startup.test.mjs`.
+
 Optionally, `COPILOT_ROUTER_FSYNC=1` hardens every atomic write: the tmp file is synced to
 disk (`FlushFileBuffers` on Windows) before the `rename`, so a power loss cannot leave a
 target whose bytes never reached the platter. It costs one extra disk round-trip per save,
