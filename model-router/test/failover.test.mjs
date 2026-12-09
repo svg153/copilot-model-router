@@ -51,6 +51,19 @@ test("isFailoverableError: timeout-shaped errors fail over", () => {
     assert.equal(isFailoverableError(Object.assign(new Error("x"), { timeout: true })), true);
 });
 
+test("isFailoverableError: AbortError with an aborted caller signal never fails over (issue #853)", () => {
+    const controller = new AbortController();
+    controller.abort();
+    const userAbort = Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    assert.equal(isFailoverableError(userAbort, controller.signal), false);
+});
+
+test("isFailoverableError: network-shaped AbortError without an aborted signal still fails over (issue #853)", () => {
+    const networkAbort = Object.assign(new Error("socket aborted"), { name: "AbortError" });
+    assert.equal(isFailoverableError(networkAbort), true, "no signal at all: failoverable as before");
+    assert.equal(isFailoverableError(networkAbort, new AbortController().signal), true, "signal present but not aborted");
+});
+
 test("isFailoverableError: 4xx, ClientError and unclassed errors never fail over", () => {
     assert.equal(isFailoverableError(httpError(400)), false);
     assert.equal(isFailoverableError(httpError(404)), false);
@@ -97,6 +110,59 @@ test("failover on timeout: a stalled provider retries onto the alternate", async
     assert.deepEqual(calls, ["prov/a", "prov/b"]);
     assert.equal(out.servedBy, "prov/b");
     assert.equal(out.fallbackUsed, true);
+});
+
+test("no failover on user abort: a caller-aborted AbortError propagates, the alternate is never touched (issue #853)", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const abortError = Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    const { call, calls } = countingCall({ "prov/a": abortError, "prov/b": "ok" });
+    await assert.rejects(
+        runWithFailover({ call, model: "prov/a", fallbackOrder: ["prov/b"], signal: controller.signal }),
+        (err) => err === abortError,
+        "the caller's abort propagates untouched"
+    );
+    assert.deepEqual(calls, ["prov/a"], "no retry after the user cancelled");
+});
+
+test("failover on user abort is blocked even when the error looks like a provider fault (issue #853)", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { call, calls } = countingCall({ "prov/a": httpError(503), "prov/b": "ok" });
+    await assert.rejects(
+        runWithFailover({ call, model: "prov/a", fallbackOrder: ["prov/b"], signal: controller.signal }),
+        "an aborted signal stops the chain whatever the error shape"
+    );
+    assert.deepEqual(calls, ["prov/a"]);
+});
+
+test("failover still retries a network-shaped AbortError when the caller signal is NOT aborted (issue #853)", async () => {
+    const networkAbort = Object.assign(new Error("socket aborted"), { name: "AbortError" });
+    const { call, calls } = countingCall({ "prov/a": networkAbort, "prov/b": "ok" });
+    const out = await runWithFailover({
+        call,
+        model: "prov/a",
+        fallbackOrder: ["prov/b"],
+        signal: new AbortController().signal,
+    });
+    assert.deepEqual(calls, ["prov/a", "prov/b"], "no user abort: the chain runs as before");
+    assert.equal(out.servedBy, "prov/b");
+    assert.equal(out.fallbackUsed, true);
+});
+
+test("createFailoverRunner honours the caller signal: no retry after an abort (issue #853)", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let bCalls = 0;
+    const runner = createFailoverRunner({
+        call: async (model) => {
+            if (model === "prov/a") throw Object.assign(new Error("aborted"), { name: "AbortError" });
+            bCalls += 1;
+            return { served: model };
+        },
+    });
+    await assert.rejects(runner.run("prov/a", ["prov/b"], controller.signal));
+    assert.equal(bCalls, 0, "the alternate is never touched after a user abort");
 });
 
 test("no failover on 4xx: the provider's answer is definitive and rethrown", async () => {
