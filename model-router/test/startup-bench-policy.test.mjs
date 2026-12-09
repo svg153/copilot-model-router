@@ -1,9 +1,9 @@
-// Guard #840: the server cold-start bench must stay in sync across three
+// Guard #840/#857: the server cold-start bench must stay in sync across three
 // artifacts:
 //   1. the `bench:startup` script in package.json,
-//   2. the `startup-bench` job in .github/workflows/test.yml (NON-blocking
-//      during the calibration phase: job-level continue-on-error, the #789/#804
-//      promotion path),
+//   2. the `startup-bench` job in .github/workflows/test.yml (BLOCKING since
+//      issue #857: the job-level continue-on-error was removed after the
+//      calibration samples; it must never come back silently),
 //   3. the STARTUP_BUDGET_MS env-tunable soft budget in
 //      scripts/startup-bench.mjs.
 // Plus the acceptance proof: an artificial regression (a budget smaller than
@@ -39,15 +39,15 @@ test("package.json declares the cold-start bench script", async () => {
     );
 });
 
-test("test.yml startup-bench job runs the bench non-blocking (#840)", async () => {
+test("test.yml startup-bench job runs the bench blocking (#840, promoted in #857)", async () => {
     const workflow = await read(".github/workflows/test.yml");
     const match = new RegExp(`^  startup-bench:\\r?\\n((?:(?!^  \\S)[\\s\\S])*)`, "m").exec(workflow);
     assert.ok(match, "startup-bench job not found in .github/workflows/test.yml");
     assert.match(match[1], /npm run bench:startup/, "job does not run the bench npm script (#840)");
-    assert.match(
+    assert.doesNotMatch(
         match[1],
-        /^\s*continue-on-error:\s*true\s*$/m,
-        "the job must stay non-blocking (continue-on-error) until the #840 promotion rule is met"
+        /^\s*continue-on-error:/m,
+        "the job is blocking since #857: continue-on-error must not come back"
     );
 });
 
