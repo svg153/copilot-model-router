@@ -32,12 +32,15 @@ function cloneRouterForEditor(router) {
   };
   // Issue #746: la edición no debe perder la prioridad que dan los botones ▲/▼.
   if (Number.isSafeInteger(router.priority)) copy.priority = router.priority;
+  // Issue #858: sin esto, abrir «Editar» y guardar perdería la cadena de
+  // fallback del documento (fallbackOrder, #838) al re-clonar para el editor.
+  copy.fallbackOrder = Array.isArray(router.fallbackOrder) ? router.fallbackOrder.slice() : [];
   return copy;
 }
 
 function renderRouterEditor(router) {
   routerEditorDraft = router ? cloneRouterForEditor(router) : (routerEditorDraft || {
-    name: "", displayName: "", description: "", switching: "manual", routes: [blankRouterRoute()]
+    name: "", displayName: "", description: "", switching: "manual", routes: [blankRouterRoute()], fallbackOrder: []
   });
   var draft = routerEditorDraft;
   var host = clear("routerEditor");
@@ -130,6 +133,26 @@ function renderRouterEditor(router) {
   });
   host.append(routesHost);
 
+  // Issue #858: cadena de fallback del router, antes solo editable a mano en
+  // routing.json. Reusa el picker de catálogo y los chips de la pestaña de
+  // routing (fallbackRow/openFallbackPicker — mismo <script> global en la
+  // página real) y pinta solo su sección para no re-clonar el draft vía
+  // renderRouterEditor. Los harnesses que montan CLIENT_ROUTERS sin el chunk
+  // de routing (bench-renderer) no tienen esos helpers: la sección degrada a
+  // ausente en vez de romper el render del editor.
+  if (typeof fallbackRow === "function" && typeof openFallbackPicker === "function") {
+    var fallbackHost = el("div", {});
+    function paintRouterFallback() {
+      fallbackHost.replaceChildren();
+      fallbackRow("120px", fallbackHost,
+        function () { return draft.fallbackOrder || []; },
+        paintRouterFallback,
+        function (next) { draft.fallbackOrder = next; });
+    }
+    paintRouterFallback();
+    host.append(fallbackHost);
+  }
+
   host.append(el("div", { style: { marginTop: "8px", display: "flex", gap: "6px" } }, [
     el("button", {
       className: "mini", textContent: L("+ Añadir ruta", "+ Add route"),
@@ -163,6 +186,12 @@ async function doSaveRouter(originalName) {
       if (route.enforcement === "required") entry.enforcement = "required";
       return entry;
     });
+  // Issue #858: la cadena de fallback se persiste tal cual la eligió el picker
+  // (ids del catálogo). Vacía = ausente (sin failover, #838); el servidor la
+  // vuelve a validar contra el catálogo en /routers/save (pins-unconfirmed).
+  var fallbackOrder = (Array.isArray(draft.fallbackOrder) ? draft.fallbackOrder : [])
+    .filter(function (id) { return typeof id === "string" && id.trim(); });
+  if (fallbackOrder.length) doc.fallbackOrder = fallbackOrder;
   // Issue #146: cuando este guardado renombra el router, el servidor necesita el
   // nombre anterior para borrar el fichero previo en vez de dejarlo huérfano.
   if (originalName && originalName !== name) doc.originalName = originalName;

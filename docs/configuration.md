@@ -192,6 +192,11 @@ are not model-pinned provider calls, so failover does not apply to them; the
 loopback server only serves configuration/catalog APIs and makes no provider calls
 of its own, so there is no provider response surface over HTTP to report on.
 
+Since issue #858 the router list and the router editor expose the chain in the UI:
+each router card shows its configured `fallback` chain, and the editor edits it with
+the same catalog picker used by the routing tab. Empty chain means no failover, and
+`/routers/save` revalidates the ids against the catalog before persisting.
+
 Un router puede activar una cadena de failover automático con `fallbackOrder` en
 `routing.json`. El default es ausente/vacío, lo que significa **sin failover**: el
 comportamiento no cambia salvo que se opte explícitamente. Si el proveedor fijado de una
@@ -214,6 +219,12 @@ el log de la extensión. Las fetchs de catálogo y enriquecimiento no son llamad
 fijadas a un proveedor, así que el failover no aplica a ellas; el servidor loopback
 solo sirve APIs de configuración/catálogo y no hace llamadas a proveedores por su
 cuenta, así que no hay superficie de respuesta HTTP del proveedor que reportar.
+
+Desde la issue #858 la lista de routers y el editor de router exponen la cadena en la
+UI: cada tarjeta de router muestra su cadena `fallback` configurada, y el editor la
+edita con el mismo picker de catálogo que usa la pestaña de routing. Una cadena vacía
+significa sin failover, y `/routers/save` revalida los ids contra el catálogo antes
+de persistir.
 
 ### Free text in route criteria / Texto libre en los criterios de ruta (issue #856)
 
