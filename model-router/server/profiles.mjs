@@ -199,6 +199,10 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
     // Issue #879: prompt-safety gate for every router, before any write —
     // a rejected import never partially applies (all-or-nothing).
     routerDocs.forEach((doc) => assertNoPromptUnsafe(doc, `El router «${doc.name}»`));
+    // Issue #892: the activeRouter snapshot carried by profile.routing carries
+    // the same free text (interpolated into <model-routing-policy> by
+    // activeRouterLines) and must pass the same gate before any write.
+    assertActiveRouterNoPromptUnsafe(profile.routing);
 
     // --- Apply under lock with optimistic concurrency (issue #687) ---
     // The snapshot, the routing write, the router writes, and the rollback on
@@ -359,6 +363,7 @@ export async function exportRouterProfile(rawName) {
  * @param {string} label - static, already-validated label for the message
  */
 function assertNoPromptUnsafe(doc, label) {
+    /** @type {Array<[string, unknown]>} */
     const fields = [["displayName", doc.displayName], ["description", doc.description]];
     if (Array.isArray(doc.routes)) {
         doc.routes.forEach((route, index) => {
@@ -368,6 +373,17 @@ function assertNoPromptUnsafe(doc, label) {
             }
         });
     }
+    assertPromptSafeFields(fields, label);
+}
+
+/**
+ * Shared field loop of the prompt-safety gates (#879/#892): the message never
+ * echoes the value (issue #705 pattern) — only the static field name.
+ *
+ * @param {Array<[string, unknown]>} fields - [field label, value] pairs
+ * @param {string} label - static, already-validated label for the message
+ */
+function assertPromptSafeFields(fields, label) {
     for (const [field, value] of fields) {
         if (hasPromptUnsafeContent(value)) {
             throw new ClientError(
@@ -376,6 +392,44 @@ function assertNoPromptUnsafe(doc, label) {
             );
         }
     }
+}
+
+/**
+ * Issue #892: the whole-profile gate extended to profile.routing.activeRouter.
+ * The activeRouter snapshot's free text (displayName, route name/when/guidance,
+ * fallbackOrder ids) is interpolated into the <model-routing-policy> section by
+ * activeRouterLines (routing/policy.mjs), and sanitizePromptText only
+ * neutralizes it at runtime — the import is the trust boundary. The label is
+ * static because the snapshot was never through normalizeRouterDoc, so its
+ * name must never be echoed back (issue #705 pattern).
+ *
+ * @param {any} routing - profile.routing of the imported profile
+ */
+function assertActiveRouterNoPromptUnsafe(routing) {
+    const active = routing.activeRouter;
+    if (active === undefined || active === null) return;
+    const label = "El enrutador activo del perfil";
+    if (typeof active === "string") {
+        // Legacy shape: activeRouter as a bare router name (issue #68 era).
+        assertPromptSafeFields([["name", active]], label);
+        return;
+    }
+    if (typeof active !== "object" || Array.isArray(active)) return;
+    /** @type {Array<[string, unknown]>} */
+    const fields = [["displayName", active.displayName]];
+    if (Array.isArray(active.routes)) {
+        active.routes.forEach((route, index) => {
+            if (route && typeof route === "object" && !Array.isArray(route)) {
+                fields.push([`routes[${index}].name`, route.name]);
+                fields.push([`routes[${index}].when`, route.when]);
+                fields.push([`routes[${index}].guidance`, route.guidance]);
+            }
+        });
+    }
+    if (Array.isArray(active.fallbackOrder)) {
+        active.fallbackOrder.forEach((id, index) => fields.push([`fallbackOrder[${index}]`, id]));
+    }
+    assertPromptSafeFields(fields, label);
 }
 
 /**
