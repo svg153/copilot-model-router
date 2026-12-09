@@ -1058,3 +1058,95 @@ fallas one-shot y nunca deben envolverse con `withFlakyRetry`. La cobertura vive
 `model-router/test/e2e-flaky-retry.test.mjs`; la resiliencia de teardown de #143
 (`removeTempDir`/`retryTransientFs` en `model-router/test/suite-helpers.mjs`) no cambia y
 sigue siendo el único reintento en la ruta de limpieza.
+
+## 16. Request-path latency budgets: routing-resolution and HTTP round-trip / Presupuestos de latencia de la ruta de petición: routing-resolution y round-trip HTTP (issue #880)
+
+EN: `npm run bench:startup` (issue #880) now measures two **request-path** phases on top of
+the #840 cold-start gate, both against a committed baseline in
+`scripts/startup-bench.baseline.json`:
+
+- **routing-resolution** — `normalizeRoutingModels()` (the heal path every routing read
+  takes) over a synthetic routing document (4 roles + 24 subagents with bare pins like
+  `plan`) and a bounded catalog (~162 models across 5 providers), `--resolve-iters` times
+  (default `STARTUP_BENCH_RESOLVE_ITERS`, 100).
+- **http-round-trip** — one full `POST /routers/save` + `POST /routers/apply` exchange over
+  real HTTP against the in-process server (throwaway `COPILOT_HOME`, injected catalog),
+  `--rt-iters` times (default `STARTUP_BENCH_RT_ITERS`, 5).
+
+Budget model: the gated statistic is the **p95** of each phase. A phase **fails when the
+p95 leaves the relative ±15% band** vs the committed baseline (`--rel-threshold` /
+`STARTUP_BENCH_REL_THRESHOLD`, `DEFAULT_REL_THRESHOLD = 0.15`) — including suspicious
+*improvements*, since a 15% speedup on these paths means the measurement changed, not that
+the code got better. Before failing, the phase **re-measures up to `--retries` extra
+attempts** (default `STARTUP_BENCH_RETRIES`, 2): best-of-N inside the band passes, otherwise
+every attempt's p95/ratio is printed on stderr. Exit codes keep the #275 convention: 0
+pass, 1 breach or cold-start FAIL, 2 usage error (including a missing baseline).
+
+Modes and flags:
+
+| Flag / env | Effect |
+| ---------- | ------ |
+| `--calibrate` | Measure both phases only (no cold boot, no gate) and print a parseable JSON report (samples + p95 per phase); exit 0. First step after any intentional request-path change. |
+| `--update-baseline` | Recalibrate the committed baseline (cold boot must still pass first). Run on the gated runtime: node/OS variance between the CI runner and a dev machine easily exceeds the ±15% band. |
+| `--no-gate` | Report p95 values without consulting the baseline. |
+| `--baseline PATH` | Use a different baseline file. |
+| `--resolve-iters` / `STARTUP_BENCH_RESOLVE_ITERS` | routing-resolution iterations (default 100). |
+| `--rt-iters` / `STARTUP_BENCH_RT_ITERS` | save+apply round-trip iterations (default 5). |
+| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Relative band, e.g. `0.15` = ±15%. |
+| `--retries` / `STARTUP_BENCH_RETRIES` | Extra measurement attempts before a breach fails (default 2; `0` disables retries). |
+
+Calibration (#880): the committed baseline was generated with
+`node scripts/startup-bench.mjs --update-baseline` on node `v26.10.0` / win32 (2026-12-09):
+routing-resolution p95 ≈ **0.093 ms** (100 iters) and http round-trip p95 ≈ **19.4 ms**
+(5 iters). The file records `node`/`platform` so drift is visible; if CI (node 22 /
+linux) breaches the band on runtime variance rather than a real regression, rerun the job's
+`--update-baseline` on the CI runtime and commit the regenerated file, per the docs above.
+The baseline file, the `--calibrate` JSON contract, the gated healthy run, an artificial
+relative breach (exit 1) and the missing-baseline usage error (exit 2) are machine-checked
+by `model-router/test/startup-bench-policy.test.mjs`.
+
+ES: `npm run bench:startup` (issue #880) ahora mide dos fases de la **ruta de petición**
+encima del gate de arranque en frío de #840, ambas contra un baseline commiteado en
+`scripts/startup-bench.baseline.json`:
+
+- **routing-resolution** — `normalizeRoutingModels()` (la ruta de healing que toma toda
+  lectura de routing) sobre un documento de routing sintético (4 roles + 24 subagentes con
+  pins desnudos como `plan`) y un catálogo acotado (~162 modelos en 5 providers),
+  `--resolve-iters` veces (default `STARTUP_BENCH_RESOLVE_ITERS`, 100).
+- **http-round-trip** — un intercambio completo `POST /routers/save` +
+  `POST /routers/apply` por HTTP real contra el servidor in-process (`COPILOT_HOME`
+  desechable, catálogo inyectado), `--rt-iters` veces (default `STARTUP_BENCH_RT_ITERS`, 5).
+
+Modelo de presupuesto: la estadística gateada es la **p95** de cada fase. Una fase
+**falla cuando la p95 sale de la banda relativa ±15%** vs el baseline commiteado
+(`--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD`, `DEFAULT_REL_THRESHOLD = 0.15`) —
+incluyendo *mejoras* sospechosas, porque un speedup del 15% en estas rutas significa que
+la medición cambió, no que el código haya mejorado. Antes de fallar, la fase
+**vuelve a medir hasta `--retries` intentos extra** (default `STARTUP_BENCH_RETRIES`, 2):
+best-of-N dentro de la banda pasa; si no, se imprimen en stderr el p95/ratio de cada
+intento. Los códigos de salida mantienen la convención de #275: 0 pass, 1 breach o FAIL de
+arranque en frío, 2 error de uso (incluido un baseline ausente).
+
+Modos y flags:
+
+| Flag / env | Efecto |
+| ---------- | ------ |
+| `--calibrate` | Mide solo las dos fases (sin cold boot, sin gate) e imprime un informe JSON parseable (muestras + p95 por fase); exit 0. Primer paso tras cualquier cambio intencional en la ruta de petición. |
+| `--update-baseline` | Recalibra el baseline commiteado (el cold boot debe pasar primero). Ejecutar en el runtime gateado: la varianza node/SO entre el runner de CI y una máquina de dev supera con facilidad la banda ±15%. |
+| `--no-gate` | Reporta los p95 sin consultar el baseline. |
+| `--baseline PATH` | Usa otro fichero de baseline. |
+| `--resolve-iters` / `STARTUP_BENCH_RESOLVE_ITERS` | Iteraciones de routing-resolution (default 100). |
+| `--rt-iters` / `STARTUP_BENCH_RT_ITERS` | Iteraciones de round-trip save+apply (default 5). |
+| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Banda relativa, p. ej. `0.15` = ±15%. |
+| `--retries` / `STARTUP_BENCH_RETRIES` | Intentos de medición extra antes de que un breach falle (default 2; `0` desactiva reintentos). |
+
+Calibración (#880): el baseline commiteado se generó con
+`node scripts/startup-bench.mjs --update-baseline` sobre node `v26.10.0` / win32
+(2026-12-09): routing-resolution p95 ≈ **0.093 ms** (100 iters) y http round-trip p95 ≈
+**19.4 ms** (5 iters). El fichero registra `node`/`platform` para que la deriva sea
+visible; si CI (node 22 / linux) breachea la banda por varianza de runtime y no por una
+regresión real, volver a ejecutar `--update-baseline` en el runtime de CI y commitear el
+fichero regenerado, según la documentación anterior. El fichero de baseline, el contrato
+JSON de `--calibrate`, la corrida healthy gateada, un breach relativo artificial (exit 1) y
+el error de uso por baseline ausente (exit 2) los comprueba
+`model-router/test/startup-bench-policy.test.mjs`.

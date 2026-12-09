@@ -23,19 +23,55 @@
 // .github/workflows/test.yml is now BLOCKING. Threshold + calibration data:
 // docs/testing-ci.md (section 14).
 //
+// Issue #880: request-path latency budgets — routing resolution + the
+// save/apply HTTP round-trip. The #840/#857 cold-start gate stops the clock at
+// the first GET /data 200; nothing gated what happens on EVERY request after
+// that: healing the routing config's model pins (routing resolution) and the
+// full save router -> apply router HTTP round-trip a session performs. A
+// regression there used to pass unnoticed.
+//
+// Two new phases run after the cold-start gate:
+//   routingResolution — normalizeRoutingModels() over a realistic routing
+//       document (4 roles + 24 subagent pins, 162-model catalog with bare pins
+//       that must heal) x N in-process iterations; p95 of the per-iteration
+//       cost is the gated statistic.
+//   httpRoundTrip     — POST /routers/save + POST /routers/apply over real
+//       HTTP against a booted startServer() (throwaway COPILOT_HOME, same
+//       isolation as the cold boot); p95 of the combined round-trip is gated.
+//
+// Budget model (#880 spec): RELATIVE to the committed baseline in
+// scripts/startup-bench.baseline.json — the phase fails when its p95 improves
+// OR worsens more than ±15% vs the baseline (default; tunable), because both
+// directions signal a real change in the request path. On a breach the phase
+// is re-measured (default 2 retries) and any attempt landing inside the band
+// passes — best-of-N keeps runner variance from flaking the gate. Modes:
+//   --calibrate        measure both phases once, print the samples as JSON,
+//                      no cold boot and no gate (the CI sampling flow from the
+//                      issue spec).
+//   --update-baseline  measure once and rewrite scripts/startup-bench.baseline.json.
+//   --no-gate          measure, report, never fail on the relative band.
+// Methodology + calibration numbers: docs/testing-ci.md section 16.
+//
 // Usage:
 //   npm run bench:startup
 //   node scripts/startup-bench.mjs [--runs N]
 //   STARTUP_BUDGET_MS=M  budget in ms (default 2000, calibrated on CI in #857)
 //   STARTUP_BENCH_RUNS=N runs per bench (default 3)
+//   #880 request-path options:
+//   [--calibrate] [--update-baseline] [--no-gate] [--baseline PATH]
+//   [--resolve-iters N | STARTUP_BENCH_RESOLVE_ITERS=N]   (default 100)
+//   [--rt-iters N | STARTUP_BENCH_RT_ITERS=N]             (default 5)
+//   [--rel-threshold F | STARTUP_BENCH_REL_THRESHOLD=F]   (default 0.15 = ±15%)
+//   [--retries N | STARTUP_BENCH_RETRIES=N]               (default 2)
 //
 // Exit codes (same convention as #275): 0 within budget, 1 budget breach or a
-// failed boot probe, 2 usage error (bad option/env value).
+// failed boot probe, 2 usage error (bad option/env value, missing baseline).
 
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 
@@ -52,6 +88,13 @@ const DEFAULT_RUNS = 3;
 // Issue #555 lesson: bound the child probes so a regression that stalls the
 // event loop fails fast instead of hanging until the CI job timeout.
 const CHILD_TIMEOUT_MS = 60000;
+
+// Issue #880 request-path defaults (see header + docs/testing-ci.md §16).
+const DEFAULT_BASELINE_PATH = join(ROOT, "scripts", "startup-bench.baseline.json");
+const DEFAULT_RESOLVE_ITERS = 100;
+const DEFAULT_RT_ITERS = 5;
+const DEFAULT_REL_THRESHOLD = 0.15; // fail when p95 moves >±15% vs baseline
+const DEFAULT_RETRIES = 2; // extra measurement attempts before a breach fails
 
 function usageError(message) {
     console.error(`startup bench: ${message}`);
@@ -84,6 +127,270 @@ function readRuns() {
         usageError(`STARTUP_BENCH_RUNS expects a positive integer, got "${raw}"`);
     }
     return value;
+}
+
+// --- issue #880 option readers ------------------------------------------------
+
+function readFlagInt(flag, envName, fallback) {
+    const i = process.argv.indexOf(flag);
+    if (i > 0) {
+        const value = Number(process.argv[i + 1]);
+        if (!Number.isInteger(value) || value <= 0) {
+            usageError(`${flag} expects a positive integer, got "${process.argv[i + 1]}"`);
+        }
+        return value;
+    }
+    const raw = process.env[envName];
+    if (raw === undefined || raw === "") return fallback;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+        usageError(`${envName} expects a positive integer, got "${raw}"`);
+    }
+    return value;
+}
+
+function readFlagNumber(flag, envName, fallback) {
+    const i = process.argv.indexOf(flag);
+    if (i > 0) {
+        const value = Number(process.argv[i + 1]);
+        if (!Number.isFinite(value) || value <= 0) {
+            usageError(`${flag} expects a positive number, got "${process.argv[i + 1]}"`);
+        }
+        return value;
+    }
+    const raw = process.env[envName];
+    if (raw === undefined || raw === "") return fallback;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) {
+        usageError(`${envName} expects a positive number, got "${raw}"`);
+    }
+    return value;
+}
+
+function readBaselinePath() {
+    const i = process.argv.indexOf("--baseline");
+    if (i > 0 && process.argv[i + 1]) return resolve(process.argv[i + 1]);
+    return DEFAULT_BASELINE_PATH;
+}
+
+// --- issue #880 synthetic datasets ---------------------------------------------
+// A realistic-but-bounded catalog (4 providers x 40 models + the custom pair)
+// and a routing document whose bare pins ("plan") must heal against it, so the
+// resolution phase exercises the same normalizeRoutingModels path every
+// routing read takes.
+
+function buildLatencyProviders() {
+    const providers = [{
+        name: "custom",
+        label: "Custom",
+        id: "custom",
+        models: [
+            { id: "custom/plan", label: "Custom plan", vendor: "custom", tier: "mid", context: 128000, external: false, vendorSource: "snapshot" },
+            { id: "custom/execute", label: "Custom execute", vendor: "custom", tier: "mid", context: 128000, external: false, vendorSource: "snapshot" },
+        ],
+    }];
+    for (let p = 0; p < 4; p += 1) {
+        const models = [];
+        for (let m = 0; m < 40; m += 1) {
+            models.push({
+                id: `bench/provider-${p}/model-${m}`,
+                label: `Bench model ${p}-${m}`,
+                vendor: `vendor-${(m % 5) + 1}`,
+                tier: ["cheap", "mid", "premium"][m % 3],
+                context: 128000,
+                external: m % 2 === 0,
+                vendorSource: "snapshot",
+            });
+        }
+        providers.push({ name: `provider-${p}`, label: `Provider ${p}`, id: `provider-${p}`, models });
+    }
+    return providers;
+}
+
+function buildLatencyRouting() {
+    const agents = {};
+    for (let i = 0; i < 24; i += 1) {
+        agents[`bench-agent-${String(i).padStart(2, "0")}`] = {
+            model: i % 2 === 0 ? "plan" : "custom/execute", // "plan" is a bare pin that heals to custom/plan
+            effort: ["low", "medium", "high"][i % 3],
+            policy: i % 2 === 0 ? "required" : "preferred",
+        };
+    }
+    return {
+        version: 1,
+        roles: {
+            orchestrate: { model: "custom/plan", effort: "high" },
+            plan: { model: "plan", effort: "high" },
+            execute: { model: "custom/execute", effort: "medium" },
+            verify: { model: "custom/execute", effort: "low" },
+        },
+        subagents: { agents },
+        activeRouter: "",
+    };
+}
+
+// --- issue #880 measurement ------------------------------------------------------
+
+/** Throwaway COPILOT_HOME for the in-process phases (routing + HTTP round-trip). */
+async function makeLatencyHome() {
+    const home = await mkdtemp(join(tmpdir(), "router-880-bench-"));
+    const artifacts = join(home, "extensions", "model-router", "artifacts");
+    const routersDir = join(home, "extensions", "model-router", "routers");
+    await mkdir(artifacts, { recursive: true });
+    await mkdir(routersDir, { recursive: true });
+    await writeFile(
+        join(artifacts, "routing.json"),
+        JSON.stringify({ version: 1, roles: {}, subagents: { agents: {} } })
+    );
+    return home;
+}
+
+/** p95 of a sample set (nearest-rank); the gated statistic for both phases. */
+function p95Of(samples) {
+    const sorted = [...samples].sort((a, b) => a - b);
+    const index = Math.max(0, Math.ceil(0.95 * sorted.length) - 1);
+    return sorted[index];
+}
+
+/** routingResolution: normalizeRoutingModels() over the full routing document. */
+async function measureRoutingResolution(iters) {
+    const { normalizeRoutingModels } = await import(pathToFileURL(join(ROOT, "model-router", "routing.mjs")).href);
+    const models = buildLatencyProviders().flatMap((provider) => provider.models);
+    const routing = buildLatencyRouting();
+    const op = () => {
+        const healed = normalizeRoutingModels(routing, models);
+        if (!healed || healed.version !== 1) {
+            throw new Error("startup bench: routing resolution returned an unexpected document");
+        }
+    };
+    await op(); // warm-up: JIT the healing path
+    const samples = [];
+    for (let i = 0; i < iters; i += 1) {
+        const t0 = performance.now();
+        op();
+        samples.push(performance.now() - t0);
+    }
+    return samples;
+}
+
+/** httpRoundTrip: POST /routers/save + POST /routers/apply over real HTTP. */
+async function measureHttpRoundTrip(home, iters) {
+    // COPILOT_HOME must be set BEFORE routing-persistence/server resolve paths
+    // at module load (same ordering rule as the cold-boot child).
+    process.env.COPILOT_HOME = home;
+    const routingUrl = pathToFileURL(join(ROOT, "model-router", "routing.mjs")).href;
+    const serverUrl = pathToFileURL(join(ROOT, "model-router", "server.mjs")).href;
+    const { setDefaultCatalogLoader } = await import(routingUrl);
+    const providers = buildLatencyProviders();
+    // save/apply validate pins against detectedCatalog(); feed it the same
+    // providers the server's fetchCatalog returns so nothing is "unresolved".
+    setDefaultCatalogLoader(async () => providers);
+    const { startServer } = await import(serverUrl);
+    const entry = await startServer({
+        fetchCatalog: async () => ({ providers, source: "bench", fetchedAt: "" }),
+        fetchBenchmarks: async () => ({ rows: [], meta: {}, source: "none" }),
+        applySubagentSettings: async () => true,
+        logError: () => {},
+    });
+    const routerBody = JSON.stringify({
+        version: 1,
+        name: "bench-latency",
+        switching: "manual",
+        routes: [{ name: "plan", models: ["custom/plan"] }],
+    });
+    const applyBody = JSON.stringify({ name: "bench-latency" });
+    const post = async (path, body) => {
+        const res = await fetch(`${entry.url}${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-router-token": entry.token },
+            body,
+        });
+        const text = await res.text();
+        if (res.status !== 200) {
+            throw new Error(`startup bench: POST ${path} answered ${res.status}: ${text.slice(0, 300)}`);
+        }
+    };
+    try {
+        await post("routers/save", routerBody); // warm-up: JIT + first-write path
+        await post("routers/apply", applyBody);
+        const samples = [];
+        for (let i = 0; i < iters; i += 1) {
+            const t0 = performance.now();
+            await post("routers/save", routerBody);
+            await post("routers/apply", applyBody);
+            samples.push(performance.now() - t0);
+        }
+        return samples;
+    } finally {
+        entry.server.closeAllConnections?.();
+        await new Promise((resolveClose) => { entry.server.close(resolveClose); });
+    }
+}
+
+/** Measure both #880 phases once each against a throwaway home; returns samples. */
+async function measureLatencySamples({ resolveIters, rtIters }) {
+    const home = await makeLatencyHome();
+    try {
+        const routingSamples = await measureRoutingResolution(resolveIters);
+        const httpSamples = await measureHttpRoundTrip(home, rtIters);
+        return { routingSamples, httpSamples };
+    } finally {
+        await rm(home, { recursive: true, force: true }).catch(() => {});
+    }
+}
+
+/**
+ * Run one gated phase: measure, and on a ±band breach re-measure up to
+ * `retries` extra times — any attempt inside the band passes (best-of-N),
+ * otherwise the closest attempt reports the breach.
+ */
+async function runGatedPhase(name, measure, baselineP95, { relThreshold, retries }) {
+    const attempts = [];
+    let closest = null;
+    for (let attempt = 1; attempt <= retries + 1; attempt += 1) {
+        const samples = await measure();
+        const p95Ms = p95Of(samples);
+        const ratio = baselineP95 > 0 ? p95Ms / baselineP95 : Number.NaN;
+        attempts.push({ attempt, p95Ms, ratio });
+        if (Number.isFinite(ratio) && Math.abs(ratio - 1) <= relThreshold) {
+            return { name, p95Ms, ratio, attempts, verdict: "ok" };
+        }
+        if (!closest || Math.abs(ratio - 1) < Math.abs(closest.ratio - 1)) {
+            closest = { p95Ms, ratio };
+        }
+    }
+    return { name, p95Ms: closest.p95Ms, ratio: closest.ratio, attempts, verdict: "BREACH" };
+}
+
+function loadBaseline(baselinePath) {
+    if (!existsSync(baselinePath)) {
+        console.error(`startup bench: no baseline at ${baselinePath} — create it with ` +
+            "`node scripts/startup-bench.mjs --update-baseline`, or pass --no-gate for a report-only run.");
+        process.exit(2);
+    }
+    let baseline;
+    try {
+        baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
+    } catch (error) {
+        console.error(`startup bench: baseline ${baselinePath} is not valid JSON (${error.message})`);
+        process.exit(2);
+    }
+    return baseline;
+}
+
+function writeBaseline(baselinePath, { resolveIters, rtIters, routingP95, httpP95 }) {
+    const payload = {
+        "//": "Request-path latency baseline (issue #880). Regenerate after an intentional " +
+            "request-path change, ideally on the CI runtime: node scripts/startup-bench.mjs --update-baseline",
+        generatedAt: new Date().toISOString(),
+        node: process.version,
+        platform: process.platform,
+        phases: {
+            routingResolution: { p95Ms: routingP95, iters: resolveIters },
+            httpRoundTrip: { p95Ms: httpP95, iters: rtIters },
+        },
+    };
+    writeFileSync(baselinePath, JSON.stringify(payload, null, 2) + "\n");
 }
 
 /** Child mode: boot the real server and time until the first 200 on /data. */
@@ -145,6 +452,47 @@ async function main() {
 
     const budgetMs = readBudgetMs();
     const runs = readRuns();
+    const calibrate = process.argv.includes("--calibrate");
+    const updateBaseline = process.argv.includes("--update-baseline");
+    const noGate = process.argv.includes("--no-gate");
+    const baselinePath = readBaselinePath();
+    const resolveIters = readFlagInt("--resolve-iters", "STARTUP_BENCH_RESOLVE_ITERS", DEFAULT_RESOLVE_ITERS);
+    const rtIters = readFlagInt("--rt-iters", "STARTUP_BENCH_RT_ITERS", DEFAULT_RT_ITERS);
+    const relThreshold = readFlagNumber("--rel-threshold", "STARTUP_BENCH_REL_THRESHOLD", DEFAULT_REL_THRESHOLD);
+    const retries = (() => {
+        const i = process.argv.indexOf("--retries");
+        if (i > 0) {
+            const value = Number(process.argv[i + 1]);
+            if (!Number.isInteger(value) || value < 0) {
+                usageError(`--retries expects a non-negative integer, got "${process.argv[i + 1]}"`);
+            }
+            return value;
+        }
+        const raw = process.env.STARTUP_BENCH_RETRIES;
+        if (raw === undefined || raw === "") return DEFAULT_RETRIES;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value < 0) {
+            usageError(`STARTUP_BENCH_RETRIES expects a non-negative integer, got "${raw}"`);
+        }
+        return value;
+    })();
+
+    // --- calibration mode (#880): sample the request-path phases, no gate -----
+    if (calibrate) {
+        const { routingSamples, httpSamples } = await measureLatencySamples({ resolveIters, rtIters });
+        const round = (values) => values.map((v) => Number(v.toFixed(3)));
+        const report = {
+            issue: 880,
+            generatedAt: new Date().toISOString(),
+            node: process.version,
+            platform: process.platform,
+            routingResolution: { iters: resolveIters, p95Ms: Number(p95Of(routingSamples).toFixed(3)), samples: round(routingSamples) },
+            httpRoundTrip: { iters: rtIters, p95Ms: Number(p95Of(httpSamples).toFixed(3)), samples: round(httpSamples) },
+        };
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return undefined;
+    }
+
     console.log(`startup bench (#840): ${runs} cold boot(s), budget ${budgetMs}ms (STARTUP_BUDGET_MS)`);
     const samples = [];
     for (let i = 0; i < runs; i += 1) {
@@ -161,6 +509,72 @@ async function main() {
                 "(threshold and calibration: docs/testing-ci.md section 14)"
         );
         process.exit(1);
+    }
+
+    // --- issue #880 request-path phases ----------------------------------------
+    console.log(`startup bench (#880): routing resolution x${resolveIters}, save+apply round-trips x${rtIters}`);
+    const home = await makeLatencyHome();
+    try {
+        if (updateBaseline) {
+            const routingP95 = p95Of(await measureRoutingResolution(resolveIters));
+            const httpP95 = p95Of(await measureHttpRoundTrip(home, rtIters));
+            writeBaseline(baselinePath, { resolveIters, rtIters, routingP95, httpP95 });
+            console.log(`  routing-resolution p95 ${routingP95.toFixed(3)}ms, http round-trip p95 ${httpP95.toFixed(3)}ms`);
+            console.log(`baseline written to ${baselinePath}`);
+            return undefined;
+        }
+
+        const baseline = noGate ? null : loadBaseline(baselinePath);
+        const phaseSpecs = [
+            {
+                name: "routingResolution",
+                label: "routing-resolution",
+                measure: () => measureRoutingResolution(resolveIters),
+            },
+            {
+                name: "httpRoundTrip",
+                label: "http-round-trip (save+apply)",
+                measure: () => measureHttpRoundTrip(home, rtIters),
+            },
+        ];
+        let breaches = 0;
+        for (const spec of phaseSpecs) {
+            if (!baseline) {
+                const p95Ms = p95Of(await spec.measure());
+                console.log(`  ${spec.label.padEnd(28)} p95 ${p95Ms.toFixed(3)}ms  [report]`);
+                continue;
+            }
+            const baselineP95 = baseline.phases?.[spec.name]?.p95Ms;
+            if (typeof baselineP95 !== "number" || baselineP95 <= 0) {
+                console.error(`startup bench: baseline has no valid p95Ms for phase "${spec.name}" — ` +
+                    "regenerate it with --update-baseline.");
+                process.exit(2);
+            }
+            const result = await runGatedPhase(spec.name, spec.measure, baselineP95, { relThreshold, retries });
+            const band = `±${(relThreshold * 100).toFixed(0)}%`;
+            const attemptsNote = result.attempts.length > 1
+                ? `, ${result.attempts.findIndex((a) => Math.abs(a.ratio - 1) <= relThreshold) + 1}/${result.attempts.length} attempts in band`
+                : "";
+            console.log(`  ${spec.label.padEnd(28)} p95 ${result.p95Ms.toFixed(3)}ms vs baseline ${baselineP95.toFixed(3)}ms ` +
+                `(${result.ratio.toFixed(2)}x, ${band}${attemptsNote}) -> [${result.verdict}]`);
+            if (result.verdict === "BREACH") {
+                breaches += 1;
+                for (const attempt of result.attempts) {
+                    console.error(`    attempt ${attempt.attempt}: p95 ${attempt.p95Ms.toFixed(3)}ms (ratio ${attempt.ratio.toFixed(2)}x)`);
+                }
+            }
+        }
+        if (breaches) {
+            console.error(
+                `startup bench: ${breaches} request-path phase(s) breached the ±${(relThreshold * 100).toFixed(0)}% ` +
+                    `relative band vs ${baselinePath} after retries — failing ` +
+                    "(methodology + calibration: docs/testing-ci.md section 16)"
+            );
+            process.exit(1);
+        }
+    } finally {
+        await rm(home, { recursive: true, force: true }).catch(() => {});
+        delete process.env.COPILOT_HOME;
     }
     return undefined;
 }

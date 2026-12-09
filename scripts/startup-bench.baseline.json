@@ -1,0 +1,16 @@
+{
+  "//": "Request-path latency baseline (issue #880). Regenerate after an intentional request-path change, ideally on the CI runtime: node scripts/startup-bench.mjs --update-baseline",
+  "generatedAt": "2026-12-09T06:45:51.030Z",
+  "node": "v26.10.0",
+  "platform": "win32",
+  "phases": {
+    "routingResolution": {
+      "p95Ms": 0.09329999999999927,
+      "iters": 100
+    },
+    "httpRoundTrip": {
+      "p95Ms": 19.417500000000018,
+      "iters": 5
+    }
+  }
+}
