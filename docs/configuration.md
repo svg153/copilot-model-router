@@ -245,6 +245,40 @@ cuenta que importar un perfil cuyo `when`/`guidance` contenga texto libre sigue
 significando **confiar en esa config**: la sanitización evita la fuga de secciones del
 prompt, no las instrucciones maliciosas dentro de un router que decidiste importar.
 
+### Profile export/import / Exportación e importación de perfiles (issue #879)
+
+EN: Routing profiles (the whole routing document, a single router, or a bulk
+selection) can be exported from the router panel and re-imported on another
+machine. Exports are validated, whitelisted JSON: secret-like keys (`token`,
+`api_key`, …) are stripped and every response is `Cache-Control: no-store`.
+Imports validate strictly before writing anything — format, version, unknown
+fields, model pins against the live catalog (`pins-unconfirmed`) and, since
+#879, **prompt safety**: free-text fields (`displayName`, `description`, route
+`when`/`guidance`) that carry raw control characters or a forged
+`<model-routing-policy>` section delimiter are rejected with a curated error
+(`profile-prompt-unsafe`) that never echoes the payload, and a rejected import
+never partially applies. Note that passing prompt-safety validation does not
+make a profile benign: a `when`/`guidance` value with no delimiters or control
+characters can still carry malicious instructions — importing free text always
+means **trusting that config** (see #856 above).
+
+ES: Los perfiles de enrutado (el documento completo, un router individual o una
+selección bulk) se pueden exportar desde el panel de routers y reimportar en
+otra máquina. Las exportaciones son JSON validado con whitelist: las claves
+tipo secreto (`token`, `api_key`, …) se eliminan y todas las respuestas llevan
+`Cache-Control: no-store`. Las importaciones validan de forma estricta antes de
+escribir nada — formato, versión, campos desconocidos, pines de modelo contra el
+catálogo vivo (`pins-unconfirmed`) y, desde la #879, **seguridad de prompts**:
+los campos de texto libre (`displayName`, `description`, `when`/`guidance` de
+ruta) que contengan caracteres de control crudos o un delimitador de sección
+`<model-routing-policy>` forjado se rechazan con un error curado
+(`profile-prompt-unsafe`) que nunca refleja el payload, y una importación
+rechazada nunca se aplica parcialmente. Ten en cuenta que pasar la validación
+de seguridad de prompts no hace benigno un perfil: un `when`/`guidance` sin
+delimitadores ni caracteres de control puede seguir llevando instrucciones
+maliciosas — importar texto libre siempre significa **confiar en esa config**
+(consulta la #856 más arriba).
+
 ## 5. Environment variables / Variables de entorno
 
 All environment variables the runtime reads are declared in a single schema in

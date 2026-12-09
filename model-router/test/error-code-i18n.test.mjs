@@ -207,6 +207,13 @@ test("profile-router-invalid renders localized text in both languages", () => {
     assert.ok(en.includes("import cancelled."), en);
 });
 
+test("profile-prompt-unsafe renders localized text in both languages (#879)", () => {
+    const es = renderError("es", { status: 400, code: "profile-prompt-unsafe", serverError: "texto libre inseguro" });
+    assert.ok(es.includes("inseguro para prompts"), es);
+    const en = renderError("en", { status: 400, code: "profile-prompt-unsafe", serverError: "texto libre inseguro" });
+    assert.ok(en.includes("prompt-unsafe content"), en);
+});
+
 // --- closed-set contract between server codes and renderer map ---------------
 
 // Every code the server can emit must exist in the renderer map (both ways):
