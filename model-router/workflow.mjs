@@ -472,7 +472,16 @@ export const routerDecide = defineWorkflow({
         const decision = parseRouteDecision(text, router);
         if (!decision) {
             ctx.log("router-decide: decider answer did not name a valid route");
-            return { ok: false, router: router.name, raw: text };
+            // Issue #876: keep the failover trail on the failure path too — the
+            // decide call may have failed over before producing unparseable text
+            // (null fields when failover was not configured).
+            return {
+                ok: false,
+                router: router.name,
+                raw: text,
+                servedBy: decided.servedBy,
+                fallbackUsed: decided.fallbackUsed,
+            };
         }
         ctx.log(`router-decide: route "${decision.route}" (model ${decision.model})`);
         return {

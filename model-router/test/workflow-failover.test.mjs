@@ -219,6 +219,28 @@ test("routerDecide delegation fails over and reports servedBy/fallbackUsed", asy
     }
 });
 
+test("routerDecide reports servedBy/fallbackUsed on the ok:false unparseable path after a failover (issue #876)", async () => {
+    await writeRouting(routingFixture({ activeRouter: ROUTER_DOC }));
+    try {
+        const stages = contextWith({ task: "T" }, (options) => {
+            if (options.label === "decide") {
+                if (options.model === "pin/primary") throw httpError(503);
+                // The alternate answered, but with text naming no valid route.
+                return "sorry, I could not decide";
+            }
+            throw new Error(`unexpected stage ${options.label}`);
+        });
+        const result = await routerDecide.run(stages.ctx);
+        assert.equal(result.ok, false);
+        assert.equal(result.router, "failover-lane");
+        assert.equal(result.servedBy, "alt/first");
+        assert.equal(result.fallbackUsed, true);
+        assert.deepEqual(stages.calls.map(({ model }) => model), ["pin/primary", "alt/first"]);
+    } finally {
+        await cleanRouting();
+    }
+});
+
 // --- Issue #875: the decide delegation must use the DECIDED router's chain ----
 // Before the fix createDelegation always read routing.activeRouter.fallbackOrder,
 // so a saved-router-only decide call never failed over, and active A + requested
