@@ -37,6 +37,7 @@ import {
 
 import { normalizeKey } from "./normalize.mjs";
 import { writeAtomic } from "./persistence/atomic-write.mjs";
+import { singleFlight } from "./server/single-flight.mjs";
 
 // Normalization shared by the extension, build-data.mjs and the client.
 // Must agree exactly across all three or the join silently misses.
@@ -500,8 +501,11 @@ function newest(candidates) {
  * lets the host mirror it into its own log, and `snapshotInfo` describes the snapshot
  * that is actually in use (source, integrity, byte digest, age against the TTL) so a
  * consumer such as /catalog can report it instead of leaving it inferred.
+ *
+ * Issue #819: the forced-refresh path is wrapped by `loadEnrichment` below so
+ * concurrent forced callers share one download; see `coalescedForcedLoad`.
  */
-export async function loadEnrichment({
+async function runEnrichmentLoad({
     force = false,
     cacheFile = null,
     snapshotUrl = SNAPSHOT_URL,
@@ -606,6 +610,31 @@ export async function loadEnrichment({
         },
     };
     return cache;
+}
+
+// Issue #819: single-flight on the forced refresh path. Before, N concurrent
+// forced callers (e.g. N GET /data?refresh=1 arriving at fetchBenchmarks →
+// loadEnrichment({force:true})) each started their own snapshot download +
+// manifest verification. Now they share one flight and all wait for the same
+// result. Coalescing is keyed on the refresh target (snapshot/manifest URLs +
+// cache file), so semantically different refreshes never merge onto one flight
+// (same reasoning as the fetchCatalog key, issue #662). The slot clears when
+// the flight settles, so the next refresh starts fresh. Non-forced calls keep
+// the legacy cache-first path untouched.
+const coalescedForcedLoad = singleFlight(
+    runEnrichmentLoad,
+    ({ snapshotUrl = SNAPSHOT_URL, manifestUrl = MANIFEST_URL, cacheFile = null } = {}) =>
+        `${snapshotUrl}|${manifestUrl}|${cacheFile ?? ""}`
+);
+
+/**
+ * Public entry point. Forced refreshes are coalesced through `coalescedForcedLoad`
+ * (issue #819): one download per tick, every concurrent caller gets the same
+ * result. Non-forced calls run the cache-first path directly.
+ */
+export async function loadEnrichment(options = {}) {
+    if (options.force) return coalescedForcedLoad(options);
+    return runEnrichmentLoad(options);
 }
 
 export function resetEnrichmentCache() {

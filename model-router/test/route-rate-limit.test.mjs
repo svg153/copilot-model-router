@@ -173,10 +173,14 @@ function makeReqRes({ method = "GET", url = "/routing", headers = {} } = {}) {
     res.statusCode = undefined;
     res.responseHeaders = undefined;
     res.bodyChunks = [];
+    // Issue #815: fake setHeader; writeHead merges it like Node does (explicit
+    // writeHead headers win over setHeader ones).
+    res.setHeaders = {};
+    res.setHeader = (name, value) => { res.setHeaders[name] = String(value); };
     res.writeHead = (status, headers) => {
         res.headersSent = true;
         res.statusCode = status;
-        res.responseHeaders = headers;
+        res.responseHeaders = { ...res.setHeaders, ...headers };
     };
     res.end = (body) => {
         if (body !== undefined) res.bodyChunks.push(String(body));
@@ -199,6 +203,18 @@ test("GETs past the per-route limit get a 429 with Retry-After and RateLimit-* h
         await handle(req, res);
         assert.notEqual(res.statusCode, 429, `GET /routing ${i + 1} is inside the budget`);
         assert.ok(res.statusCode < 500, `GET /routing ${i + 1} is healthy, got ${res.statusCode}`);
+        // Issue #815: allowed GETs carry the unified RateLimit-* pair.
+        assert.equal(res.responseHeaders["RateLimit-Limit"], "2", `GET ${i + 1} echoes the route budget`);
+        assert.equal(res.responseHeaders["RateLimit-Remaining"], String(1 - i), `GET ${i + 1} reports the budget left`);
+    }
+
+    // Issue #815: an unmapped (ungated) GET never carries RateLimit-* headers.
+    {
+        const { req, res } = makeReqRes({ url: "/nope" });
+        await handle(req, res);
+        assert.equal(res.statusCode, 404);
+        assert.equal(res.responseHeaders["RateLimit-Limit"], undefined, "ungated paths ship no RateLimit-Limit");
+        assert.equal(res.responseHeaders["RateLimit-Remaining"], undefined, "ungated paths ship no RateLimit-Remaining");
     }
 
     const denied = makeReqRes({ url: "/routing" });

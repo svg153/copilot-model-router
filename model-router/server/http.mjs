@@ -112,11 +112,32 @@ export function createRateLimiter({
             if (hits.size > maxKeys) evict(t);
             return { allowed: true, retryAfterSeconds: 0, remaining: Math.max(0, limitPerMinute - list.length) };
         },
+        // Issue #815: the effective budget, so the POST gate can ship the
+        // RateLimit-Limit header without re-resolving it (an injected limiter
+        // reports its own limit, kill-switch included).
+        get limitPerMinute() {
+            return limitPerMinute;
+        },
         // Issue #761: tracked bucket count (bounded by maxKeys); used by tests.
         get size() {
             return hits.size;
         },
     };
+}
+
+/**
+ * Issue #815: unified RateLimit-* headers for the two gates. A response that
+ * PASSES a gate carries `RateLimit-Limit` + `RateLimit-Remaining` (attached via
+ * `setHeader`, which Node merges into the later `writeHead` of `sendJson`); a
+ * response the gate DENIES ships the full set plus `Retry-After` through
+ * `sendJson` directly. An ungated request (limit 0, kill-switch) gets no
+ * headers, and the bucket key never reaches a header or a log. Test doubles
+ * without `setHeader` are simply skipped.
+ */
+export function setRateLimitHeaders(res, { limitPerMinute, remaining }) {
+    if (!(limitPerMinute > 0) || typeof res.setHeader !== "function") return;
+    res.setHeader("RateLimit-Limit", String(limitPerMinute));
+    res.setHeader("RateLimit-Remaining", String(remaining));
 }
 
 // Issue #801: fixed neutral wire text for every 429 (both the #751 POST gate

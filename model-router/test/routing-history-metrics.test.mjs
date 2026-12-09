@@ -150,6 +150,17 @@ test("la rotación por defecto acota el historial a 50 entradas conservando las 
     assert.ok(entries.every((e) => typeof e.at === "string" && e.at.length > 0), "cada entrada lleva timestamp");
 });
 
+// Issue #821: the log and counters are pure in-memory state — a fresh
+// instance (i.e. a freshly started server) begins empty; nothing is persisted
+// across restarts.
+test("un historial recién creado empieza vacío (estado volátil en memoria, issue #821)", () => {
+    const history = createRoutingHistory();
+    assert.deepEqual(history.snapshot(), {
+        history: [],
+        metrics: { totals: { applyOk: 0, applyFail: 0, importOk: 0, undoOk: 0 }, routers: {} },
+    });
+});
+
 test("un max custom rota con su propio bound", () => {
     const history = createRoutingHistory({ max: 3 });
     for (let i = 0; i < 5; i++) history.append({ event: `e${i}` });

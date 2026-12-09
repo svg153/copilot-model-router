@@ -14,10 +14,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
   mkdirSync,
+  readFileSync,
   writeFileSync,
   rmSync,
   cpSync,
@@ -120,6 +121,73 @@ test('run-tests.mjs exits non-zero when the child fails to parse', () => {
       cwd: REPO_ROOT,
     });
     assert.notEqual(res.status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Issue #812: when the OS kills the test process (OOM/SIGSEGV/...), the
+// exit event carries no exit code — only a signal. The runner must not
+// mask that as success. Deterministic: the child publishes its own pid and
+// waits; this test kills it externally, so the runner observes a real
+// signal death (exit event: code=null, signal=SIGTERM).
+//
+// Windows caveat: an external kill of a non-child process goes through
+// TerminateProcess, so libuv reports an exit code (1) instead of a signal —
+// only the direct parent's child.kill() produces signal observation there.
+// The signal path is therefore verified on the ubuntu CI legs; on Windows
+// the test skips rather than asserting a behavior the OS cannot produce.
+test('run-tests.mjs exits 1 and reports the signal when the child is killed by a signal', {
+  skip: process.platform === 'win32'
+    && 'Windows cannot deliver signal-based child death from an external kill; covered by the ubuntu CI legs.',
+}, async () => {
+  const dir = makeTmpDir();
+  const pidFile = join(dir, 'child.pid');
+  try {
+    const longLived = join(dir, 'long-lived.mjs');
+    writeFileSync(longLived, [
+      `import { writeFileSync } from 'node:fs';`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      `setTimeout(() => {}, 60000);`,
+    ].join('\n'));
+
+    const runner = spawn(process.execPath, [RUN_TESTS, longLived], {
+      cwd: REPO_ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    runner.stderr.setEncoding('utf8');
+    runner.stderr.on('data', (chunk) => { stderr += chunk; });
+    let runnerExited = false;
+    runner.on('exit', () => { runnerExited = true; });
+
+    try {
+      // Wait for the child to publish its pid (bounded; no fixed sleep).
+      let pid = null;
+      const deadline = Date.now() + 15000;
+      while (pid === null && Date.now() < deadline) {
+        await new Promise((r) => { setTimeout(r, 50); });
+        try {
+          const raw = readFileSync(pidFile, 'utf8').trim();
+          if (raw) pid = Number(raw);
+        } catch { /* child not ready yet */ }
+      }
+      assert.ok(pid, 'child never published its pid');
+
+      // Kill the grandchild (the real node --test stand-in) by signal.
+      process.kill(pid, 'SIGTERM');
+
+      const [status] = await Promise.all([
+        new Promise((resolveExit) => { runner.once('exit', (code) => resolveExit(code)); }),
+        // stderr 'end' fires when the runner closes the pipe on exit; waiting
+        // for it guarantees the signal message has been captured.
+        new Promise((resolve) => { runner.stderr.once('end', resolve); }),
+      ]);
+      assert.equal(status, 1, `runner exited ${status}; stderr: ${stderr}`);
+      assert.match(stderr, /signal SIGTERM/);
+    } finally {
+      if (!runnerExited) runner.kill();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

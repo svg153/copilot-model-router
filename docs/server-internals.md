@@ -225,3 +225,37 @@ stale and N concurrent callers request the catalog simultaneously, only one
 upstream fetch is launched; the remaining N−1 callers receive the same result.
 The public contract is unchanged: same signature, same error behavior, same cache
 semantics.
+
+## 4. Volatile history and metrics (issue #821) / Historial y métricas volátiles (issue #821)
+
+`model-router/persistence/history.mjs` is **pure in-memory state**: the
+append-only routing-change log and the per-router/totals counters behind
+`GET /routers/metrics` live only in the server process. They are **never
+persisted to disk** — this is by design, not a gap. Consequences:
+
+- Restarting the server (reloading the extension, opening a new canvas window,
+  or any crash + relaunch) resets everything to zero: the next
+  `GET /routers/metrics` answers with `{ history: [], metrics }` — empty log,
+  zero counters, empty per-router map.
+- There is **no way to recover** previous history or counters after a restart;
+  the only durable record of a routing change is the `routers/` folder and the
+  undo stack it backs, both of which survive restarts.
+- The in-memory bounds still apply within a run: rotation drops entries past
+  `ROUTING_HISTORY_MAX` (50), and the LRU cap (`ROUTER_METRICS_MAX_ROUTERS`,
+  200) evicts stalest per-router buckets. Volatility and boundedness are
+  orthogonal: even without a restart, old data is dropped to keep memory flat.
+
+ES: `model-router/persistence/history.mjs` es **puro estado en memoria**: el registro
+append-only de cambios de routing y los contadores por router y totales que sirve
+`GET /routers/metrics` viven solo en el proceso del servidor. **Nunca se persisten en
+disco** — es por diseño, no un hueco. Consecuencias: reiniciar el servidor (recargar la
+extensión, abrir otra ventana de canvas, o cualquier crash + relanzamiento) lo pone todo
+a cero: el siguiente `GET /routers/metrics` responde con `{ history: [], metrics }` —
+registro vacío, contadores a cero, mapa por router vacío. **No hay forma de recuperar**
+el historial ni los contadores tras un reinicio; el único registro duradero de un cambio
+de routing es la carpeta `routers/` y la pila de *undo* que respalda, que sí sobreviven a
+los reinicios. Los límites en memoria siguen aplicando dentro de una misma ejecución: la
+rotación descarta entradas por encima de `ROUTING_HISTORY_MAX` (50) y el cap LRU
+(`ROUTER_METRICS_MAX_ROUTERS`, 200) evicta los buckets de router más anticuados.
+Volatilidad y acotamiento son ortogonales: aunque no haya reinicio, los datos antiguos se
+descartan para mantener la memoria plana.

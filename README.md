@@ -112,7 +112,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   (`applyOk`, `applyFail`, `importOk`) más totales, donde `undoOk` solo vive en totales porque el
   *undo* no tiene identidad de router. `GET /routers/metrics` las expone de forma read-only como
   `{ history, metrics }` y, a diferencia del resto de GETs, exige `X-Router-Token`: sin token
-  válido responde `401` y la respuesta lleva `Cache-Control: no-store`.
+  válido responde `401` y la respuesta lleva `Cache-Control: no-store`. El registro y los
+  contadores son **puro estado en memoria por diseño**: nunca se escriben en disco, así que
+  reiniciar el servidor (o la extensión) los pone a cero — `GET /routers/metrics` vuelve a
+  servir `{ history: [], metrics }` vacío, sin forma de recuperarlos tras el reinicio (issue #821).
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
@@ -415,6 +418,11 @@ scripts reales (issue #589):
 | `npm run check:prepush` | Gate rápido y 100% offline (lint + comandos de docs + checks del README); se ejecuta tras el hook pre-push opt-in, nunca la suite completa (issue #788). |
 | `npm run hooks` | Instalador opt-in de los git hooks (`core.hooksPath=.githooks`); nada se instala automáticamente (issue #788). |
 | `npm run check:release` | Comprueba la integridad de los releases. |
+| `npm run check:docs:commands` | Gate de docs: prosa obsoleta de tests y paridad de las tablas de comandos con `package.json` (issues #768/#818). |
+| `npm run check:arch-sync` | Verifica que los docs de arquitectura sigan sincronizados con el código (issues #691/#708). |
+| `npm run validate:workflows` | Valida el YAML estricto de los workflows de GitHub Actions (issue #660). |
+| `npm run bench:server` | Benchmark del servidor loopback (`scripts/bench-server.mjs`). |
+| `npm run bench:renderer` | Benchmark de los flujos del renderer (`scripts/bench-renderer.mjs`). |
 
 Si algún comando falla de forma recurrente (reintentos de `npm audit` en CI, fallos del
 gate de performance de arranque o conflictos de lock 412), el runbook es el manual

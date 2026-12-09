@@ -73,6 +73,11 @@
 //      buckets summing to the totals, undoOk totals-only); and the append-only
 //      history rotates down to the 50-entry bound once more than 50 entries
 //      land, with the newest entries surviving.
+//   27. Metrics LRU cap over real HTTP (issue #822): a throwaway server
+//      booted with ROUTER_METRICS_MAX_ROUTERS=3 lands 4 routers via the bulk
+//      API — only the newest 3 buckets survive in GET /routers/metrics — an
+//      evicted router reappears on re-import, and the eviction is LRU (a
+//      touched bucket refreshes its recency and the stalest one is evicted).
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -92,6 +97,7 @@
 //   scripts/e2e/bulk-profiles.mjs   flow 23 (bulk export/import, #750)
 //   scripts/e2e/bulk-lifecycle.mjs  flow 25 (bulk lifecycle + caps + 429, #802)
 //   scripts/e2e/metrics-history.mjs flow 26 (metrics endpoint + history rotation, #803)
+//   scripts/e2e/metrics-lru.mjs     flow 27 (metrics LRU cap over HTTP, #822)
 //   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //
@@ -243,6 +249,12 @@ const { run: runBulkLifecycle } = await import(e2eUrl("bulk-lifecycle.mjs"));
 // with a fresh history so its counter assertions are exact, but it never flips
 // env or swaps the catalog loader, and it leaves the routers store as it found it.
 const { run: runMetricsHistory } = await import(e2eUrl("metrics-history.mjs"));
+// Issue #822: metrics LRU cap domain (flow 27), runs after metrics-history and
+// before rate-limit — like metrics-history it boots a throwaway second server
+// with a fresh metrics map (ROUTER_METRICS_MAX_ROUTERS=3, restored in a
+// finally) so its eviction assertions are exact, but it never swaps the
+// catalog loader, and it leaves the routers store as it found it.
+const { run: runMetricsLru } = await import(e2eUrl("metrics-lru.mjs"));
 // Issue #766: real rate-limit domain (flow 24), runs after bulk-profiles and
 // before injection — it boots throwaway second servers and briefly flips the
 // ROUTER_RATE_LIMIT_PER_MIN env (restored in a finally), but never swaps the
@@ -268,6 +280,7 @@ await runRouterProfiles(ctx);
 await runBulkProfiles(ctx);
 await runBulkLifecycle(ctx);
 await runMetricsHistory(ctx);
+await runMetricsLru(ctx);
 await runRateLimit(ctx);
 await runInjection(ctx);
 
@@ -288,7 +301,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 26;
+const total = 27;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

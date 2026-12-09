@@ -65,6 +65,19 @@ Part of [`docs/architecture.md`](../architecture.md).
   (`resolveRouteRateLimits`): strict JSON of path → non-negative integer,
   invalid values fall back to the frozen defaults with a warning, and a `0`
   value is the per-route kill-switch (that pathname stays ungated).
+- Issue #815 unified `RateLimit-*` headers: both gates (the token-guarded POST
+  gate and the per-route GET gate) ship `RateLimit-Limit` +
+  `RateLimit-Remaining` on every response that passes the gate (`setRateLimitHeaders`),
+  and the full set — `Retry-After` + both headers — on the 429, so a client
+  parses one header contract regardless of which gate answered. Ungated
+  requests (limit 0, kill-switch) ship no `RateLimit-*` headers, and the bucket
+  key never reaches a header or a log.
+  **Limitation (deliberate):** buckets are keyed by `req.socket.remoteAddress`
+  (or a hash of the supplied token); `X-Forwarded-For` is intentionally NOT
+  parsed. Behind a reverse proxy every client appears to come from the proxy
+  address and therefore shares one bucket. That trade-off is accepted because
+  parsing XFF would let any client spoof its bucket key on this loopback-only
+  server, where no trusted proxy tier exists.
 - Imports only `node:*` and `ClientError` from `../routing.mjs`; it depends on no
   other `server/*` module, which is what keeps the layer cycle-free.
 
@@ -93,6 +106,21 @@ Part of [`docs/architecture.md`](../architecture.md).
   (`resolveRouteRateLimits`): JSON estricto de path → entero no negativo, los
   valores inválidos vuelven a los defaults congelados con un aviso, y un valor
   `0` es el kill-switch por ruta (ese pathname queda sin gate).
+- Issue #815, cabeceras `RateLimit-*` unificadas: los dos gates (el gate de
+  POST con token y el gate GET por ruta) envían `RateLimit-Limit` +
+  `RateLimit-Remaining` en toda respuesta que pasa el gate
+  (`setRateLimitHeaders`), y el set completo — `Retry-After` + ambas cabeceras —
+  en el 429, así el cliente parsea un único contrato de cabeceras sin importar
+  qué gate respondió. Las peticiones sin gate (límite 0, kill-switch) no envían
+  cabeceras `RateLimit-*`, y la clave del bucket nunca llega a una cabecera ni a
+  un log.
+  **Limitación (deliberada):** los buckets se clavean por
+  `req.socket.remoteAddress` (o un hash del token suministrado);
+  `X-Forwarded-For` se ignora a propósito. Detrás de un reverse proxy todos los
+  clientes parecen venir de la dirección del proxy y comparten por tanto un solo
+  bucket. Este trade-off se acepta porque parsear XFF permitiría a cualquier
+  cliente falsear su clave de bucket en este servidor loopback-only, donde no
+  existe un proxy de confianza.
 - Solo importa `node:*` y `ClientError` desde `../routing.mjs`; no depende de
   ningún otro módulo de `server/*`, y eso es lo que mantiene el estrato libre de
   ciclos.

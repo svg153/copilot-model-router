@@ -101,7 +101,10 @@ per router) and managed from the canvas **Routers** tab.
   totals, where `undoOk` lives only in totals because undo has no router identity.
   `GET /routers/metrics` exposes them read-only as `{ history, metrics }` and, unlike the rest
   of the GETs, requires `X-Router-Token`: without a valid token it answers `401`, and the reply
-  carries `Cache-Control: no-store`.
+  carries `Cache-Control: no-store`. The log and the counters are **pure in-memory state by
+  design**: they are never written to disk, so restarting the server (or the extension) resets
+  them to zero — `GET /routers/metrics` serves `{ history: [], metrics }` empty again, with no
+  way to recover them after the restart (issue #821).
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`
@@ -377,6 +380,11 @@ scripts (issue #589):
 | `npm run check:prepush` | Fast fully-offline gate (lint + docs commands + README checks); runs behind the opt-in pre-push hook, never the full suite (issue #788). |
 | `npm run hooks` | Opt-in installer for the git hooks (`core.hooksPath=.githooks`); nothing installs automatically (issue #788). |
 | `npm run check:release` | Checks release integrity. |
+| `npm run check:docs:commands` | Docs gate: stale test prose and command-table parity with `package.json` (issues #768/#818). |
+| `npm run check:arch-sync` | Verifies the architecture docs stay in sync with the code (issues #691/#708). |
+| `npm run validate:workflows` | Strict YAML validation of the GitHub Actions workflows (issue #660). |
+| `npm run bench:server` | Loopback server benchmark (`scripts/bench-server.mjs`). |
+| `npm run bench:renderer` | Renderer flow benchmark (`scripts/bench-renderer.mjs`). |
 
 When a command fails recurrently (`npm audit` retries in CI, startup perf-gate
 failures or 412 lock conflicts), the runbook is the

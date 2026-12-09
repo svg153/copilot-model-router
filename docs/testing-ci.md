@@ -116,7 +116,13 @@ scripts. Since issue #803 the suite also carries flow 26
 `GET /routers/metrics` — the 401 token guard and `no-store` on every reply,
 coherent `applyOk`/`importOk`/`undoOk` counters after landed mutations
 (per-router buckets summing to the totals), and the append-only history
-rotating down to the 50-entry bound once more than 50 entries land.
+rotating down to the 50-entry bound once more than 50 entries land. Since
+issue #822 it also carries flow 27 (`scripts/e2e/metrics-lru.mjs`): the
+real-HTTP coverage of the least-recently-used cap on the per-router metrics
+map — with `ROUTER_METRICS_MAX_ROUTERS=3`, landing 4 routers via the bulk API
+leaves only the newest 3 buckets in `GET /routers/metrics`, an evicted router
+reappears on re-import, and touching a bucket refreshes its recency so the
+stalest one is evicted (LRU, not FIFO).
 
 `npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) is the bulk-only
 companion: it runs the two bulk flows — the #750 export/import round-trip and
@@ -180,7 +186,13 @@ también el flow 26 (`scripts/e2e/metrics-history.mjs`): la cobertura HTTP real
 de `GET /routers/metrics` — el guard de token con 401 y `no-store` en todas las
 respuestas, contadores `applyOk`/`importOk`/`undoOk` coherentes tras mutaciones
 landed (los buckets por router suman los totales) y la rotación del historial
-append-only hasta el límite de 50 entradas cuando se superan las 50.
+append-only hasta el límite de 50 entradas cuando se superan las 50. Desde la
+issue #822 incluye además el flow 27 (`scripts/e2e/metrics-lru.mjs`): la
+cobertura HTTP real del límite least-recently-used del map por router — con
+`ROUTER_METRICS_MAX_ROUTERS=3`, aterrizar 4 routers vía la bulk API deja solo
+los 3 buckets más recientes en `GET /routers/metrics`, un router evictado
+reaparece al re-importarse, y tocar un bucket refresca su recencia para que se
+evicte el más anticuado (LRU, no FIFO).
 
 `npm run e2e:bulk` (issue #802, `scripts/e2e-bulk.mjs`) es el companion
 exclusivo de bulk: ejecuta los dos flujos bulk — el round-trip de
@@ -833,6 +845,18 @@ convention: 0 clean (soft warnings allowed), 1 hard breach, 2 usage error. CI: t
 job-level `continue-on-error: true` — **non-blocking** during the stabilization phase, the
 same promotion path as `renderer-perf-bench` (#789). Remove that key once the job is stable
 across 3+ runs (section 12).
+
+**Promotion gate status (#817, evaluated 2026-12-09): deferred — not enough evidence yet.**
+The job landed with the #804/#810 merge (`a70e273`), so only two `origin/main` runs have
+existed since then, both green with a successful bench step
+([run 1](https://github.com/svg153/copilot-model-router/actions/runs/48176705224) at
+`a70e273`,
+[run 2](https://github.com/svg153/copilot-model-router/actions/runs/48179561955) at
+`e655312`). The promotion rule requires **3+ consecutive green runs** of this job before
+`continue-on-error` is removed, so no workflow change was made: once a third `main` run
+with a green `server-perf-bench` job exists, remove the job-level `continue-on-error: true`
+from the `server-perf-bench` job in `.github/workflows/test.yml` and record the three run
+links here (the same evidence format as the #429 coverage-gate promotion above).
 
 ES: `npm run bench:server` (`scripts/bench-server.mjs`, issue #804) mide los cuatro hot-paths
 del servidor que nombra la issue — `loadRoutingValidate()` (`loadRouting()` sobre un
