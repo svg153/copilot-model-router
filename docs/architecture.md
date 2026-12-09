@@ -29,13 +29,16 @@ través de un único punto de entrada en lugar de estar tejidas en el manejador.
 ```mermaid
 graph TD
     EXT["extension.mjs<br/>arranca startServer(deps)"] --> SRV["server.mjs<br/>entrada: token, límites, listen"]
-    SRV --> RT["server/routes.mjs<br/>despachador GET/POST"]
+    SRV --> RT["server/routes.mjs<br/>agregador GET/POST"]
     SRV --> SSE["server/sse.mjs<br/>difusión + /events"]
     SRV --> PERS["server/persistence.mjs<br/>degradación post-persistencia"]
     SRV --> HTTP["server/http.mjs<br/>primitivas HTTP + saneo"]
     RT --> SSE
     RT --> HTTP
-    RT --> RC["routing.mjs / renderer/index.mjs"]
+    RT --> RDOM["server/routes/<br/>módulos de dominio de rutas (#842)"]
+    RDOM --> HTTP
+    RDOM --> SSE
+    RDOM --> RC["routing.mjs / renderer/index.mjs"]
     PERS --> SSE
     PERS --> RC
     SSE --> HTTP
@@ -48,11 +51,22 @@ sit above it, `routes.mjs` composes them, and `server.mjs` wires everything and
 listens. This ordering (http → sse/persistence → routes → server) guarantees no
 import cycle.
 
+Since #842 (PR #851), `routes.mjs` is a thin aggregator: the endpoint handlers
+live in the domain modules under `server/routes/` (`guards`, `events`,
+`routing`, `catalog`, `routers`, `routers-read`, `meta`, `reply`), composed
+without behavior changes. Details: [`server-internals.md`](server-internals.md).
+
 Las flechas significan «importa / depende de». El estrato es estrictamente
 acíclico: `http.mjs` no depende de ningún otro módulo de `server/*`, `sse.mjs` y
 `persistence.mjs` se apoyan sobre él, `routes.mjs` los compone y `server.mjs` lo
 conecta todo y se pone a escuchar. Este orden (http → sse/persistence → routes →
 server) garantiza que no exista ciclo de importación.
+
+Desde #842 (PR #851), `routes.mjs` es un agregado delgado: los manejadores de
+endpoints viven en los módulos de dominio bajo `server/routes/` (`guards`,
+`events`, `routing`, `catalog`, `routers`, `routers-read`, `meta`, `reply`),
+compuestos sin cambios de comportamiento. Detalles:
+[`server-internals.md`](server-internals.md).
 
 ---
 
@@ -75,10 +89,11 @@ graph TD
     end
     subgraph SERVER["HTTP server, 127.0.0.1 only"]
         SRV["server.mjs<br/>token, rate limits, listen"]
-        RT["server/routes.mjs<br/>GET/POST dispatcher"]
+        RT["server/routes.mjs<br/>GET/POST aggregator"]
         HTTP["server/http.mjs<br/>primitives + sanitization"]
         SSE["server/sse.mjs<br/>broadcast + /events"]
         SPERS["server/persistence.mjs<br/>post-persist degradation"]
+        RDOM["server/routes/<br/>domain route modules (#842)"]
     end
     subgraph PERSIST["Persistence (persistence/)"]
         HIST["history.mjs"]
@@ -99,6 +114,9 @@ graph TD
     RT --> SSE
     RT --> SPERS
     RT -->|history endpoints| HIST
+    RT --> RDOM
+    RDOM --> HTTP
+    RDOM --> SSE
     SPERS --> RP
     RP --> HIST
     RP --> UNDO
