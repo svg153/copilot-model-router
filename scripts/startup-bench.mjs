@@ -18,15 +18,15 @@
 // bench boots the real server `--runs` times (default STARTUP_BENCH_RUNS or 3)
 // and takes the WORST process-spawn -> first-200 measurement; worst-of-N keeps
 // the gate honest about tail latency, as in #544. Exceeding the budget exits 1
-// (a regression); the CI job `startup-bench` in .github/workflows/test.yml runs
-// it with job-level continue-on-error during the calibration phase — the same
-// promotion path as renderer-perf-bench (#789) and server-perf-bench (#804).
-// Threshold + calibration data: docs/testing-ci.md (section 14).
+// (a regression). Issue #857 calibrated the budget on CI samples and removed
+// the job-level continue-on-error: the `startup-bench` job in
+// .github/workflows/test.yml is now BLOCKING. Threshold + calibration data:
+// docs/testing-ci.md (section 14).
 //
 // Usage:
 //   npm run bench:startup
 //   node scripts/startup-bench.mjs [--runs N]
-//   STARTUP_BUDGET_MS=M  budget in ms (default 5000, until calibrated on CI)
+//   STARTUP_BUDGET_MS=M  budget in ms (default 2000, calibrated on CI in #857)
 //   STARTUP_BENCH_RUNS=N runs per bench (default 3)
 //
 // Exit codes (same convention as #275): 0 within budget, 1 budget breach or a
@@ -41,10 +41,13 @@ import { performance } from "node:perf_hooks";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-// Conservative soft ceiling until the job is calibrated on CI runs: ~10x the
-// observed cold start (node boot + module graph + listen + first GET /data),
-// the same anti-flakiness margin the #544 gate applies to its 2000 ms budget.
-const DEFAULT_BUDGET_MS = 5000;
+// Calibrated on CI (issue #857): 3 consecutive green startup-bench runs on
+// main measured worst cold starts of 59.3 / 91.2 / 84.4 ms (worst 91.2 ms).
+// The budget keeps a ~20x anti-flakiness headroom over the worst sample and
+// mirrors the #544 gate's 2000 ms convention, so real regressions fail the
+// blocking gate while runner variance stays green. Calibration data and run
+// links: docs/testing-ci.md section 14.
+const DEFAULT_BUDGET_MS = 2000;
 const DEFAULT_RUNS = 3;
 // Issue #555 lesson: bound the child probes so a regression that stalls the
 // event loop fails fast instead of hanging until the CI job timeout.

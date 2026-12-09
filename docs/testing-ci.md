@@ -940,21 +940,34 @@ handling. It complements the blocking `startup-perf-gate` (#544), which stops th
 `listen()` and never covers post-listen readiness.
 
 Budget model (issue spec): a single **soft threshold, env-tunable** via `STARTUP_BUDGET_MS`
-(ms; invalid or absent falls back to the `DEFAULT_BUDGET_MS` constant, currently 5000 — a
-conservative ~10x ceiling until calibrated on CI). The bench runs `--runs N` cold boots
-(default `STARTUP_BENCH_RUNS`, 3) and fails on the **worst** measurement — worst-of-N keeps
-the gate honest about tail latency, as in #544. Exit codes follow the #275 convention: 0
-within budget, 1 budget breach or failed boot probe, 2 usage error. Child probes are bounded
-by a 60 s timeout (the #555 lesson: a stalled boot fails fast instead of hanging the job).
+(ms; invalid or absent falls back to the `DEFAULT_BUDGET_MS` constant, currently **2000** —
+calibrated on CI in issue #857; see the calibration data below). The bench runs `--runs N`
+cold boots (default `STARTUP_BENCH_RUNS`, 3) and fails on the **worst** measurement —
+worst-of-N keeps the gate honest about tail latency, as in #544. Exit codes follow the #275
+convention: 0 within budget, 1 budget breach or failed boot probe, 2 usage error. Child
+probes are bounded by a 60 s timeout (the #555 lesson: a stalled boot fails fast instead of
+hanging the job).
 
 CI: the `startup-bench` job in `.github/workflows/test.yml` runs `npm run bench:startup`
-with job-level `continue-on-error: true` — **non-blocking** during the calibration phase,
-the same promotion path as `renderer-perf-bench` (#789) and `server-perf-bench` (#804).
-Promotion rule: once 3+ consecutive green runs of this job exist on `main`, record the run
-links here and remove the `continue-on-error` key to make the gate blocking (the #429
-coverage-gate promotion pattern). The script is zero-dependency, so the job needs only
-checkout + node; the sync between script, npm script, CI job and this section is
-machine-checked by `model-router/test/startup-bench-policy.test.mjs`.
+**blocking** — the calibration-phase `continue-on-error: true` was removed in issue #857
+(the #789/#804/#429 promotion path), so a budget breach now fails CI.
+
+Calibration (#857, 2026-12-09): 3 consecutive green runs of the job on `main`, each with
+3 cold boots (worst-of-3 per run):
+
+| Run | Commit | Boot samples (ms) | Worst |
+| --- | ------ | ----------------- | ----- |
+| [48222818638](https://github.com/svg153/copilot-model-router/actions/runs/48222818638) | `1c29d66` | 59.3 / 50.8 / 51.5 | 59.3 ms |
+| [48227437470](https://github.com/svg153/copilot-model-router/actions/runs/48227437470) | `3d9520b` | 91.2 / 72.0 / 71.3 | 91.2 ms |
+| [48228835259](https://github.com/svg153/copilot-model-router/actions/runs/48228835259) | `b9eef76` | 84.4 / 72.6 / 67.7 | 84.4 ms |
+
+Overall worst sample: **91.2 ms**. `DEFAULT_BUDGET_MS` was set to **2000 ms** — ~20x
+headroom over the worst sample (mirroring the #544 gate's 2000 ms convention), so real
+regressions (hundreds of ms) fail the gate while GitHub runner variance stays green.
+Adjust with `STARTUP_BUDGET_MS` if runner behavior shifts; keep this table in sync.
+The script is zero-dependency, so the job needs only checkout + node; the sync between
+script, npm script, CI job and this section is machine-checked by
+`model-router/test/startup-bench-policy.test.mjs`.
 
 ES: `npm run bench:startup` (`scripts/startup-bench.mjs`, issue #840) mide el arranque en
 frío completo del servidor tal y como lo experimenta una sesión: **process spawn → primer
@@ -968,23 +981,35 @@ cubre la readiness post-listen.
 
 Modelo de presupuesto (spec de la issue): un único **umbral blando, ajustable por env** vía
 `STARTUP_BUDGET_MS` (ms; si falta o es inválido cae al constante `DEFAULT_BUDGET_MS`,
-actualmente 5000 — un techo conservador ~10x hasta calibrar en CI). El bench ejecuta
-`--runs N` arranques en frío (default `STARTUP_BENCH_RUNS`, 3) y falla con la medición
-**peor** — worst-of-N mantiene el gate honesto respecto a la latencia de cola, como en
-#544. Los códigos de salida siguen la convención de #275: 0 dentro de presupuesto, 1 breach
-de presupuesto o sonda de boot fallida, 2 error de uso. Las sondas del proceso hijo están
-acotadas por un timeout de 60 s (la lección de #555: un boot estancado falla rápido en vez
-de colgar el job).
+actualmente **2000** — calibrado en CI en la issue #857; ver los datos de calibración más
+abajo). El bench ejecuta `--runs N` arranques en frío (default `STARTUP_BENCH_RUNS`, 3) y
+falla con la medición **peor** — worst-of-N mantiene el gate honesto respecto a la latencia
+de cola, como en #544. Los códigos de salida siguen la convención de #275: 0 dentro de
+presupuesto, 1 breach de presupuesto o sonda de boot fallida, 2 error de uso. Las sondas del
+proceso hijo están acotadas por un timeout de 60 s (la lección de #555: un boot estancado
+falla rápido en vez de colgar el job).
 
 CI: el job `startup-bench` de `.github/workflows/test.yml` ejecuta `npm run bench:startup`
-con `continue-on-error: true` a nivel de job — **no bloqueante** durante la fase de
-calibración, la misma ruta de promoción que `renderer-perf-bench` (#789) y
-`server-perf-bench` (#804). Regla de promoción: cuando existan 3+ corridas verdes
-consecutivas de este job en `main`, registrar aquí los enlaces de los runs y eliminar la
-clave `continue-on-error` para convertir el gate en bloqueante (el patrón de promoción del
-coverage-gate de #429). El script es cero dependencias, así que el job solo necesita
-checkout + node; la sincronía entre script, npm script, job de CI y esta sección la
-comprueba `model-router/test/startup-bench-policy.test.mjs`.
+en modo **bloqueante** — el `continue-on-error: true` de la fase de calibración se eliminó
+en la issue #857 (la ruta de promoción de #789/#804/#429), así que un breach de presupuesto
+ahora falla CI.
+
+Calibración (#857, 2026-12-09): 3 corridas verdes consecutivas del job en `main`, cada una
+con 3 arranques en frío (peor-de-3 por corrida):
+
+| Run | Commit | Muestras de boot (ms) | Peor |
+| --- | ------ | --------------------- | ---- |
+| [48222818638](https://github.com/svg153/copilot-model-router/actions/runs/48222818638) | `1c29d66` | 59.3 / 50.8 / 51.5 | 59.3 ms |
+| [48227437470](https://github.com/svg153/copilot-model-router/actions/runs/48227437470) | `3d9520b` | 91.2 / 72.0 / 71.3 | 91.2 ms |
+| [48228835259](https://github.com/svg153/copilot-model-router/actions/runs/48228835259) | `b9eef76` | 84.4 / 72.6 / 67.7 | 84.4 ms |
+
+Peor muestra global: **91.2 ms**. `DEFAULT_BUDGET_MS` se fijó en **2000 ms** — ~20x de
+headroom sobre la peor muestra (espejando la convención de 2000 ms del gate #544), de modo
+que las regresiones reales (cientos de ms) fallen el gate mientras la varianza de los
+runners de GitHub se mantiene verde. Ajustable con `STARTUP_BUDGET_MS` si el comportamiento
+de los runners cambia; mantener esta tabla sincronizada. El script es cero dependencias, así
+que el job solo necesita checkout + node; la sincronía entre script, npm script, job de CI y
+esta sección la comprueba `model-router/test/startup-bench-policy.test.mjs`.
 
 ## 15. Bounded retry for known-flaky e2e flows / Reintento acotado para flows e2e conocidamente inestables (issue #859)
 

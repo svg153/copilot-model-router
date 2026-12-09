@@ -337,18 +337,18 @@ jobs:
   startup-bench:
     # Issue #840: server cold-start regression bench — process spawn -> first
     # HTTP 200 on GET /data (the payload every canvas session loads), worst-of-N
-    # in scripts/startup-bench.mjs against a soft, env-tunable budget
-    # (STARTUP_BUDGET_MS, default 5000 ms until calibrated on CI). Complements
+    # in scripts/startup-bench.mjs against the env-tunable budget
+    # (STARTUP_BUDGET_MS, default 2000 ms — calibrated on CI in #857). Complements
     # the blocking startup-perf-gate (#544), which stops the clock at listen().
-    # NON-BLOCKING during the calibration phase: the job-level
-    # continue-on-error keeps a breach visible without turning CI red, the same
-    # promotion path as renderer-perf-bench (#789) and server-perf-bench (#804).
+    # Blocking by design since issue #857: 3 consecutive green runs on main
+    # (worst cold starts 59.3 / 91.2 / 84.4 ms) calibrated the budget and the
+    # job-level continue-on-error was removed (the #789/#804/#429 promotion
+    # path). Machine-checked by model-router/test/startup-bench-policy.test.mjs.
     # Threshold + calibration data: docs/testing-ci.md — section 14 below.
     # The script is zero-dependency, so checkout + node is the whole setup.
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    continue-on-error: true
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
