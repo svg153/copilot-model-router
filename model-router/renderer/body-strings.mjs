@@ -237,6 +237,7 @@ export function guideHtml() {
     <div class="tabs guide-tabs" id="guideTabs" role="tablist">
       <button data-guide-tab="guide" role="tab" id="guide-tab-guide" aria-controls="guide-panel-guide" aria-selected="true" tabindex="0"><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></button>
       <button data-guide-tab="sources" role="tab" id="guide-tab-sources" aria-controls="guide-panel-sources" aria-selected="false" tabindex="-1"><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></button>
+      <button data-guide-tab="playground" role="tab" id="guide-tab-playground" aria-controls="guide-panel-playground" aria-selected="false" tabindex="-1"><span class="ie">Playground</span><span class="ien">Playground</span></button>
     </div>
     <div class="guide-tabpanel" id="guide-panel-guide" role="tabpanel" aria-labelledby="guide-tab-guide" data-active="true">
       <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
@@ -245,6 +246,20 @@ export function guideHtml() {
     <div class="guide-tabpanel" id="guide-panel-sources" role="tabpanel" aria-labelledby="guide-tab-sources" data-active="false" hidden>
       <dl class="defs" id="sourceDefs"></dl>
       <div class="note" id="sourceMeta"></div>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-playground" role="tabpanel" aria-labelledby="guide-tab-playground" data-active="false" hidden>
+      <p class="sub"><span class="ie">Simulación en seco (issue #896): escribe un prompt y comprueba qué ruta, modelo y esfuerzo elegiría el router, sin llamar a ningún proveedor ni guardar nada.</span><span class="ien">Dry-run simulation (issue #896): type a prompt and see which route, model, and effort the router would pick, without calling any provider or saving anything.</span></p>
+      <div class="pg-controls">
+        <label for="pgRouter" class="pg-label"><span class="ie">Router</span><span class="ien">Router</span>
+          <select id="pgRouter"></select>
+        </label>
+        <label for="pgPrompt" class="pg-label pg-label-wide"><span class="ie">Prompt</span><span class="ien">Prompt</span>
+          <textarea id="pgPrompt" class="pg-prompt" rows="4"></textarea>
+        </label>
+        <button id="pgRun" type="button"><span class="ie">Simular decisión</span><span class="ien">Simulate decision</span></button>
+      </div>
+      <span id="pgStatus" class="status"></span>
+      <dl class="defs" id="pgResult"></dl>
     </div>
   </div>
   <div class="section">

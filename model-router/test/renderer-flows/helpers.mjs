@@ -362,6 +362,7 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
         renderSceneLegend: noop,
         renderGuide: noop,
         renderSources: noop,
+        renderPlaygroundRouters: noop,
     };
     createContext(sandbox);
     runInContext(CLIENT_CORE + "\n" + CLIENT_ACTIONS, sandbox);

@@ -50,6 +50,12 @@ function errorCodeDetail(code) {
     case "invalid-router-name": return L("Nombre de router inválido.", "Invalid router name.");
     case "router-not-found": return L("Ese router no existe.", "That router does not exist.");
     case "no-routers-to-apply": return L("No hay routers que aplicar.", "There are no routers to apply.");
+    // Issue #896: playground dry-run — validación curada del prompt y del router elegido.
+    case "playground-empty-prompt": return L("Escribe un prompt para simular la decisión de enrutado.", "Type a prompt to simulate the routing decision.");
+    case "playground-prompt-unsafe": return L("El prompt incluye contenido inseguro para prompts (caracteres de control o delimitadores de política); retíralo antes de simular.", "The prompt includes prompt-unsafe content (control characters or policy delimiters); remove it before simulating.");
+    case "playground-router-ambiguous": return L("Hay varios routers guardados; indica cuál simular con ?router=<nombre>.", "Several routers are saved; indicate which one to simulate with ?router=<name>.");
+    case "playground-no-routers": return L("No hay ningún router activo ni guardado que simular.", "There is no active or saved router to simulate with.");
+    case "playground-simulation-failed": return L("La simulación del playground no pudo completarse.", "The playground simulation could not complete.");
     case "pins-unconfirmed": return L("Hay pins de modelo no confirmados por el catálogo actual.", "Some model pins are not confirmed by the current catalog.");
     case "routing-locked": return L("Otra escritura del enrutado está en curso; espera un momento.", "Another routing write is in progress; wait a moment.");
     case "no-undo-snapshot": return L("No hay una versión anterior de los routers que deshacer.", "There is no earlier routers version to undo.");
@@ -450,6 +456,7 @@ function renderAll() {
   renderSceneLegend();
   renderGuide();
   renderSources();
+  renderPlaygroundRouters();
 }
 
 function activateTab(name) {

@@ -41,6 +41,7 @@ export {
     applyRouterPatch,
     routerDecidePrompt,
     parseRouteDecision,
+    simulateRouteDecision,
         parseDisabledProviders,
         readDisabledProviders,
         applyProviderKillSwitch,

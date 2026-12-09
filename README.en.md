@@ -129,7 +129,10 @@ per router) and managed from the canvas **Routers** tab.
   save response itself, so the router you just saved is visible even if the refresh fails
   (issue #121). Before writing anything, the button asks `GET /routers/apply-preview` for a
   dry run and shows a modal with the per-role diff (from → to), the active router and the
-  unconfirmed ids; nothing is persisted until you confirm (issue #772).
+  unconfirmed ids; nothing is persisted until you confirm (issue #772). The guide tab also
+  includes a **playground** (`GET /routers/playground`, issue #896): you type a prompt and
+  the canvas shows which route, model and `effort` a router would choose — a deterministic
+  dry-run that calls no provider and writes nothing to disk.
 - **`auto` switching + explicit decider**: if the router uses `switching: "auto"`, the
   *plan-then-execute* workflow queries a cheap model (the `execute` role) at every stage
   with a strict JSON decision prompt; the chosen route sets the model and the `effort` for
@@ -629,8 +632,9 @@ Its protections:
   and the token is never written to any log.
 - **Per-route rate limiter (issue #801)**: the token-free GET surface (`/`, `/routing`,
   `/defaults`, `/routers`, `/routers/metrics`, `/catalog`, `/data` and the
-  exports/`/routers/apply-preview`) carries independent per-route budgets (120/min on
-  state reads, 60/min on catalog and data, 30/min on exports and preview), on the same
+  exports/`/routers/apply-preview`/`/routers/playground`) carries independent
+  per-route budgets (120/min on state reads, 60/min on catalog and data, 30/min
+  on exports, preview and playground), on the same
   60 s sliding window. Exceeding one route's budget answers **429** with `Retry-After`,
   `RateLimit-Limit` and `RateLimit-Remaining`; exhausting a route never throttles
   another (buckets isolated per route and client). The SSE `/events` stream (own slot

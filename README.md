@@ -153,7 +153,10 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   falle (issue #121). Antes de escribir, el botón pide un dry-run a
   `GET /routers/apply-preview` y muestra un modal con el diff por rol (de → a), el
   router activo y los ids sin confirmar; nada se persiste hasta confirmar (issue
-  #772).
+  #772). La pestaña guía incluye además un **playground** (`GET
+  /routers/playground`, issue #896): escribes un prompt y el canvas te muestra qué
+  ruta, modelo y `effort` elegiría el router — un dry-run determinista que no llama
+  a ningún proveedor ni escribe nada en disco.
 - **Switching `auto` + decisor explícito**: si el router usa `switching: "auto"`, el
   workflow *plan-then-execute* consulta en cada etapa a un modelo barato (el rol
   `execute`) con un prompt de decisión estricta en JSON; la ruta elegida fija el
@@ -598,6 +601,19 @@ escribe snapshot ni backup, lee el catálogo con `refresh: false` y deja
 `routing.json` intacto; el aviso de cambios sin guardar (#119) vive ahora dentro
 de este mismo modal.
 
+Playground de decisión de router (`GET /routers/playground`, issue #896): la
+pestaña guía tiene un sub-tab *Playground* donde escribes un prompt y el canvas
+pregunta al servidor qué decisión tomaría un router sin ejecutar nada. La lógica
+pura (`simulateRouteDecision` en `model-router/routing/playground.mjs`) tokeniza
+el prompt, puntúa cada ruta por keywords contra su `name`/`when`/`guidance` y
+reutiliza el mismo `parseRouteDecision` del decidor real para responder
+`{ router, route, model, effort, reason }`. Es determinista (mismo prompt →
+misma decisión), nunca llama a `fetchCatalog` ni a ningún proveedor, no toma lock
+y deja `routing.json` intacto. Sin `router` usa el snapshot `activeRouter` o el
+único router guardado; un prompt vacío responde `400` (`playground-empty-prompt`)
+y uno con contenido inseguro —caracteres de control o delimitadores de política—
+`400` (`playground-prompt-unsafe`).
+
 Renombrar un router existente (`POST /routers/save` con `originalName`, issue
 #146) borra el fichero anterior en vez de dejarlo huérfano: ambos nombres se
 validan con el mismo regex que cualquier guardado antes de cualquier
@@ -727,6 +743,19 @@ registry; an unknown name replies `404` (`router-not-found`) — unlike the POST
 (`no-routers-to-apply`). The preview takes no lock, writes no snapshot or
 backup, reads the catalog with `refresh: false` and leaves `routing.json`
 untouched; the unsaved-changes warning (#119) now lives inside this same modal.
+
+EN: Router-decision playground (`GET /routers/playground`, issue #896): the
+guide tab has a *Playground* sub-tab where you type a prompt and the canvas asks
+the server which decision a router would make without executing anything. The
+pure logic (`simulateRouteDecision` in `model-router/routing/playground.mjs`)
+tokenizes the prompt, scores each route by keywords against its
+`name`/`when`/`guidance` and reuses the real decider's `parseRouteDecision` to
+reply `{ router, route, model, effort, reason }`. It is deterministic (same
+prompt → same decision), never calls `fetchCatalog` or any provider, takes no
+lock and leaves `routing.json` untouched. Without `router` it uses the
+`activeRouter` snapshot or the single saved router; an empty prompt replies
+`400` (`playground-empty-prompt`) and one carrying unsafe content — control
+characters or policy delimiters — `400` (`playground-prompt-unsafe`).
 
 EN: Renaming an existing router (`POST /routers/save` with `originalName`, issue
 #146) removes the previous file instead of leaving it orphaned: both names are
@@ -985,9 +1014,10 @@ Sus protecciones:
   Solo en memoria, sin dependencias nuevas y sin registrar nunca el token.
 - **Rate limiter por ruta (issue #801)**: los GET sin token de la superficie HTTP
   (`/`, `/routing`, `/defaults`, `/routers`, `/routers/metrics`, `/catalog`,
-  `/data` y los exports/`/routers/apply-preview`) llevan presupuestos
-  independientes por ruta (120/min en lecturas de estado, 60/min en catálogo y
-  datos, 30/min en exports y preview), con la misma ventana deslizante de 60 s.
+  `/data` y los exports/`/routers/apply-preview`/`/routers/playground`) llevan
+  presupuestos independientes por ruta (120/min en lecturas de estado, 60/min en
+  catálogo y datos, 30/min en exports, preview y playground), con la misma
+  ventana deslizante de 60 s.
   Al superar el presupuesto de una ruta el servidor responde **429** con
   `Retry-After`, `RateLimit-Limit` y `RateLimit-Remaining`; agotar una ruta nunca
   estrangula a otra (buckets aislados por ruta y por cliente). El SSE `/events`
@@ -1025,9 +1055,9 @@ itself after 60 s. Tune the budget with the `ROUTER_RATE_LIMIT_PER_MIN` env var
 dependencies, and the token is never written to any log. Per-route rate limiter
 (issue #801): the token-free GET surface (`/`, `/routing`, `/defaults`,
 `/routers`, `/routers/metrics`, `/catalog`, `/data` and the
-exports/`/routers/apply-preview`) carries independent per-route budgets (120/min
-on state reads, 60/min on catalog and data, 30/min on exports and preview), on
-the same 60 s sliding window. Exceeding one route's budget answers **429** with
+exports/`/routers/apply-preview`/`/routers/playground`) carries independent
+per-route budgets (120/min on state reads, 60/min on catalog and data, 30/min
+on exports, preview and playground), on the same 60 s sliding window. Exceeding one route's budget answers **429** with
 `Retry-After`, `RateLimit-Limit` and `RateLimit-Remaining`; exhausting a route
 never throttles another (buckets isolated per route and client). The SSE
 `/events` stream (own slot cap), the cacheable `/vendor/*` assets and 404s stay

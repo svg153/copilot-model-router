@@ -45,6 +45,72 @@ function renderSources() {
   document.getElementById("sourceMeta").textContent = parts.join(" ");
 }
 
+// Issue #896: playground tab — dry-run simulation of a routing decision.
+// El servidor calcula la decisión (GET /routers/playground); aquí solo hay DOM
+// puro (el/clear/textContent, cero innerHTML) y el texto localizado via L().
+
+function renderPlaygroundRouters() {
+  var host = clear("pgRouter");
+  if (!host) return;
+  host.append(el("option", { value: "", text: L("Router activo (o el único guardado)", "Active router (or the only saved one)") }));
+  (routers || []).forEach(function (router) {
+    var label = router && router.displayName ? router.name + " — " + router.displayName : String((router && router.name) || "");
+    host.append(el("option", { value: String((router && router.name) || ""), text: label }));
+  });
+}
+
+function runPlayground() {
+  var status = document.getElementById("pgStatus");
+  var host = clear("pgResult");
+  var promptNode = document.getElementById("pgPrompt");
+  var routerNode = document.getElementById("pgRouter");
+  if (!status || !host) return;
+  var prompt = promptNode ? String(promptNode.value || "").trim() : "";
+  var name = routerNode ? String(routerNode.value || "") : "";
+  status.textContent = L("Simulando…", "Simulating…");
+  status.dataset.tone = "";
+  var path = "/routers/playground?prompt=" + encodeURIComponent(prompt);
+  if (name) path += "&router=" + encodeURIComponent(name);
+  fetchWithTimeout(path)
+    .then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (payload) {
+        return { response: response, payload: payload };
+      });
+    })
+    .then(function (result) {
+      if (!result.response.ok) {
+        var error = new Error("HTTP " + result.response.status);
+        error.status = result.response.status;
+        if (result.payload && typeof result.payload.error === "string") {
+          error.serverError = result.payload.error;
+        }
+        // Issue #666: código estable del servidor; errorCodeDetail lo traduce.
+        if (result.payload && typeof result.payload.code === "string") { error.code = result.payload.code; }
+        throw error;
+      }
+      var payload = result.payload || {};
+      var rows = [
+        [L("Router", "Router"), payload.router],
+        [L("Ruta", "Route"), payload.route],
+        [L("Modelo", "Model"), payload.model],
+        [L("Esfuerzo", "Effort"), payload.effort],
+        [L("Motivo", "Reason"), payload.reason]
+      ];
+      rows.forEach(function (row) {
+        host.append(el("dt", { text: row[0] }));
+        host.append(el("dd", { text: row[1] === null || row[1] === undefined ? "—" : String(row[1]) }));
+      });
+      status.textContent = L("Simulación lista: nada se ejecutó ni se guardó.", "Simulation ready: nothing ran or was saved.");
+      status.dataset.tone = "ok";
+    })
+    .catch(function (error) {
+      status.textContent = friendlyError(error);
+      status.dataset.tone = "err";
+    });
+}
+
+document.getElementById("pgRun").addEventListener("click", function () { runPlayground(); });
+
 // Issue #737: guide tablist keyboard navigation — begin #737 block
 function activateGuideTab(name) {
   document.querySelectorAll("#guideTabs button").forEach(function (button) {
