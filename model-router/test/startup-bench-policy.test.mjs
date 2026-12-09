@@ -135,6 +135,40 @@ test("#880: an artificial breach (tight relative band, zero budget) fails the be
     assert.match(breached.stderr, /startup bench/, "breach must be explained on stderr");
 });
 
+test("#899: the linux baseline anchor is aligned with the CI job runtime", async () => {
+    // Issue #899: the linux anchor must describe the runtime the gated job
+    // actually runs on — no cross-runtime anchors (the pre-#899 WSL node 23
+    // anchor overestimated the ubuntu/node-22 runner by ~50-120% and would
+    // have masked real regressions). If this job's pinned node-version is
+    // bumped, the anchor must be recalibrated on the new runtime and this
+    // test forces that conversation instead of drifting silently.
+    const baseline = JSON.parse(await read("scripts/startup-bench.baseline.json"));
+    const workflow = await read(".github/workflows/test.yml");
+    const job = new RegExp(`^  startup-bench:\\r?\\n((?:(?!^  \\S)[\\s\\S])*)`, "m").exec(workflow);
+    assert.ok(job, "startup-bench job not found in .github/workflows/test.yml");
+    const pinned = /node-version:\s*"?(\d+)/.exec(job[1]);
+    assert.ok(pinned, "startup-bench job must pin a node-version major");
+    const linux = baseline.platforms.linux;
+    assert.ok(linux, "baseline must carry a linux entry");
+    assert.ok(
+        typeof linux.node === "string" && linux.node.startsWith(`v${pinned[1]}.`),
+        `linux anchor runtime "${linux.node}" must match the CI job's pinned node major v${pinned[1]} ` +
+            "(#899: regenerate the entry on the gated runtime with --update-baseline)"
+    );
+    assert.match(
+        String(linux.note ?? ""),
+        /#899/,
+        "the linux entry note must document the #899 CI-runtime recalibration and its run data"
+    );
+    // The recalibrated anchor must keep >=20% margin on both band edges against
+    // the observed CI distribution (p95 5.385-9.474ms across the 9 runs cited
+    // in the note): degradation line above the observed max, improvement line
+    // below the observed min.
+    const p95Ms = linux.phases.httpRoundTrip.p95Ms;
+    assert.ok(p95Ms * (1 + 0.15) > 9.474, `degradation line ${p95Ms * 1.15}ms must stay above the observed CI max 9.474ms`);
+    assert.ok(p95Ms * 0.4 < 5.385, `improvement line ${p95Ms * 0.4}ms must stay below the observed CI min 5.385ms`);
+});
+
 test("#880: a missing baseline is a usage error (exit 2), not a silent pass", () => {
     const missing = runBench({}, ["--baseline", join(repoRoot, "scripts", "definitely-missing-baseline.json")]);
     assert.equal(missing.status, 2, `expected exit 2 for a missing baseline, got ${missing.status}\n${missing.stdout}${missing.stderr}`);

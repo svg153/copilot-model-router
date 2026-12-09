@@ -350,12 +350,18 @@ jobs:
     # default 10 ms) and the save+apply HTTP round-trip against the per-platform
     # entry in scripts/startup-bench.baseline.json with an asymmetric relative band
     # (±15% strict degradation; improvement only breaches below anchor × 0.4, i.e.
-    # --band-floor 0.6 — the hosted runner measures ~0.53× the WSL anchor) and
-    # retries (docs/testing-ci.md — section 16). The linux anchor was calibrated on
-    # WSL node 23 with deliberate headroom for CI runtime variance; if a #880 phase
-    # breaches here from runtime variance rather than a real regression, regenerate
-    # the platform entry with `node scripts/startup-bench.mjs --update-baseline` on
-    # this CI runtime and commit the result.
+    # --band-floor 0.6) and retries (docs/testing-ci.md — section 16). Issue #899
+    # aligned the linux anchor with THIS job's real runtime: it is derived from 9
+    # gated runs of this job (ubuntu-latest, node v22.23.5) measuring httpRoundTrip
+    # p95 5.385–9.474 ms (median 6.4 ms); the 10.5 ms anchor keeps ≥20% margin on
+    # both band edges (degradation breaches >12.075 ms, improvement <4.2 ms) and
+    # replaces the earlier WSL node 23 anchor (12.0 ms) that overestimated this
+    # runner by ~50–120%. The band floor stays because hosted-runner hardware
+    # variance spans 1.76x across those runs. If a phase breaches here from runtime
+    # variance rather than a real regression, regenerate the platform entry with
+    # `node scripts/startup-bench.mjs --update-baseline` on this CI runtime and
+    # commit the result; the node field of the entry must keep matching this job's
+    # pinned node-version (machine-checked by startup-bench-policy.test.mjs).
     # The script is zero-dependency, so checkout + node is the whole setup.
     runs-on: ubuntu-latest
     permissions:
