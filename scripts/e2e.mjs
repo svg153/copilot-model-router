@@ -129,6 +129,9 @@ const e2eUrl = (name) => pathToFileURL(join(repoRoot, "scripts", "e2e", name)).h
 // Issue #143: one source for the resilient teardown and the leak regex, shared
 // with the unit suites. Loaded before the boot so the failure path can clean up.
 const { closeServer, removeTempDir, createHarness, mask, STUB_CATALOG } = await import(e2eUrl("helpers.mjs"));
+// Issue #859: bounded retry for known-flaky flows (EPERM/EBUSY on temp paths
+// only — assertion failures and other errnos are never retried).
+const { withFlakyRetry } = await import(e2eUrl("retry.mjs"));
 
 // ---- 1. Isolated home + stub catalog ---------------------------------------
 //
@@ -280,25 +283,33 @@ const { run: runStreaming } = await import(e2eUrl("streaming.mjs"));
 // exclusively and nothing may run while it does.
 const { run: runInjection } = await import(e2eUrl("injection.mjs"));
 
-await runBasics(ctx);
-await runRouters(ctx);
-await runFlow5(ctx);
-await runSse(ctx);
-await runCanvas(ctx);
-const restartEntry = await runPersistence(ctx);
-await runFlow9(ctx);
-await runCatalog(ctx);
-await runSubagent(ctx);
-await runGaps(ctx);
-await runCoverage(ctx);
-await runRouterProfiles(ctx);
-await runBulkProfiles(ctx);
-await runBulkLifecycle(ctx);
-await runMetricsHistory(ctx);
-await runMetricsLru(ctx);
-await runRateLimit(ctx);
-await runStreaming(ctx);
-await runInjection(ctx);
+// Issue #859: every flow runs through the bounded retry wrapper. It re-runs a
+// flow ONLY when the error matches the known-flaky signature (EPERM/EBUSY on
+// one of this run's temp paths); assertion failures and every other errno
+// propagate immediately, so real regressions are never masked. Attempt counts
+// are logged so persistent failures stay visible.
+const tempPaths = [home, tmpdir()];
+const run = (name, fn) => withFlakyRetry(name, () => fn(ctx), { tempPaths });
+
+await run("basics", runBasics);
+await run("routers", runRouters);
+await run("conflicts-5", runFlow5);
+await run("sse", runSse);
+await run("canvas", runCanvas);
+const restartEntry = await run("persistence", runPersistence);
+await run("conflicts-9", runFlow9);
+await run("catalog", runCatalog);
+await run("subagent", runSubagent);
+await run("gaps", runGaps);
+await run("coverage", runCoverage);
+await run("router-profiles", runRouterProfiles);
+await run("bulk-profiles", runBulkProfiles);
+await run("bulk-lifecycle", runBulkLifecycle);
+await run("metrics-history", runMetricsHistory);
+await run("metrics-lru", runMetricsLru);
+await run("rate-limit", runRateLimit);
+await run("streaming", runStreaming);
+await run("injection", runInjection);
 
 // ---- teardown ---------------------------------------------------------------
 // Stop the wall-clock budget so the process can exit normally if the event loop

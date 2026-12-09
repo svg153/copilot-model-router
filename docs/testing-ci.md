@@ -985,3 +985,51 @@ clave `continue-on-error` para convertir el gate en bloqueante (el patrón de pr
 coverage-gate de #429). El script es cero dependencias, así que el job solo necesita
 checkout + node; la sincronía entre script, npm script, job de CI y esta sección la
 comprueba `model-router/test/startup-bench-policy.test.mjs`.
+
+## 15. Bounded retry for known-flaky e2e flows / Reintento acotado para flows e2e conocidamente inestables (issue #859)
+
+EN: Windows CI has repeatedly hit transient **EPERM/EBUSY** on temp-file operations
+(antivirus scans and search-indexer locks on the throwaway `COPILOT_HOME`), which forced
+manual `gh run rerun` and blurred real regressions behind flakes. The e2e orchestrator
+(`scripts/e2e.mjs`) now dispatches every flow through a bounded retry wrapper
+(`scripts/e2e/retry.mjs`, `withFlakyRetry`) with the following hard contract:
+
+- **Bounded**: at most **2 attempts** per flow (`MAX_ATTEMPTS`); the wrapper never loops.
+- **Narrow signature**: a flow is retried ONLY when the error carries `EPERM`/`EBUSY`
+  AND references one of this run's temp paths (the throwaway `COPILOT_HOME` or the OS
+  temp dir). Assertion failures, other errnos (ENOENT/ENOSPC/EACCES/…) and errors on
+  paths outside the temp dirs are **rethrown immediately** — a real regression can never
+  be silently masked.
+- **Visible**: every retry and the exhaustion itself log the attempt count
+  (`e2e: flow "<name>" hit transient EPERM … (attempt 1/2) — retrying`), so persistent
+  failures stay visible in the CI output; there is no silent quarantine.
+
+The wrapper is NOT the #634 fs-fault seam retry: injected-failure tests arm one-shot
+faults and must never be wrapped with `withFlakyRetry`. Coverage lives in
+`model-router/test/e2e-flaky-retry.test.mjs`; the teardown resilience of #143
+(`removeTempDir`/`retryTransientFs` in `model-router/test/suite-helpers.mjs`) is unchanged
+and remains the only retry on the cleanup path.
+
+ES: En CI de Windows hubo incidentes repetidos de **EPERM/EBUSY** transitorios en
+operaciones sobre ficheros temporales (escaneos del antivirus y bloqueos del indexer de
+búsqueda sobre el `COPILOT_HOME` desechable), que obligaban a un `gh run rerun` manual y
+dibujaban regresiones reales sobre los flakes. El orquestador e2e (`scripts/e2e.mjs`)
+ahora despacha cada flow a través de un wrapper de reintento acotado
+(`scripts/e2e/retry.mjs`, `withFlakyRetry`) con este contrato estricto:
+
+- **Acotado**: como máximo **2 intentos** por flow (`MAX_ATTEMPTS`); el wrapper nunca
+  entra en bucle.
+- **Firma estrecha**: un flow se reintenta SOLO cuando el error lleva `EPERM`/`EBUSY` Y
+  referencia una de las rutas temporales de esta ejecución (el `COPILOT_HOME` desechable
+  o el temp del SO). Los fallos de aserción, el resto de errnos (ENOENT/ENOSPC/EACCES/…)
+  y los errores sobre rutas fuera de los temporales se **relanzan de inmediato** — una
+  regresión real nunca puede quedar enmascarada silenciosamente.
+- **Visible**: cada reintento y el agotamiento registran el contador de intentos
+  (`e2e: flow "<name>" hit transient EPERM … (attempt 1/2) — retrying`), así que los
+  fallos persistentes siguen visibles en la salida de CI; no hay cuarentena silenciosa.
+
+El wrapper NO es el reintento del seam de fallos fs de #634: los tests de inyección arman
+fallas one-shot y nunca deben envolverse con `withFlakyRetry`. La cobertura vive en
+`model-router/test/e2e-flaky-retry.test.mjs`; la resiliencia de teardown de #143
+(`removeTempDir`/`retryTransientFs` en `model-router/test/suite-helpers.mjs`) no cambia y
+sigue siendo el único reintento en la ruta de limpieza.
