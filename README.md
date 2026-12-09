@@ -213,6 +213,17 @@ remapped onto another provider, and an ambiguous or unknown ID is left verbatim 
 than guessed. Loading heals in memory only, so a previously saved file is not rewritten
 until the next save; with no catalog available, nothing changes.
 
+Detección de IDs obsoletos (drift) en routers guardados: **opt-in** y fuera del hot
+path. `routerDecide` nunca comprueba el catálogo; la detección se invoca de forma
+explícita vía `GET /routers/drift` (el endpoint del servidor loopback, `no-store`,
+con presupuesto de rate limit propio) o la API `checkRouterDrift()`/
+`findRouterDrift()`. El resultado es una lista de routers con los model ids que el
+catálogo vivo ya no confirma (id cualificado desconocido o id desnudo ambiguo), y
+se cachea 60 s (`ROUTER_DRIFT_TTL_MS`); `?force=1` o `checkRouterDrift({ force: true })`
+fuerza una relectura. Con catálogo vacío no se reporta nada (`checked: false`), igual
+que el normalizador estricto: un bache de catálogo nunca fabrica falsas
+alarmas ni oculta un router.
+
 To add providers, open **Settings → Model providers → Add provider** in the GitHub
 Copilot desktop app, save its endpoint and model, then select that model in the app's
 model picker. For the standalone CLI, add provider and model entries to

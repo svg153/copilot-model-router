@@ -51,6 +51,7 @@ import { commitJournaledRename } from "./persistence/rename-journal.mjs";
 import { reconcileRoutersUnlocked } from "./persistence/recovery.mjs";
 import { withRoutersLock } from "./persistence/routers-lock.mjs";
 import { dropLevel, readLevels, restoreLevel, routersUndoDepth, snapshotRouters, writeRootMarkerMirror } from "./persistence/undo-stack.mjs";
+import { findRouterDrift } from "./routing/drift.mjs";
 
 // ---- public API re-exported from the submodules (identity is preserved) ------
 export { ARTIFACT_DIR } from "./persistence/paths.mjs";
@@ -440,6 +441,43 @@ export async function undoRouting(catalog) {
     if (curRaw === null || corruptCurrent) await unlink(ROUTING_BAK_FILE).catch(() => {});
     else await writeAtomic(ROUTING_BAK_FILE, curRaw);
     return loadRouting(catalog);
+}
+
+// ---- Issue #878: opt-in stale-model-id drift check ---------------------------
+// Detection is opt-in and TTL-cached: routerDecide never calls it (the hot path
+// only touches loadRouting/loadRouters). The dedicated GET /routers/drift
+// endpoint and this API are the only entry points, and the result is cached for
+// ROUTER_DRIFT_TTL_MS so repeated canvas/CI polls cannot turn the catalog
+// loader into a per-request dependency.
+
+export const ROUTER_DRIFT_TTL_MS = 60_000;
+
+let routerDriftCache = null; // { value, at } — module-level on purpose: one cache per process
+
+/** Drops the cached drift result (tests, and any caller that just changed the catalog). */
+export function resetRouterDriftCache() {
+    routerDriftCache = null;
+}
+
+/**
+ * Issue #878: checks the saved routers for model ids the live catalog can no
+ * longer confirm. Opt-in: nothing calls this automatically. Cached per
+ * `ttlMs` (default ROUTER_DRIFT_TTL_MS); `force: true` re-reads the catalog and
+ * the routers directory. An empty catalog yields `checked: false` — strict
+ * no-op, never a false alarm.
+ *
+ * @param {{ ttlMs?: number, force?: boolean, now?: () => number }} [options]
+ * @returns {Promise<{ checked: boolean, stale: unknown[], fromCache: boolean, checkedAt: number }>}
+ */
+export async function checkRouterDrift({ ttlMs = ROUTER_DRIFT_TTL_MS, force = false, now = () => Date.now() } = {}) {
+    const at = now();
+    if (!force && routerDriftCache && at - routerDriftCache.at < ttlMs) {
+        return { ...routerDriftCache.value, fromCache: true, checkedAt: routerDriftCache.at };
+    }
+    const [routers, providers] = await Promise.all([loadRouters(), detectedCatalog()]);
+    const value = findRouterDrift(routers, modelsFromCatalog(providers));
+    routerDriftCache = { value, at };
+    return { ...value, fromCache: false, checkedAt: at };
 }
 
 // The availability-table diagnostics live in routing-diagnostics.mjs; the

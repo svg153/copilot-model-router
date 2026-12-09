@@ -63,6 +63,8 @@ const EXPECTED_FACADE = {
     isFailoverableError: core,
     runWithFailover: core,
     createFailoverRunner: core,
+    // issue #878: pure stale-id drift detection (routing/drift.mjs via core)
+    findRouterDrift: core,
     // provider kill-switch (catalog.mjs re-export from core)
     parseDisabledProviders: core,
     readDisabledProviders: core,
@@ -83,6 +85,10 @@ const EXPECTED_FACADE = {
     routingRevision: persistence,
     undoRouting: persistence,
     loadRouters: persistence,
+    // issue #878: opt-in TTL-cached drift check
+    checkRouterDrift: persistence,
+    resetRouterDriftCache: persistence,
+    ROUTER_DRIFT_TTL_MS: persistence,
     routersRevision: persistence,
     saveRouter: persistence,
     deleteRouter: persistence,

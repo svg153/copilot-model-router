@@ -207,6 +207,16 @@ remapped onto another provider, and an ambiguous or unknown ID is left verbatim 
 than guessed. Loading heals in memory only, so a previously saved file is not rewritten
 until the next save; with no catalog available, nothing changes.
 
+Stale-ID (drift) detection for saved routers: **opt-in** and off the hot path.
+`routerDecide` never checks the catalog; detection is invoked explicitly via
+`GET /routers/drift` (the loopback server endpoint, `no-store`, with its own rate-limit
+budget) or the `checkRouterDrift()`/`findRouterDrift()` API. The result lists the
+routers whose model ids the live catalog can no longer confirm (unknown qualified
+id or ambiguous bare id), cached for 60 s (`ROUTER_DRIFT_TTL_MS`);
+`?force=1` or `checkRouterDrift({ force: true })` forces a re-read. With an empty
+catalog nothing is reported (`checked: false`), same as the strict normalizer's no-op:
+a catalog blip never fabricates false alarms nor hides a router.
+
 To add providers, open **Settings → Model providers → Add provider** in the GitHub
 Copilot desktop app, save its endpoint and model, then select that model in the app's
 model picker. For the standalone CLI, add provider and model entries to
