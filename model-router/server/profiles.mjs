@@ -351,15 +351,6 @@ export async function exportRouterProfile(rawName) {
 }
 
 /**
- * Strict whitelist check of a router document (and of each of its routes) as
- * carried by a profile. Unknown keys anywhere are rejected — that is also what
- * turns an injected secret (token, api_key, …) into a curated 400 instead of
- * persisted data. Shared by the single-router import (#736) and the bulk
- * import (#750) so both validate each router identically.
- *
- * @param {any} doc - the router document from a profile
- */
-/**
  * Issue #879: prompt-safety gate at import time. The XPIA hardening of #856/
  * #865 neutralizes free-text when the prompt is interpolated, but an imported
  * profile should not silently persist text that can only survive thanks to
@@ -441,6 +432,15 @@ function assertActiveRouterNoPromptUnsafe(routing) {
     assertPromptSafeFields(fields, label);
 }
 
+/**
+ * Strict whitelist check of a router document (and of each of its routes) as
+ * carried by a profile. Unknown keys anywhere are rejected — that is also what
+ * turns an injected secret (token, api_key, …) into a curated 400 instead of
+ * persisted data. Shared by the single-router import (#736) and the bulk
+ * import (#750) so both validate each router identically.
+ *
+ * @param {any} doc - the router document from a profile
+ */
 function validateRouterProfileRouter(doc) {
     if (Object.keys(doc).some((key) => !ROUTER_DOC_KEYS.includes(key))) {
         throw new ClientError("El router del perfil incluye campos desconocidos.", "router-profile-unknown-fields");
