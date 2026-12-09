@@ -345,14 +345,15 @@ jobs:
     # job-level continue-on-error was removed (the #789/#804/#429 promotion
     # path). Machine-checked by model-router/test/startup-bench-policy.test.mjs.
     # Threshold + calibration data: docs/testing-ci.md — section 14 below.
-    # Issue #880 adds two request-path phases to the same script (routing-
-    # resolution + save+apply HTTP round-trip) gated against
-    # scripts/startup-bench.baseline.json with a ±15% relative band and
-    # retries (docs/testing-ci.md — section 16). The committed baseline was
-    # calibrated on node 26 / win32; if a #880 phase breaches here from
-    # runtime variance rather than a real regression, regenerate it with
-    # `node scripts/startup-bench.mjs --update-baseline` on this CI runtime
-    # and commit the result.
+    # Issue #880 adds two request-path phases to the same script:
+    # routing-resolution against an absolute p95 budget (STARTUP_RESOLVE_BUDGET_MS,
+    # default 10 ms) and the save+apply HTTP round-trip against the per-platform
+    # entry in scripts/startup-bench.baseline.json with a ±15% relative band and
+    # retries (docs/testing-ci.md — section 16). The linux anchor was calibrated on
+    # WSL node 23 with deliberate headroom for CI node-22 variance; if a #880 phase
+    # breaches here from runtime variance rather than a real regression, regenerate
+    # the platform entry with `node scripts/startup-bench.mjs --update-baseline` on
+    # this CI runtime and commit the result.
     # The script is zero-dependency, so checkout + node is the whole setup.
     runs-on: ubuntu-latest
     permissions:
