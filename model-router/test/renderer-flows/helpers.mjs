@@ -347,6 +347,7 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
         // Render* de los módulos no montados (el renderAll del boot los llama).
         renderRoles: noop,
         renderSubagents: noop,
+        renderFailoverTrail: noop,
         renderRoutingDefs: noop,
         renderRouters: noop,
         wireRoutersTab: noop,

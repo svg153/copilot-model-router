@@ -226,6 +226,19 @@ edita con el mismo picker de catálogo que usa la pestaña de routing. Una caden
 significa sin failover, y `/routers/save` revalida los ids contra el catálogo antes
 de persistir.
 
+Desde la issue #877 el canvas expone la traza reportada: la pestaña de routing
+muestra una sección «Trail de failover» con `servedBy`, `fallbackUsed` y la lista
+`attempts` del último resultado de enrutado que reportó el servidor. Los valores
+no reportados se pintan como «n/a» y nunca rompen el layout; el texto `error`
+crudo de un intento nunca se expone (`renderer/failover-trail.mjs` fija el
+contrato de saneado).
+
+Since issue #877 the canvas surfaces the reported trail: the routing tab shows a
+«Failover trail» section with `servedBy`, `fallbackUsed` and the `attempts` list of
+the latest routing result the server reported. Values that were not reported render
+as «n/a» and never break the layout; the raw `error` text of an attempt is never
+surfaced (`renderer/failover-trail.mjs` pins the sanitization contract).
+
 ### Free text in route criteria / Texto libre en los criterios de ruta (issue #856)
 
 EN: The free-text fields of a router (`displayName`, route `name`, `when`, `guidance`,

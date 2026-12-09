@@ -585,6 +585,7 @@ function renderAll() {
   invalidateMineKeys();
   renderRoles();
   renderSubagents();
+  renderFailoverTrail();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();

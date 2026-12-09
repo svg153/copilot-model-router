@@ -411,6 +411,42 @@ function defs(hostId, entries) {
   });
 }
 
+/**
+ * Trail de failover del último resultado de enrutado reportado (issue #877):
+ * qué modelo sirvió, si se usó la cadena de fallback y los intentos. El
+ * contrato puro vive en renderer/failover-trail.mjs y se refleja aquí inline
+ * (como client-sse.mjs con message-contract.mjs): solo cadenas no vacías, el
+ * campo "error" de los intentos se descarta siempre y los valores ausentes se
+ * pintan como «n/a» sin romper el layout. Sin sinks HTML crudos: filas vía
+ * defs()/el()/textContent.
+ */
+function renderFailoverTrail() {
+  var raw = failoverTrail && typeof failoverTrail === "object" ? failoverTrail : null;
+  var servedBy = null;
+  var fallbackUsed = null;
+  var attempts = null;
+  if (raw) {
+    if (typeof raw.servedBy === "string" && raw.servedBy.trim()) servedBy = raw.servedBy.trim();
+    if (raw.fallbackUsed === true || raw.fallbackUsed === false) fallbackUsed = raw.fallbackUsed;
+    if (Array.isArray(raw.attempts)) {
+      var cleaned = [];
+      raw.attempts.forEach(function (entry) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+        if (typeof entry.model === "string" && entry.model.trim() && typeof entry.outcome === "string" && entry.outcome.trim()) {
+          cleaned.push({ model: entry.model.trim(), outcome: entry.outcome.trim() });
+        }
+      });
+      if (cleaned.length) attempts = cleaned;
+    }
+  }
+  var na = "n/a";
+  defs("failoverTrail", [
+    [L("Servido por", "Served by"), servedBy === null ? na : servedBy],
+    [L("Fallback usado", "Fallback used"), fallbackUsed === null ? na : (fallbackUsed ? L("sí", "yes") : L("no", "no"))],
+    [L("Intentos", "Attempts"), attempts === null ? na : attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", ")]
+  ]);
+}
+
 function renderRoutingDefs() {
   defs("routingDefs", [
     [L("Modelo", "Model"), L("Qué modelo atiende ese papel. El botón abre un buscador sobre el catálogo: escribe nombre, ID o fabricante, y el grupo «Mis fijados» coloca delante los modelos que ya usas en otra fila. Los del plan de Copilot consumen tu cuota; los de clave propia se facturan aparte.", "Which model serves that role. The button opens a search over the catalog: type a name, ID, or vendor, and the «My pinned» group surfaces the models you already use in another row. Copilot plan models consume your quota; own-key models are billed separately.")],

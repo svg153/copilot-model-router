@@ -598,6 +598,12 @@ h2::before {
   </div>
 
   <div class="section">
+    <h2><span class="ie">Trail de failover</span><span class="ien">Failover trail</span></h2>
+    <p class="sub"><span class="ie">Último resultado de enrutado con failover reportado: qué modelo sirvió la petición, si se usó la cadena de fallback y los intentos. Cuando el servidor no ha reportado un resultado, cada valor se muestra como «n/a».</span><span class="ien">Latest reported failover-aware routing result: which model served the request, whether the fallback chain was used, and the attempts. When the server has not reported a result, every value shows as «n/a».</span></p>
+    <dl class="defs" id="failoverTrail"></dl>
+  </div>
+
+  <div class="section">
     <h2><span class="ie">Subagentes fijados</span><span class="ien">Pinned subagents</span></h2>
     <p class="sub"><span class="ie">Los subagentes que lanza el agente principal (búsquedas, revisiones, investigaciones). Fijar un modelo aquí evita que cada llamada elija por su cuenta uno más caro.</span><span class="ien">The subagents launched by the main agent (searches, reviews, investigations). Pinning a model here stops each call from choosing a pricier one on its own.</span></p>
     <div id="subagents"></div>
@@ -793,7 +799,7 @@ h2::before {
 </section>
 
 <script>
-const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent","routers":[{"version":1,"name":"fast-lane","displayName":"Fast lane","description":"Rutas baratas para tareas mecánicas.","switching":"auto","routes":[{"name":"cheap","models":["custom/flash"],"effort":"low","when":"tareas triviales","guidance":"no toca código crítico"}]}],"routersRevision":"goldenrev1","routersUndos":0};
+const BOOT = {"routing":{"version":2,"roles":{"orchestrate":{"model":"auto","reasoningEffort":"high"},"plan":{"model":"custom/opus","reasoningEffort":"high"},"execute":{"model":"custom/sonnet","reasoningEffort":"medium"},"verify":{"model":"custom/haiku","reasoningEffort":"low"}},"subagents":{"explore":{"model":"custom/flash","reasoningEffort":"low","required":true}}},"catalog":{"custom provider":{"models":[{"id":"custom/flash","label":"Flash","vendor":"custom","tier":"cheap","context":128000,"cost":{"input":0.1,"output":0.4},"reasoning":true}]}},"catalogDiagnostics":{"live":["custom/flash"],"missing":[],"fallback":[]},"benchmarks":{"rows":[],"meta":null,"source":"none"},"effortLevels":["minimal","low","medium","high","xhigh","max"],"subagentTypes":["explore","task","code-review"],"modelPolicies":["required","preferred","inherit"],"routerToken":"golden-test-token","routingRevision":"absent","routers":[{"version":1,"name":"fast-lane","displayName":"Fast lane","description":"Rutas baratas para tareas mecánicas.","switching":"auto","routes":[{"name":"cheap","models":["custom/flash"],"effort":"low","when":"tareas triviales","guidance":"no toca código crítico"}]}],"routersRevision":"goldenrev1","routersUndos":0,"failoverTrail":null};
 var UI_LANG = document.documentElement.getAttribute("data-lang") === "en" ? "en" : "es";
 
 var state = JSON.parse(JSON.stringify(BOOT.routing));
@@ -809,6 +815,10 @@ var routersRevision = BOOT.routersRevision || "absent";
 var routersUndos = Number(BOOT.routersUndos) || 0;
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
+// Failover trail of the last routing result surfaced on the canvas (issue
+// #877); null when the server has not reported one — the «Failover trail»
+// section then shows "n/a" rows instead of breaking the layout.
+var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object" ? BOOT.failoverTrail : null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
 var catalog = catalogGroups(catalogSnapshot);
@@ -2127,6 +2137,42 @@ function defs(hostId, entries) {
     }
     host.append(dd);
   });
+}
+
+/**
+ * Trail de failover del último resultado de enrutado reportado (issue #877):
+ * qué modelo sirvió, si se usó la cadena de fallback y los intentos. El
+ * contrato puro vive en renderer/failover-trail.mjs y se refleja aquí inline
+ * (como client-sse.mjs con message-contract.mjs): solo cadenas no vacías, el
+ * campo "error" de los intentos se descarta siempre y los valores ausentes se
+ * pintan como «n/a» sin romper el layout. Sin sinks HTML crudos: filas vía
+ * defs()/el()/textContent.
+ */
+function renderFailoverTrail() {
+  var raw = failoverTrail && typeof failoverTrail === "object" ? failoverTrail : null;
+  var servedBy = null;
+  var fallbackUsed = null;
+  var attempts = null;
+  if (raw) {
+    if (typeof raw.servedBy === "string" && raw.servedBy.trim()) servedBy = raw.servedBy.trim();
+    if (raw.fallbackUsed === true || raw.fallbackUsed === false) fallbackUsed = raw.fallbackUsed;
+    if (Array.isArray(raw.attempts)) {
+      var cleaned = [];
+      raw.attempts.forEach(function (entry) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+        if (typeof entry.model === "string" && entry.model.trim() && typeof entry.outcome === "string" && entry.outcome.trim()) {
+          cleaned.push({ model: entry.model.trim(), outcome: entry.outcome.trim() });
+        }
+      });
+      if (cleaned.length) attempts = cleaned;
+    }
+  }
+  var na = "n/a";
+  defs("failoverTrail", [
+    [L("Servido por", "Served by"), servedBy === null ? na : servedBy],
+    [L("Fallback usado", "Fallback used"), fallbackUsed === null ? na : (fallbackUsed ? L("sí", "yes") : L("no", "no"))],
+    [L("Intentos", "Attempts"), attempts === null ? na : attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", ")]
+  ]);
 }
 
 function renderRoutingDefs() {
@@ -5468,6 +5514,7 @@ function renderAll() {
   invalidateMineKeys();
   renderRoles();
   renderSubagents();
+  renderFailoverTrail();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();

@@ -46,8 +46,9 @@ export function escapeJsonForScript(value) {
  * @param {Array}   [options.routers]            saved router definitions (issue #68)
  * @param {string}  [options.routersRevision]    routers directory fingerprint ("absent" when empty)
  * @param {number}  [options.routersUndos]       remaining undo steps for the routers history (issue #166)
+ * @param {Object}  [options.failoverTrail]      failover trail of the last routing result (issue #877); null when unknown
  */
-export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision, routersUndos }) {
+export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, effortLevels, subagentTypes, modelPolicies, routerToken, routingRevision, routers, routersRevision, routersUndos, failoverTrail }) {
     const boot = {
         routing,
         catalog,
@@ -66,6 +67,9 @@ export function renderHtml({ routing, catalog, catalogDiagnostics, benchmarks, e
         routersRevision: routersRevision ?? "absent",
         // How many times the routers history can still be walked back (issue #166).
         routersUndos: Number.isFinite(routersUndos) ? Math.max(0, Math.trunc(routersUndos)) : 0,
+        // Failover trail of the last routing result (issue #877); null when the
+        // server has none to report (the canvas then renders "n/a" rows).
+        failoverTrail: failoverTrail && typeof failoverTrail === "object" && !Array.isArray(failoverTrail) ? failoverTrail : null,
     };
 
     return `<!doctype html>
