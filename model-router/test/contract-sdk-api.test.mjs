@@ -234,6 +234,7 @@ test("planThenExecute only touches documented ctx members and the documented age
     // The result shape the renderer/host consumes; a dropped key is a contract break.
     assert.deepEqual(Object.keys(result).sort(), [
         "droppedUnits",
+        "failover",
         "models",
         "ok",
         "orchestration",

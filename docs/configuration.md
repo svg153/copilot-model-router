@@ -180,6 +180,18 @@ actually served), `fallbackUsed`, and an `attempts` trail, and `policyProse` sta
 chain explicitly. Concurrent attempts onto the same provider are coalesced through the
 shared single-flight module (issue #836).
 
+Since issue #852 the chain is **wired into the real provider call sites**: the
+delegation stages of the `plan-then-execute` and `router-decide` workflows (every
+stage call through `ctx.agent`) run through it, strictly gated on the explicitly
+configured `fallbackOrder` — with it absent the workflow behaves exactly as before
+and adds no hot-path work. The workflow result reports the outcome per stage:
+plan-then-execute carries a `failover` key (`enabled` plus `servedBy`/`fallbackUsed`
+per stage), router-decide carries `servedBy`/`fallbackUsed` at the top level, and
+every fallback is also stated in the extension log. Catalog and enrichment fetches
+are not model-pinned provider calls, so failover does not apply to them; the
+loopback server only serves configuration/catalog APIs and makes no provider calls
+of its own, so there is no provider response surface over HTTP to report on.
+
 Un router puede activar una cadena de failover automático con `fallbackOrder` en
 `routing.json`. El default es ausente/vacío, lo que significa **sin failover**: el
 comportamiento no cambia salvo que se opte explícitamente. Si el proveedor fijado de una
@@ -189,6 +201,19 @@ reintentan. El failover nunca es silencioso: el resultado lleva `servedBy` (qué
 sirvió de verdad), `fallbackUsed` y una traza `attempts`, y `policyProse` declara la
 cadena explícitamente. Los intentos concurrentes sobre el mismo proveedor se
 coalescen mediante el módulo single-flight compartido (issue #836).
+
+Desde la issue #852 la cadena está **conectada a los puntos de llamada reales al
+proveedor**: las etapas de delegación de los workflows `plan-then-execute` y
+`router-decide` (toda llamada de etapa vía `ctx.agent`) pasan por ella, estrictamente
+condicionada a un `fallbackOrder` configurado explícitamente — sin él el workflow se
+comporta exactamente igual que antes y no añade trabajo en la ruta caliente. El
+resultado del workflow reporta el outcome por etapa: plan-then-execute lleva una clave
+`failover` (`enabled` más `servedBy`/`fallbackUsed` por etapa), router-decide lleva
+`servedBy`/`fallbackUsed` en el nivel superior, y cada fallback también se declara en
+el log de la extensión. Las fetchs de catálogo y enriquecimiento no son llamadas
+fijadas a un proveedor, así que el failover no aplica a ellas; el servidor loopback
+solo sirve APIs de configuración/catálogo y no hace llamadas a proveedores por su
+cuenta, así que no hay superficie de respuesta HTTP del proveedor que reportar.
 
 ### Free text in route criteria / Texto libre en los criterios de ruta (issue #856)
 

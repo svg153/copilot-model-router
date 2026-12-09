@@ -68,9 +68,10 @@ must keep:
 The behavioral test runs both workflows against a Proxy-wrapped ctx that throws
 on any member outside that set, and pins the `ctx.agent(prompt, options)`
 options surface to `{ label, model, reasoningEffort }` plus the result shapes
-(`{ ok, models, orchestration, ... }` for plan-then-execute,
-`{ ok, reason }` / `{ ok, router, route, model, effort, reason }` for
-router-decide).
+(`{ ok, models, orchestration, ..., failover }` for plan-then-execute — the
+`failover` key reports `servedBy`/`fallbackUsed` per delegation stage, issue
+#852 — and `{ ok, reason }` / `{ ok, router, route, model, effort, reason,
+servedBy, fallbackUsed }` for router-decide).
 
 ### 6. Prompt sanitization / Sanitización de prompts (issue #665)
 
