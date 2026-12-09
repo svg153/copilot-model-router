@@ -189,7 +189,7 @@ lives in [`architecture.md`](architecture.md) → [`architecture/server.md`](arc
 
 ## 3. Catalog single-flight coalescing (issue #640) / Coalescencia single-flight del catálogo (issue #640)
 
-`model-router/server/single-flight.mjs` exports `singleFlight(fn)`, a generic
+`model-router/single-flight.mjs` exports `singleFlight(fn)`, a generic
 promise-coalescing wrapper: when `fn` is called concurrently, only one invocation
 is launched and all callers share the same promise.
 

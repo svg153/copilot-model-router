@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { singleFlight, stableContextKey } from "../server/single-flight.mjs";
+import { singleFlight, stableContextKey } from "../single-flight.mjs";
 
 test("singleFlight: 5 concurrent calls → 1 upstream fetch (counter via seam)", async () => {
     let callCount = 0;

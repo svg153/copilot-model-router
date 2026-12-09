@@ -37,7 +37,7 @@ import {
 
 import { normalizeKey } from "./normalize.mjs";
 import { writeAtomic } from "./persistence/atomic-write.mjs";
-import { singleFlight } from "./server/single-flight.mjs";
+import { singleFlight } from "./single-flight.mjs";
 
 // Normalization shared by the extension, build-data.mjs and the client.
 // Must agree exactly across all three or the join silently misses.

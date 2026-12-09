@@ -1085,7 +1085,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
   excluye proveedores del catálogo y de las sugerencias de pin para degradar con
   elegancia; detalle en [`docs/configuration.md`](docs/configuration.md).
 - **Round 21 — single-flight** (issue #640): las llamadas concurrentes al servidor se
-  coalescen en una única invocación aguas arriba (`model-router/server/single-flight.mjs`).
+  coalescen en una única invocación aguas arriba (`model-router/single-flight.mjs`).
 - **Round 21 — exportación/importación de perfiles** (issue #642): `GET /routers/export`
   y `POST /routers/import` con saneado de secretos y **Deshacer**; documentado en la
   sección **Configuración**.

@@ -37,7 +37,7 @@ import {
 } from "./enrichment.mjs";
 import { planThenExecute, routerDecide } from "./workflow.mjs";
 import { startServer as startHttpServer, formatErrorForLog } from "./server.mjs";
-import { singleFlight, stableContextKey } from "./server/single-flight.mjs";
+import { singleFlight, stableContextKey } from "./single-flight.mjs";
 
 /** Machine-local copy of the downloaded snapshot, so the TTL survives restarts. */
 const ENRICHMENT_CACHE_FILE = join(ARTIFACT_DIR, "models-enriched.cache.json");

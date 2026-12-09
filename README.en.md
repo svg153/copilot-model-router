@@ -653,7 +653,7 @@ The README is a quickstart overview. The detail lives in modular documents under
   excludes providers from the catalog and pin suggestions for graceful degradation;
   details in [`docs/configuration.md`](docs/configuration.md).
 - **Round 21 — single-flight** (issue #640): concurrent server calls are coalesced into
-  a single upstream invocation (`model-router/server/single-flight.mjs`).
+  a single upstream invocation (`model-router/single-flight.mjs`).
 - **Round 21 — profile export/import** (issue #642): `GET /routers/export` and
   `POST /routers/import` with secret sanitization and **Undo**; documented in the
   **Configuration** section.
