@@ -49,7 +49,7 @@ export {
         isFailoverableError,
         runWithFailover,
         createFailoverRunner,
-    findRouterDrift,
+        findRouterDrift,
 } from "./routing-core.mjs";
 
 export {
