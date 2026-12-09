@@ -208,3 +208,34 @@ y el panel los multiplica por los precios del catálogo (tarifa por 1M de tokens
 - **Precios ausentes o incompletos** (sin `cost.input`/`cost.output` en la
   instantánea) muestran **«n/a»** en vez de un cálculo parcial incorrecto — el total del
   router también se queda en «n/a» si algún modelo no publica precio completo.
+
+## 6. Responsive breakpoints / Puntos de ruptura responsivos
+
+The panel renders inside VS Code webviews that can be very narrow (side bars,
+small windows). One width breakpoint keeps the tab panels usable below it:
+
+| Breakpoint | Effect |
+| --- | --- |
+| **≤ 720px** | **Routers**: each label/control row (the fixed `120px` grids) stacks into a single column, so labels sit above their controls. **Comparativa**: the recommendation cards collapse to one column and the full benchmarks table keeps a `640px` minimum width, so `.tablewrap` scrolls it horizontally instead of squashing columns. |
+| **≥ 720px (desktop)** | No change: the tab bars, cards and tables render exactly as before (pinned by the golden `styles.css`). |
+
+The rules live in the `@media (max-width: 720px)` block at the end of
+`model-router/renderer/styles-constants.mjs` and are scoped to `#panel-routers`
+and `#panel-bench` — the stacking never leaks to the Routing, Catalog or 3D tabs.
+`model-router/test/responsive-styles.test.mjs` pins this contract and
+`renderer-golden.test.mjs` pins the bytes.
+
+El panel se renderiza dentro de webviews de VS Code que pueden ser muy estrechos
+(barras laterales, ventanas pequeñas). Un único punto de ruptura de ancho mantiene
+usables los paneles por debajo de él:
+
+| Punto de ruptura | Efecto |
+| --- | --- |
+| **≤ 720px** | **Routers**: cada fila etiqueta/control (las rejillas fijas de `120px`) se apila en una sola columna, de modo que las etiquetas quedan encima de sus controles. **Comparativa**: las tarjetas de recomendación colapsan a una columna y la tabla completa de benchmarks mantiene un ancho mínimo de `640px`, así que `.tablewrap` la desplaza horizontalmente en lugar de aplastar columnas. |
+| **≥ 720px (escritorio)** | Sin cambios: las barras de pestañas, las tarjetas y las tablas se renderizan exactamente igual que antes (fijado por el golden `styles.css`). |
+
+Las reglas viven en el bloque `@media (max-width: 720px)` al final de
+`model-router/renderer/styles-constants.mjs` y están acotadas a `#panel-routers`
+y `#panel-bench` — el apilado nunca se filtra a las pestañas Enrutado, Catálogo ni 3D.
+`model-router/test/responsive-styles.test.mjs` fija este contrato y
+`renderer-golden.test.mjs` fija los bytes.

@@ -281,6 +281,19 @@ tr.mine td { background: color-mix(in srgb, var(--color-selection, #0969da) 9%, 
 .fb-mark { color: var(--true-color-green, #1a7f37); font-weight: 700; text-align: center; min-height: 1em; }
 .fb-empty { padding: 16px 14px; font-size: 12px; color: var(--text-color-muted, #59636e); }
 
+/* Issue #893: responsive breakpoints for narrow webviews. Below 720px the
+   Routers tab stacks each label/control grid row (the renderer sets fixed
+   gridTemplateColumns inline, so the override needs !important) and the
+   Comparativa tab keeps its recommendation cards in one column and its wide
+   benchmarks table horizontally scrollable instead of squashing columns.
+   Desktop (>=720px) rendering is untouched — the golden styles.css shows no
+   change inside these selectors at full width. */
+@media (max-width: 720px) {
+    #panel-routers .meter { grid-template-columns: 1fr !important; }
+    #panel-bench .cards { grid-template-columns: 1fr; }
+    #panel-bench .tablewrap table { min-width: 640px; }
+}
+
 /* Buscador del selector de modelos: barra fija bajo la cabecera del modal */
 .fb-search {
     position: sticky; top: 37px; z-index: 2; display: flex; gap: 8px; align-items: center;
