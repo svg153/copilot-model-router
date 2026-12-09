@@ -51,7 +51,7 @@ Part of [`docs/architecture.md`](../architecture.md).
   `formatErrorForLog`.
 - Issue #801 per-route rate limiting: `DEFAULT_ROUTE_RATE_LIMITS` freezes
   per-path budgets for the token-free GET surface (120/min state reads, 60/min
-  `/catalog` + `/data`, 30/min exports + `/routers/apply-preview` +
+  `/catalog` + `/data`, 30/min exports + `/failover/export` + `/routers/apply-preview` +
   `/routers/playground`); paths absent
   from the map (SSE `/events`, `/vendor/*`, 404s) stay ungated.
   `resolveRouteRateLimit(pathname)` does an own-property lookup (never an
@@ -93,7 +93,7 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Rate limiting por ruta (issue #801): `DEFAULT_ROUTE_RATE_LIMITS` fija
   presupuestos por ruta para la superficie GET sin token (120/min en lecturas de
   estado, 60/min en `/catalog` + `/data`, 30/min en exports +
-  `/routers/apply-preview` + `/routers/playground`); las rutas ausentes del mapa (SSE `/events`,
+  `/failover/export` + `/routers/apply-preview` + `/routers/playground`); las rutas ausentes del mapa (SSE `/events`,
   `/vendor/*`, 404) quedan sin gate. `resolveRouteRateLimit(pathname)` busca solo
   propiedades propias (nunca claves heredadas) y devuelve 0 — «sin gate» — para
   valores ausentes/no positivos. `createRouteRateLimiter({ limits, windowMs,
@@ -241,6 +241,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/data` | `200` benchmarks | `500` generic |
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
 | GET | `/routers/metrics` | `200 { history, metrics, persistence }` — append-only routing-change history + in-memory per-router metrics, read-only (issue #786; `persistence` state added by #898) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `500` generic |
+| GET | `/failover/export` | `200 { exportedAt, lastTrail, trails, history, limit }` — sanitized failover trail + bounded histories as an offline-analysis JSON export (issue #891; sanitized by `failover-trail.mjs` and the routing history, no provider error text) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `400` `failover-export-bad-limit` / `failover-export-too-large`, `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |

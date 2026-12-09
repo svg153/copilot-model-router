@@ -109,6 +109,18 @@ per router) and managed from the canvas **Routers** tab.
   design**: they are never written to disk, so restarting the server (or the extension) resets
   them to zero — `GET /routers/metrics` serves `{ history: [], metrics }` empty again, with no
   way to recover them after the restart (issue #821).
+- **Failover trail JSON export (issue #891)**: `GET /failover/export` serves a JSON
+  payload ready for offline analysis: the latest failover trail (the same one the canvas
+  renders), a bounded trail history (`{ at, trail }`, FIFO rotation of 50 in-memory
+  entries) and the routing-change history of #786/#898. Like `GET /routers/metrics`, it
+  requires `X-Router-Token` (without a valid token it answers `401`) and the reply
+  carries `Cache-Control: no-store`. The optional `limit` parameter (positive integer,
+  clamped to 200; an invalid value answers `400` with the stable code
+  `failover-export-bad-limit`) trims both histories, and the payload never exceeds
+  128 KB: when it would, the oldest trails are dropped and, if it still does not fit,
+  the server answers `400` with `failover-export-too-large`. Everything in the export is
+  already sanitized by `failover-trail.mjs` and by the routing history — no provider
+  error text and no secrets ever leave in it.
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`
@@ -636,7 +648,7 @@ Its protections:
   and the token is never written to any log.
 - **Per-route rate limiter (issue #801)**: the token-free GET surface (`/`, `/routing`,
   `/defaults`, `/routers`, `/routers/metrics`, `/catalog`, `/data` and the
-  exports/`/routers/apply-preview`/`/routers/playground`) carries independent
+  exports/`/failover/export`/`/routers/apply-preview`/`/routers/playground`) carries independent
   per-route budgets (120/min on state reads, 60/min on catalog and data, 30/min
   on exports, preview and playground), on the same
   60 s sliding window. Exceeding one route's budget answers **429** with `Retry-After`,

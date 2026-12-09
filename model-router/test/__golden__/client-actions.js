@@ -77,6 +77,9 @@ function errorCodeDetail(code) {
     // Issue #764: límites DoS del import bulk — rechazo curado antes de validar/escribir.
     case "bulk-router-profile-too-many-items": return L("El perfil bulk supera el máximo de routers permitidos; la importación quedó cancelada.", "The bulk profile exceeds the maximum number of routers allowed; the import was cancelled.");
     case "bulk-router-profile-payload-too-large": return L("El perfil bulk supera el tamaño máximo permitido; la importación quedó cancelada.", "The bulk profile exceeds the maximum allowed size; the import was cancelled.");
+    // Issue #891: export JSON del failover trail — límite inválido y payload sobredimensionado.
+    case "failover-export-bad-limit": return L("El parámetro limit del export del failover debe ser un entero positivo.", "The failover export limit parameter must be a positive integer.");
+    case "failover-export-too-large": return L("El export del failover trail supera el tamaño máximo permitido.", "The failover trail export exceeds the maximum allowed size.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     // Issue #745: transporte/enrutado — cada respuesta de error del servidor
     // lleva un código estable que el canvas traduce.
