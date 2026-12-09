@@ -217,7 +217,9 @@ function renderScatter() {
   function sx(v) { return P.l + ((v - xMin) / ((xMax - xMin) || 1)) * (W - P.l - P.r); }
   function sy(v) { return H - P.b - ((v - yMin) / ((yMax - yMin) || 1)) * (H - P.t - P.b); }
 
-  var root = svgEl("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img" });
+  // Issue #917 (a11y): role="img" sin nombre accesible deja el gráfico mudo
+  // para lectores de pantalla; aria-label describe qué representa (WCAG 1.1.1).
+  var root = svgEl("svg", { viewBox: "0 0 " + W + " " + H, width: "100%", height: H, role: "img", "aria-label": L("Dispersión de precio de referencia por 1M de tokens frente a la nota global de benchmarks, un punto por modelo", "Scatter plot of reference price per 1M tokens versus overall benchmark score, one dot per model") });
   root.append(svgEl("rect", { x: P.l, y: P.t, width: W - P.l - P.r, height: H - P.t - P.b, fill: "none", stroke: "currentColor", "stroke-opacity": 0.18 }));
 
   [0.1, 0.3, 1, 3, 10, 30].forEach(function (price) {
