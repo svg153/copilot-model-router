@@ -460,6 +460,7 @@ is not rewritten until the next save. With no catalog available, nothing changes
 > The routing profile behind `Auto` and how to inspect it is in [`docs/configuration.md`](docs/configuration.md).
 > BYOK model detection by id shape and the group display labels (`providerLabels`) are in [`docs/configuration.md`](docs/configuration.md).
 > Per-role and per-subagent `fallback` chains (projected as permission in `policyProse`, not as automatic retry) are in [`docs/configuration.md`](docs/configuration.md).
+> Router failover (`fallbackOrder`, opt-in: a single retry on 5xx/timeout with a traceable `servedBy`, issue #838) is in [`docs/configuration.md`](docs/configuration.md).
 
 ## Loopback server security
 

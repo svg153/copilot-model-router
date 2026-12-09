@@ -32,6 +32,7 @@ export { DEFAULT_ROUTING, setDefaultCatalogLoader, detectedCatalog, defaultRouti
 export { policyProse } from "./routing/policy.mjs";
 export { mergeRouting, toSubagentSettings } from "./routing/merge.mjs";
 export { ROUTER_NAME_RE, ROUTER_NAME_RESERVED_RE, isSafeRouterName, parseRouting, applyRouterPatch, routerDecidePrompt, parseRouteDecision } from "./routing/routers.mjs";
+export { parseFallbackOrder, isFailoverableError, runWithFailover, createFailoverRunner } from "./routing/failover.mjs";
 
 /**
  * Validates and normalizes a router document. Throws with human-readable
@@ -74,10 +75,48 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
     if (switching !== "auto" && switching !== "manual") {
         throw new ClientError(`El router «${name}»: switching debe ser "auto" o "manual".`, "invalid-router-doc");
     }
+    const list = Array.isArray(models) ? models : [];
+    // Issue #838: opt-in failover chain. Validated like the route models: ids
+    // resolve against the catalog (a strict save refuses unconfirmed ids, a
+    // load keeps them as written), duplicates collapse, and an absent property
+    // stays absent — empty/absent means no failover, the issue's default.
+    let fallbackOrder;
+    if (doc.fallbackOrder !== undefined) {
+        if (!Array.isArray(doc.fallbackOrder)) {
+            throw new ClientError(
+                `El router «${name}»: fallbackOrder debe ser un array de ids de modelo.`,
+                "invalid-router-doc"
+            );
+        }
+        const seenFallback = new Set();
+        fallbackOrder = [];
+        for (const raw of doc.fallbackOrder) {
+            if (typeof raw !== "string" || !raw.trim()) {
+                throw new ClientError(
+                    `El router «${name}»: fallbackOrder tiene un modelo vacío o no textual.`,
+                    "invalid-router-doc"
+                );
+            }
+            const id = raw.trim();
+            if (seenFallback.has(id)) continue;
+            seenFallback.add(id);
+            const resolved = resolveOrNull(id, list);
+            if (resolved === null) {
+                if (strictModels && list.length) {
+                    throw new ClientError(
+                        `El router «${name}»: el modelo «${id}» de fallbackOrder no se resuelve contra el catálogo actual.`,
+                        "pins-unconfirmed"
+                    );
+                }
+                fallbackOrder.push(id);
+            } else {
+                fallbackOrder.push(resolved);
+            }
+        }
+    }
     if (!Array.isArray(doc.routes) || !doc.routes.length) {
         throw new ClientError(`El router «${name}» necesita al menos una ruta.`, "invalid-router-doc");
     }
-    const list = Array.isArray(models) ? models : [];
     const seen = new Set();
     const routes = doc.routes.map((route, index) => {
         if (!route || typeof route !== "object" || Array.isArray(route)) {
@@ -141,5 +180,6 @@ export function normalizeRouterDoc(doc, models = [], { strictModels = true } = {
     if (typeof doc.displayName === "string" && doc.displayName.trim()) out.displayName = doc.displayName.trim();
     if (typeof doc.description === "string" && doc.description.trim()) out.description = doc.description.trim();
     if (priority !== undefined) out.priority = priority;
+    if (fallbackOrder !== undefined) out.fallbackOrder = fallbackOrder;
     return out;
 }

@@ -45,6 +45,10 @@ export {
         readDisabledProviders,
         applyProviderKillSwitch,
     isSafeRouterName,
+        parseFallbackOrder,
+        isFailoverableError,
+        runWithFailover,
+        createFailoverRunner,
 } from "./routing-core.mjs";
 
 export {

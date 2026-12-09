@@ -58,6 +58,11 @@ const EXPECTED_FACADE = {
     applyRouterPatch: core,
     routerDecidePrompt: core,
     parseRouteDecision: core,
+    // issue #838: opt-in provider failover chain (routing/failover.mjs via core)
+    parseFallbackOrder: core,
+    isFailoverableError: core,
+    runWithFailover: core,
+    createFailoverRunner: core,
     // provider kill-switch (catalog.mjs re-export from core)
     parseDisabledProviders: core,
     readDisabledProviders: core,

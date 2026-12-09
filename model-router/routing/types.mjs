@@ -115,6 +115,9 @@
  * @property {RouterRoute[]} routes
  * @property {number} [priority] - explicit list order written by the routers-tab
  * reorder buttons (issue #746); routers without it sort after prioritized ones.
+ * @property {ModelId[]} [fallbackOrder] - opt-in failover chain (issue #838):
+ * on a 5xx/timeout from a pinned provider the router retries once with the
+ * first alternate; absent or empty means no failover.
  */
 
 /**

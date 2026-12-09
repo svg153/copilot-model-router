@@ -107,6 +107,11 @@ export function applyRouterPatch(router, catalog = []) {
         name: router.name,
         ...(router.displayName ? { displayName: router.displayName } : {}),
         switching: router.switching === "auto" ? "auto" : "manual",
+        // Issue #838: carry the opt-in failover chain into the routing.json
+        // snapshot so the applied router keeps its failover configuration.
+        ...(Array.isArray(router.fallbackOrder) && router.fallbackOrder.length
+            ? { fallbackOrder: [...router.fallbackOrder] }
+            : {}),
         routes: router.routes.map((route) => ({
             name: route.name,
             models: [...route.models],

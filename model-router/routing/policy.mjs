@@ -37,6 +37,13 @@ function activeRouterLines(active) {
     lines.push(
         "Limitation: routing applies at delegation boundaries (subagent spawns, workflow stages, session kickoff). It cannot re-route a turn that is already in flight."
     );
+    // Issue #838: make the opt-in failover chain visible in the policy prose —
+    // the failover must never be a silent switch.
+    if (Array.isArray(active.fallbackOrder) && active.fallbackOrder.length) {
+        lines.push(
+            `Failover order: if the pinned provider of a route answers 5xx or times out, retry exactly once with ${active.fallbackOrder.join(", ")}; the response must report which model actually served (no silent switch).`
+        );
+    }
     return lines;
 }
 

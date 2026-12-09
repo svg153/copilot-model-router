@@ -726,6 +726,7 @@ cambia.
 > El perfil de enrutado de `Auto` y cómo se comprueba está en [`docs/configuration.md`](docs/configuration.md).
 > La detección de modelos BYOK por forma de id y las etiquetas visibles del grupo (`providerLabels`) están en [`docs/configuration.md`](docs/configuration.md).
 > Las cadenas `fallback` por rol y subagente (proyectadas como permiso en `policyProse`, no como reintento automático) están en [`docs/configuration.md`](docs/configuration.md).
+> El failover automático de routers (`fallbackOrder`, opt-in: reintento único ante 5xx/timeout con `servedBy` trazable, issue #838) está en [`docs/configuration.md`](docs/configuration.md).
 
 ## Seguridad del servidor loopback
 

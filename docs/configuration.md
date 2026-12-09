@@ -158,6 +158,38 @@ Cada rol y subagente puede tener una lista de modelos secundarios (`fallback`). 
 }
 ```
 
+### Router failover / Failover de router (issue #838)
+
+A router can opt into an automatic failover chain with `fallbackOrder` in `routing.json`.
+The default is absent/empty, which means **no failover** — behavior is unchanged unless you
+opt in:
+
+```json
+{
+  "name": "cheap-fast",
+  "switching": "manual",
+  "routes": [{ "name": "execute", "models": ["glm5.3-flash"] }],
+  "fallbackOrder": ["qwen3.8-flash", "deepseek-v4-flash"]
+}
+```
+
+When the pinned provider of a route answers with a 5xx status or times out, the runtime
+retries **exactly once** with the first alternate; 4xx answers and validation errors are
+never retried. The failover is never silent: the result carries `servedBy` (which model
+actually served), `fallbackUsed`, and an `attempts` trail, and `policyProse` states the
+chain explicitly. Concurrent attempts onto the same provider are coalesced through the
+shared single-flight module (issue #836).
+
+Un router puede activar una cadena de failover automático con `fallbackOrder` en
+`routing.json`. El default es ausente/vacío, lo que significa **sin failover**: el
+comportamiento no cambia salvo que se opte explícitamente. Si el proveedor fijado de una
+ruta responde con un 5xx o se agota el tiempo, el runtime reintenta **exactamente una
+vez** con el primer alternativo; las respuestas 4xx y los errores de validación nunca se
+reintentan. El failover nunca es silencioso: el resultado lleva `servedBy` (qué modelo
+sirvió de verdad), `fallbackUsed` y una traza `attempts`, y `policyProse` declara la
+cadena explícitamente. Los intentos concurrentes sobre el mismo proveedor se
+coalescen mediante el módulo single-flight compartido (issue #836).
+
 ## 5. Environment variables / Variables de entorno
 
 All environment variables the runtime reads are declared in a single schema in
