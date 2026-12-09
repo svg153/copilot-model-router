@@ -169,6 +169,7 @@ export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
     "/routers/export-router": 30,
     "/routers/export-bulk": 30,
     "/routers/apply-preview": 30,
+    "/routers/drift": 30,
 });
 
 /**

@@ -6,6 +6,10 @@ Histórico de las versiones anteriores a las que recoge [CHANGELOG.md](CHANGELOG
 Releases older than the ones listed in [CHANGELOG.md](CHANGELOG.md). `release.yml`
 moves the sections that drop out of that file here, unchanged.
 
+## [1.0.186] - 2026-12-08
+
+- No pull requests recorded in the release notes.
+
 ## [1.0.185] - 2026-12-08
 
 - feat(server): bulk export/import of routers with selection (#750) ([#759](https://github.com/svg153/copilot-model-router/pull/759))

@@ -33,6 +33,7 @@ export { policyProse } from "./routing/policy.mjs";
 export { mergeRouting, toSubagentSettings } from "./routing/merge.mjs";
 export { ROUTER_NAME_RE, ROUTER_NAME_RESERVED_RE, isSafeRouterName, parseRouting, applyRouterPatch, routerDecidePrompt, parseRouteDecision } from "./routing/routers.mjs";
 export { parseFallbackOrder, isFailoverableError, runWithFailover, createFailoverRunner } from "./routing/failover.mjs";
+export { findRouterDrift } from "./routing/drift.mjs";
 
 /**
  * Validates and normalizes a router document. Throws with human-readable

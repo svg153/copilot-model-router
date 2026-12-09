@@ -10,6 +10,10 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.191] - 2026-12-09
+
+- No pull requests recorded in the release notes.
+
 ## [1.0.190] - 2026-12-09
 
 - No pull requests recorded in the release notes.
@@ -23,10 +27,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - No pull requests recorded in the release notes.
 
 ## [1.0.187] - 2026-12-08
-
-- No pull requests recorded in the release notes.
-
-## [1.0.186] - 2026-12-08
 
 - No pull requests recorded in the release notes.
 

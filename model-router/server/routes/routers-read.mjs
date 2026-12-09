@@ -5,6 +5,7 @@
 
 import {
     applyProviderKillSwitch,
+    checkRouterDrift,
     isSafeRouterName,
     loadRouting,
     loadRouters,
@@ -69,6 +70,21 @@ export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, r
                 revision: await routersRevision(),
                 undos: await routersUndoDepth(),
             });
+            return true;
+        }
+
+        if (url.pathname === "/routers/drift") {
+            // Issue #878: opt-in stale model-id detection. Reads the saved
+            // routers and the live catalog, TTL-cached (ROUTER_DRIFT_TTL_MS),
+            // so polling this endpoint never becomes a per-request catalog
+            // dependency. `?force=1` bypasses the cache. The routerDecide hot
+            // path never calls this.
+            const force = url.searchParams.get("force") === "1";
+            try {
+                sendJson(res, 200, await checkRouterDrift({ force }));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
             return true;
         }
 

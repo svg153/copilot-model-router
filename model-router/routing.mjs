@@ -49,6 +49,7 @@ export {
         isFailoverableError,
         runWithFailover,
         createFailoverRunner,
+    findRouterDrift,
 } from "./routing-core.mjs";
 
 export {
@@ -66,6 +67,9 @@ export {
     routingRevision,
     undoRouting,
     loadRouters,
+    checkRouterDrift,
+    resetRouterDriftCache,
+    ROUTER_DRIFT_TTL_MS,
     routersRevision,
     routersUndoDepth,
     routersUndoStack,
