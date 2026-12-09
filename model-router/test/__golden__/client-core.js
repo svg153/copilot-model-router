@@ -878,7 +878,9 @@ function renderCostEstimate() {
     var picker = el("div", { className: "small", style: { display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" } }, [
       el("span", { className: "muted", textContent: L("Modelo:", "Model:") })
     ]);
-    var select = el("select", { onchange: function (event) { costModelId = event.target.value; renderCostEstimate(); } });
+    // Issue #917 (a11y): el span «Modelo:» queda fuera del select, así que el
+    // desplegable se autodescribe con aria-label (WCAG 1.3.1 / 4.1.2).
+    var select = el("select", { onchange: function (event) { costModelId = event.target.value; renderCostEstimate(); }, attrs: { "aria-label": L("Modelo para la estimación de coste", "Model for the cost estimate") } });
     models.forEach(function (model) {
       var option = el("option", { value: model.id, textContent: model.label + " · " + model.id });
       if (model.id === costModelId) option.selected = true;

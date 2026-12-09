@@ -5,14 +5,16 @@ function renderCatalog() {
   var table = clear("catalogTable");
   var head = el("thead");
   head.append(el("tr", null, [
-    el("th", { textContent: L("Modelo", "Model") }),
-    el("th", { textContent: L("ID exacto de runtime", "Exact runtime ID") }),
-    el("th", { textContent: L("Proveedor / ID runtime", "Provider / runtime ID") }),
-    el("th", { textContent: L("Fabricante", "Vendor") }),
-    el("th", { textContent: L("Origen del dato", "Data origin"), className: "tiny" }),
-    el("th", { textContent: L("Precio", "Price") }),
-    el("th", { textContent: L("Contexto", "Context") }),
-    el("th", { textContent: L("Global", "Global"), className: "num" })
+    // Issue #917 (a11y): scope="col" ancla cada cabecera a su columna para
+    // lectores de pantalla (WCAG 1.3.1); sin él la fila de th es anónima.
+    el("th", { textContent: L("Modelo", "Model"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("ID exacto de runtime", "Exact runtime ID"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("Proveedor / ID runtime", "Provider / runtime ID"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("Fabricante", "Vendor"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("Origen del dato", "Data origin"), className: "tiny", attrs: { scope: "col" } }),
+    el("th", { textContent: L("Precio", "Price"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("Contexto", "Context"), attrs: { scope: "col" } }),
+    el("th", { textContent: L("Global", "Global"), className: "num", attrs: { scope: "col" } })
   ]));
   table.append(head);
 
@@ -130,7 +132,7 @@ function renderCatalogDiagnostics() {
     L("«Listado por el runtime en vivo» significa que la sesión actual reporta ese ID exacto; no verifica credenciales del proveedor ni una petición de inferencia con éxito. «No lo expone esta sesión» no significa que el modelo falte en los ajustes de la app ni en el registro de un proveedor.", "«Listed by the live runtime» means the current session reports that exact ID; it does not verify provider credentials or a successful inference request. «Not exposed by this session» does not mean the model is missing from the app's settings or from a provider's registry.") }));
   var table = el("table");
   var head = el("thead");
-  head.append(el("tr", null, rows[0].map(function (text) { return el("th", { textContent: text }); })));
+  head.append(el("tr", null, rows[0].map(function (text) { return el("th", { textContent: text, attrs: { scope: "col" } }); })));
   table.append(head);
   var body = el("tbody");
   rows.slice(1).forEach(function (row) {
@@ -175,11 +177,15 @@ function renderCatalogDiagnostics() {
     var idInput = el("input", {
       type: "text",
       placeholder: L("ID del proveedor (ej. c086cdfb-... o el hostname)", "Provider ID (e.g. c086cdfb-... or the hostname)"),
+      // Issue #917 (a11y): el placeholder no es nombre accesible; aria-label
+      // describe el campo para lectores de pantalla (WCAG 1.3.1 / 4.1.2).
+      attrs: { "aria-label": L("ID del proveedor", "Provider ID") },
       style: { flex: "1 1 280px", fontSize: "12px", padding: "4px 8px", border: "1px solid var(--border-color-default, #d1d9e0)", borderRadius: "6px" }
     });
     var labelInput = el("input", {
       type: "text",
       placeholder: L("Nombre legible (ej. Mi proveedor externo)", "Readable name (e.g. My external provider)"),
+      attrs: { "aria-label": L("Nombre legible del proveedor", "Provider readable name") },
       style: { flex: "1 1 200px", fontSize: "12px", padding: "4px 8px", border: "1px solid var(--border-color-default, #d1d9e0)", borderRadius: "6px" }
     });
     var addBtn = el("button", {
@@ -248,6 +254,9 @@ function renderCatalogDiagnostics() {
             type: "button",
             textContent: "✎",
             title: L("Editar el nombre de este proveedor", "Edit this provider's name"),
+            // Issue #917 (a11y): botón de icono solo con title; aria-label da
+            // nombre accesible estable (WCAG 4.1.2).
+            attrs: { "aria-label": L("Editar el nombre de este proveedor", "Edit this provider's name") },
             style: { fontSize: "10px", padding: "2px 8px", opacity: ".7" },
             onclick: function () {
               idInput.value = entry.id;
@@ -262,6 +271,10 @@ function renderCatalogDiagnostics() {
           className: "toggle",
           type: "button",
           textContent: "✕",
+          // Issue #917 (a11y): el botón ✕ no tenía nombre accesible; ahora
+          // incluye el id del proveedor que se quita (WCAG 4.1.2).
+          title: L("Quitar ", "Remove ") + entry.id,
+          attrs: { "aria-label": L("Quitar ", "Remove ") + entry.id },
           style: { fontSize: "10px", padding: "2px 8px", opacity: ".6" },
           onclick: function () {
             delete existing[entry.id];
