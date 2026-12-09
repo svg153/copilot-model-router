@@ -9,6 +9,12 @@
 // Plus the acceptance proof: an artificial regression (a budget smaller than
 // any real cold start) makes the bench exit non-zero with a FAIL verdict, while
 // the real budget passes.
+// Issue #880 adds two gated request-path phases measured after the cold-start
+// gate: routing-resolution against an ABSOLUTE p95 budget (sub-ms phase, >2x CI
+// run-to-run noise) and the save+apply HTTP round-trip against a per-platform
+// committed baseline with an asymmetric band (±15% strict degradation,
+// improvement floor --band-floor) and retries. The calibration mode, the
+// per-platform baseline file, and the artificial breach must all hold.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,8 +27,8 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (rel) => readFile(join(repoRoot, rel), "utf8");
 const BENCH_SCRIPT = join(repoRoot, "scripts", "startup-bench.mjs");
 
-function runBench(env) {
-    return spawnSync(process.execPath, [BENCH_SCRIPT, "--runs", "1"], {
+function runBench(env, extraArgs = []) {
+    return spawnSync(process.execPath, [BENCH_SCRIPT, "--runs", "1", ...extraArgs], {
         encoding: "utf8",
         windowsHide: true,
         timeout: 120_000,
@@ -66,8 +72,71 @@ test("an artificial regression (>budget) fails the bench; the real budget passes
     assert.match(regressed.stdout, /FAIL/, "bench output must report a FAIL verdict");
     assert.match(regressed.stderr, /startup bench/, "failure must be explained on stderr");
 
-    // Healthy budget: the real bench run (1 boot) must pass.
-    const healthy = runBench({});
+    // Healthy budget: the real bench run (1 boot) must pass. --no-gate keeps
+    // this check focused on the #840 cold-start gate; the #880 relative-band
+    // gate is covered by its own test below.
+    const healthy = runBench({}, ["--no-gate"]);
     assert.equal(healthy.status, 0, `expected exit 0 with the real budget, got ${healthy.status}\n${healthy.stdout}${healthy.stderr}`);
     assert.match(healthy.stdout, /PASS/, "bench output must report a PASS verdict");
+});
+
+// --- issue #880: request-path latency budgets ------------------------------------
+
+test("#880: the committed baseline carries per-platform positive http p95 anchors", async () => {
+    const baseline = JSON.parse(await read("scripts/startup-bench.baseline.json"));
+    assert.ok(baseline.platforms && typeof baseline.platforms === "object",
+        "baseline must be a per-platform map (issue #880 follow-up: no cross-platform anchors)");
+    for (const platform of ["win32", "linux"]) {
+        const entry = baseline.platforms[platform];
+        assert.ok(entry, `baseline must carry a "${platform}" entry (CI runs both)`);
+        const p95Ms = entry.phases?.httpRoundTrip?.p95Ms;
+        assert.equal(typeof p95Ms, "number", `baseline ${platform} phase "httpRoundTrip" must carry a numeric p95Ms`);
+        assert.ok(p95Ms > 0, `baseline ${platform} httpRoundTrip p95Ms must be positive, got ${p95Ms}`);
+    }
+});
+
+test("#880: --calibrate prints a parseable JSON report for both phases", () => {
+    const result = runBench({}, ["--calibrate", "--resolve-iters", "5", "--rt-iters", "1"]);
+    assert.equal(result.status, 0, `--calibrate must exit 0, got ${result.status}\n${result.stdout}${result.stderr}`);
+    // stdout may carry model-router warnings on stderr only; parse the JSON block.
+    const report = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+    assert.equal(report.issue, 880);
+    for (const phase of ["routingResolution", "httpRoundTrip"]) {
+        assert.ok(report[phase].p95Ms > 0, `${phase} must report a positive p95Ms`);
+        assert.ok(Array.isArray(report[phase].samples) && report[phase].samples.length > 0);
+    }
+});
+
+test("#880: the committed baseline gates a healthy run to exit 0", () => {
+    // Contract test for the gate plumbing (baseline load, ratio math, ok
+    // verdicts), not a perf-regression check: the band is widened so the
+    // assertion is deterministic while the suite runs under parallel load.
+    // The strict ±15% gate lives in the dedicated startup-bench CI job.
+    const result = runBench({ STARTUP_BENCH_REL_THRESHOLD: "2.0" });
+    assert.equal(result.status, 0, `gated run must pass against the committed baseline, got ${result.status}\n${result.stdout}${result.stderr}`);
+    assert.match(result.stdout, /routing-resolution/, "gated output must report the routing-resolution phase");
+    assert.match(result.stdout, /http-round-trip/, "gated output must report the http round-trip phase");
+    assert.match(result.stdout, /\[ok\]/, "healthy gated phases must be marked ok");
+});
+
+test("#880: an artificial breach (tight relative band, zero budget) fails the bench", () => {
+    // A 0.1% band is tighter than any real run-to-run jitter, and a 0.001ms
+    // routing budget is below any real p95, so the bench must exit non-zero
+    // with BREACH verdicts — the same class of failure a genuine request-path
+    // regression would produce in either gate mode.
+    const breached = runBench({
+        STARTUP_BENCH_REL_THRESHOLD: "0.001",
+        STARTUP_RESOLVE_BUDGET_MS: "0.001",
+        STARTUP_BENCH_RETRIES: "0",
+        STARTUP_BENCH_RT_ITERS: "1",
+    });
+    assert.equal(breached.status, 1, `expected exit 1 on artificial breach, got ${breached.status}\n${breached.stdout}`);
+    assert.match(breached.stdout, /BREACH/, "bench output must report a BREACH verdict");
+    assert.match(breached.stderr, /startup bench/, "breach must be explained on stderr");
+});
+
+test("#880: a missing baseline is a usage error (exit 2), not a silent pass", () => {
+    const missing = runBench({}, ["--baseline", join(repoRoot, "scripts", "definitely-missing-baseline.json")]);
+    assert.equal(missing.status, 2, `expected exit 2 for a missing baseline, got ${missing.status}\n${missing.stdout}${missing.stderr}`);
+    assert.match(missing.stderr, /no baseline/, "the missing-baseline error must point at --update-baseline");
 });
