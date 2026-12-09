@@ -909,3 +909,62 @@ uso. CI: el job `server-perf-bench` de `.github/workflows/test.yml` ejecuta
 `npm run bench:server` con `continue-on-error: true` a nivel de job — **no bloqueante** durante
 la fase de estabilización, la misma ruta de promoción que `renderer-perf-bench` (#789).
 Elimina esa clave cuando el job sea estable en 3+ corridas (sección 12).
+
+
+## 14. Server cold-start bench / Bench del arranque en frío del servidor (issue #840)
+
+EN: `npm run bench:startup` (`scripts/startup-bench.mjs`, issue #840) measures the full
+server cold start the way a session experiences it: **process spawn → first HTTP 200 on
+`GET /data`** (the benchmarks payload every canvas session loads). It boots the real
+`startServer()` in a child process against a throwaway `COPILOT_HOME` (same isolation as
+the #309/#544 profiler), and `performance.now()` is anchored at process creation, so the
+measurement includes node startup, module-graph import, boot stages and first-request
+handling. It complements the blocking `startup-perf-gate` (#544), which stops the clock at
+`listen()` and never covers post-listen readiness.
+
+Budget model (issue spec): a single **soft threshold, env-tunable** via `STARTUP_BUDGET_MS`
+(ms; invalid or absent falls back to the `DEFAULT_BUDGET_MS` constant, currently 5000 — a
+conservative ~10x ceiling until calibrated on CI). The bench runs `--runs N` cold boots
+(default `STARTUP_BENCH_RUNS`, 3) and fails on the **worst** measurement — worst-of-N keeps
+the gate honest about tail latency, as in #544. Exit codes follow the #275 convention: 0
+within budget, 1 budget breach or failed boot probe, 2 usage error. Child probes are bounded
+by a 60 s timeout (the #555 lesson: a stalled boot fails fast instead of hanging the job).
+
+CI: the `startup-bench` job in `.github/workflows/test.yml` runs `npm run bench:startup`
+with job-level `continue-on-error: true` — **non-blocking** during the calibration phase,
+the same promotion path as `renderer-perf-bench` (#789) and `server-perf-bench` (#804).
+Promotion rule: once 3+ consecutive green runs of this job exist on `main`, record the run
+links here and remove the `continue-on-error` key to make the gate blocking (the #429
+coverage-gate promotion pattern). The script is zero-dependency, so the job needs only
+checkout + node; the sync between script, npm script, CI job and this section is
+machine-checked by `model-router/test/startup-bench-policy.test.mjs`.
+
+ES: `npm run bench:startup` (`scripts/startup-bench.mjs`, issue #840) mide el arranque en
+frío completo del servidor tal y como lo experimenta una sesión: **process spawn → primer
+HTTP 200 en `GET /data`** (el payload de benchmarks que carga cada sesión del canvas).
+Arranca el `startServer()` real en un proceso hijo contra un `COPILOT_HOME` desechable
+(el mismo aislamiento que el profiler de #309/#544), y `performance.now()` está anclado en
+la creación del proceso, así que la medición incluye el arranque de node, la importación
+del grafo de módulos, las etapas de boot y la atención de la primera petición. Complementa
+al gate bloqueante `startup-perf-gate` (#544), que detiene el reloj en `listen()` y nunca
+cubre la readiness post-listen.
+
+Modelo de presupuesto (spec de la issue): un único **umbral blando, ajustable por env** vía
+`STARTUP_BUDGET_MS` (ms; si falta o es inválido cae al constante `DEFAULT_BUDGET_MS`,
+actualmente 5000 — un techo conservador ~10x hasta calibrar en CI). El bench ejecuta
+`--runs N` arranques en frío (default `STARTUP_BENCH_RUNS`, 3) y falla con la medición
+**peor** — worst-of-N mantiene el gate honesto respecto a la latencia de cola, como en
+#544. Los códigos de salida siguen la convención de #275: 0 dentro de presupuesto, 1 breach
+de presupuesto o sonda de boot fallida, 2 error de uso. Las sondas del proceso hijo están
+acotadas por un timeout de 60 s (la lección de #555: un boot estancado falla rápido en vez
+de colgar el job).
+
+CI: el job `startup-bench` de `.github/workflows/test.yml` ejecuta `npm run bench:startup`
+con `continue-on-error: true` a nivel de job — **no bloqueante** durante la fase de
+calibración, la misma ruta de promoción que `renderer-perf-bench` (#789) y
+`server-perf-bench` (#804). Regla de promoción: cuando existan 3+ corridas verdes
+consecutivas de este job en `main`, registrar aquí los enlaces de los runs y eliminar la
+clave `continue-on-error` para convertir el gate en bloqueante (el patrón de promoción del
+coverage-gate de #429). El script es cero dependencias, así que el job solo necesita
+checkout + node; la sincronía entre script, npm script, job de CI y esta sección la
+comprueba `model-router/test/startup-bench-policy.test.mjs`.

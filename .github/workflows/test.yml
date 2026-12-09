@@ -334,6 +334,32 @@ jobs:
       - name: Server hot-paths performance bench (#804)
         run: npm run bench:server
 
+  startup-bench:
+    # Issue #840: server cold-start regression bench — process spawn -> first
+    # HTTP 200 on GET /data (the payload every canvas session loads), worst-of-N
+    # in scripts/startup-bench.mjs against a soft, env-tunable budget
+    # (STARTUP_BUDGET_MS, default 5000 ms until calibrated on CI). Complements
+    # the blocking startup-perf-gate (#544), which stops the clock at listen().
+    # NON-BLOCKING during the calibration phase: the job-level
+    # continue-on-error keeps a breach visible without turning CI red, the same
+    # promotion path as renderer-perf-bench (#789) and server-perf-bench (#804).
+    # Threshold + calibration data: docs/testing-ci.md — section 14 below.
+    # The script is zero-dependency, so checkout + node is the whole setup.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+
+      - name: Server cold-start bench (#840)
+        run: npm run bench:startup
+
   coverage-node-gate:
     # Coverage regression gate on the newest runtime. History: #414 added the
     # leg as informational (job-level continue-on-error), #425 added the

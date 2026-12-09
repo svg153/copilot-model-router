@@ -385,6 +385,7 @@ scripts (issue #589):
 | `npm run validate:workflows` | Strict YAML validation of the GitHub Actions workflows (issue #660). |
 | `npm run bench:server` | Loopback server benchmark (`scripts/bench-server.mjs`). |
 | `npm run bench:renderer` | Renderer flow benchmark (`scripts/bench-renderer.mjs`). |
+| `npm run bench:startup` | Server cold-start benchmark (process spawn → first 200 on `/data`, `scripts/startup-bench.mjs`, issue #840). |
 
 When a command fails recurrently (`npm audit` retries in CI, startup perf-gate
 failures or 412 lock conflicts), the runbook is the
