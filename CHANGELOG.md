@@ -10,6 +10,16 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.192] - 2026-12-09
+
+- perf(bench): routing-resolution y HTTP round-trip latency budgets (issue #880) ([#888](https://github.com/svg153/copilot-model-router/pull/888))
+- docs: document fallbackOrder editing UI and failover observability in README ES+EN (issue #881) ([#887](https://github.com/svg153/copilot-model-router/pull/887))
+- fix(workflow): emit servedBy/fallbackUsed on routerDecide failure path (issue #876) ([#886](https://github.com/svg153/copilot-model-router/pull/886))
+- feat(routing): opt-in stale model-id drift detection (issue #878) ([#885](https://github.com/svg153/copilot-model-router/pull/885))
+- feat: surface failover trail (servedBy/fallbackUsed/attempts) in renderer ([#883](https://github.com/svg153/copilot-model-router/pull/883))
+- feat(profiles): prompt-safety validation on router profile import/export (issue #879) ([#884](https://github.com/svg153/copilot-model-router/pull/884))
+- fix(workflow): routerDecide fails over on the decided router's fallbackOrder (#875) ([#882](https://github.com/svg153/copilot-model-router/pull/882))
+
 ## [1.0.191] - 2026-12-09
 
 - No pull requests recorded in the release notes.
@@ -23,10 +33,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - No pull requests recorded in the release notes.
 
 ## [1.0.188] - 2026-12-08
-
-- No pull requests recorded in the release notes.
-
-## [1.0.187] - 2026-12-08
 
 - No pull requests recorded in the release notes.
 
