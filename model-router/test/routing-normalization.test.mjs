@@ -18,6 +18,10 @@ const {
     resolveModelId,
     saveRouting,
     setDefaultCatalogLoader,
+    isNormalizationCacheEnabled,
+    setNormalizationCacheTtl,
+    clearNormalizationCache,
+    normalizationCacheStats,
 } = await import("../routing.mjs");
 
 const PROVIDER = "c086edfb-7e83-4b80-a34e-3fd2b0c988bf";
@@ -272,6 +276,129 @@ test("catalog diagnostics report availability for subagent pins", () => {
     assert.equal(fallback.roles.orchestrate.available, null);
     assert.equal(fallback.subagents.explore.available, null);
     assert.equal(fallback.subagents.task.available, null);
+});
+
+// Issue #894 — in-process cache for normalizeRoutingModels (bench #888).
+// The cache keys on (routing, models) reference identity with a TTL; every
+// test below restores cache state so the rest of the suite is unaffected.
+test("normalizeRoutingModels cache: repeated identical inputs hit and yield the same result", () => {
+    clearNormalizationCache();
+    setNormalizationCacheTtl(60_000);
+    const models = providerCatalog().flatMap((group) => group.models);
+    const routing = { version: 1, roles: { plan: { model: "qwen3.8-flash", fallback: ["glm5.3-flash"] } } };
+
+    const first = normalizeRoutingModels(routing, models);
+    assert.equal(normalizationCacheStats().misses, 1);
+    const second = normalizeRoutingModels(routing, models);
+    const stats = normalizationCacheStats();
+    assert.equal(stats.hits, 1, "the second identical call must be served from the cache");
+    assert.equal(stats.misses, 1);
+    // Same healed content as a cold run, but a fresh object the caller may mutate.
+    assert.deepEqual(second, first);
+    assert.notEqual(second, first);
+    clearNormalizationCache();
+    setNormalizationCacheTtl(5000);
+});
+
+test("normalizeRoutingModels cache: mutation of a hit result never corrupts later hits", () => {
+    clearNormalizationCache();
+    setNormalizationCacheTtl(60_000);
+    const models = providerCatalog().flatMap((group) => group.models);
+    const routing = { version: 1, roles: { plan: { model: "qwen3.8-flash", fallback: ["glm5.3-flash"] } } };
+
+    const first = normalizeRoutingModels(routing, models);
+    first.roles.plan.model = "tampered/x";
+    first.roles.plan.fallback.push("tampered/y");
+    const second = normalizeRoutingModels(routing, models);
+    assert.equal(second.roles.plan.model, CANONICAL);
+    assert.deepEqual(second.roles.plan.fallback, [`${PROVIDER}/glm5.3-flash`]);
+    clearNormalizationCache();
+    setNormalizationCacheTtl(5000);
+});
+
+test("normalizeRoutingModels cache: a new catalog array or routing object misses (invalidation)", () => {
+    clearNormalizationCache();
+    setNormalizationCacheTtl(60_000);
+    const models = providerCatalog().flatMap((group) => group.models);
+    const routing = { version: 1, roles: { plan: { model: "qwen3.8-flash" } } };
+
+    normalizeRoutingModels(routing, models);
+    // Same routing object, refreshed catalog array: must recompute.
+    const refreshedModels = models.map((model) => ({ ...model }));
+    const healed = normalizeRoutingModels(routing, refreshedModels);
+    assert.equal(normalizationCacheStats().hits, 0);
+    assert.equal(normalizationCacheStats().misses, 2);
+    assert.equal(healed.roles.plan.model, CANONICAL);
+    // Distinct routing object: also a miss.
+    normalizeRoutingModels({ version: 1, roles: { plan: { model: "qwen3.8-flash" } } }, models);
+    assert.equal(normalizationCacheStats().misses, 3);
+    clearNormalizationCache();
+    setNormalizationCacheTtl(5000);
+});
+
+test("normalizeRoutingModels cache: TTL expiry forces recomputation", async () => {
+    clearNormalizationCache();
+    setNormalizationCacheTtl(0); // every entry expires immediately
+    const models = providerCatalog().flatMap((group) => group.models);
+    const routing = { version: 1, roles: { plan: { model: "qwen3.8-flash" } } };
+
+    normalizeRoutingModels(routing, models);
+    normalizeRoutingModels(routing, models);
+    const stats = normalizationCacheStats();
+    assert.equal(stats.hits, 0);
+    assert.equal(stats.misses, 2);
+    // A live TTL serves the second call again.
+    setNormalizationCacheTtl(60_000);
+    clearNormalizationCache();
+    normalizeRoutingModels(routing, models);
+    normalizeRoutingModels(routing, models);
+    assert.equal(normalizationCacheStats().hits, 1);
+    clearNormalizationCache();
+    setNormalizationCacheTtl(5000);
+});
+
+test("normalizeRoutingModels: cache disabled via env yields identical behavior", () => {
+    clearNormalizationCache();
+    const previous = process.env.COPILOT_ROUTING_NORMALIZE_CACHE;
+    process.env.COPILOT_ROUTING_NORMALIZE_CACHE = "0";
+    try {
+        assert.equal(isNormalizationCacheEnabled(), false);
+        const models = providerCatalog().flatMap((group) => group.models);
+        const routing = {
+            version: 1,
+            roles: { plan: { model: "qwen3.8-flash", effort: "low", fallback: ["glm5.3-flash"] } },
+            subagents: { agents: { explore: { model: "qwen3.8-flash" } } },
+        };
+        const withCacheOff = normalizeRoutingModels(routing, models);
+        // Disabled mode must not touch the cache at all.
+        const stats = normalizationCacheStats();
+        assert.equal(stats.hits, 0);
+        assert.equal(stats.misses, 0);
+        assert.equal(stats.entries, 0);
+        // Behavior identical to the cached computation.
+        assert.equal(withCacheOff.roles.plan.model, CANONICAL);
+        assert.equal(withCacheOff.roles.plan.effort, "low");
+        assert.deepEqual(withCacheOff.roles.plan.fallback, [`${PROVIDER}/glm5.3-flash`]);
+        assert.equal(withCacheOff.subagents.agents.explore.model, CANONICAL);
+    } finally {
+        if (previous === undefined) delete process.env.COPILOT_ROUTING_NORMALIZE_CACHE;
+        else process.env.COPILOT_ROUTING_NORMALIZE_CACHE = previous;
+        clearNormalizationCache();
+    }
+});
+
+test("normalizeRoutingModels cache: bounded size evicts the oldest entry", () => {
+    clearNormalizationCache();
+    setNormalizationCacheTtl(60_000);
+    const models = providerCatalog().flatMap((group) => group.models);
+    // Fill beyond the 32-entry cap with distinct routing objects.
+    for (let i = 0; i < 40; i++) {
+        normalizeRoutingModels({ version: 1, roles: { plan: { model: `role-${i}` } } }, models);
+    }
+    assert.ok(normalizationCacheStats().entries <= 32, "the cache must stay bounded");
+    assert.equal(normalizationCacheStats().misses, 40);
+    clearNormalizationCache();
+    setNormalizationCacheTtl(5000);
 });
 
 // Issue #63 — fallbackProviderLabel renders opaque BYOK ids readably.

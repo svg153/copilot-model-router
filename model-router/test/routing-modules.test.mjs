@@ -60,6 +60,12 @@ const EXPECTED_FACADE = {
     parseRouteDecision: core,
     // issue #896: pure dry-run simulation of a router decision (routing/playground.mjs via core)
     simulateRouteDecision: core,
+    // issue #894: TTL cache controls + observability for normalizeRoutingModels
+    // (routing/resolution.mjs via core)
+    isNormalizationCacheEnabled: core,
+    setNormalizationCacheTtl: core,
+    clearNormalizationCache: core,
+    normalizationCacheStats: core,
     // issue #838: opt-in provider failover chain (routing/failover.mjs via core)
     parseFallbackOrder: core,
     isFailoverableError: core,
