@@ -3,6 +3,9 @@
 
 import { defineWorkflow } from "@github/copilot-sdk/extension";
 import { loadRouting, loadRouters, parseRouteDecision, routerDecidePrompt, runWithFailover } from "./routing.mjs";
+// Issue #889: routerDecide records its failover trail here so the "/" route
+// can inject the last one into renderHtml (the canvas trail section).
+import { recordFailoverTrail } from "./failover-trail-store.mjs";
 
 function asText(value) {
     if (value === null || value === undefined) return null;
@@ -76,15 +79,17 @@ function createDelegation(ctx, routing, fallbackOrderOverride) {
         enabled: fallbackOrder.length > 0,
         /**
          * One provider call through the opt-in failover chain.
-         * @returns {Promise<{text: any; servedBy: string | null; fallbackUsed: boolean | null}>}
+         * `attempts` is the runWithFailover trail ({ model, outcome, error }[]);
+         * it stays null when failover is not configured (issue #889 wiring).
+         * @returns {Promise<{text: any; servedBy: string | null; fallbackUsed: boolean | null; attempts: Array<{model: string; outcome: string; error?: unknown}> | null}>}
          */
         async agent(prompt, options) {
             if (!fallbackOrder.length) {
                 // Raw result: the orchestrate stage consumes a JSON object, so no
                 // coercion happens here — callers apply asText where they did before.
-                return { text: await ctx.agent(prompt, options), servedBy: null, fallbackUsed: null };
+                return { text: await ctx.agent(prompt, options), servedBy: null, fallbackUsed: null, attempts: null };
             }
-            const { result, servedBy, fallbackUsed } = await runWithFailover({
+            const { result, servedBy, fallbackUsed, attempts } = await runWithFailover({
                 call: (model) => ctx.agent(prompt, { ...options, model }),
                 model: options.model,
                 fallbackOrder,
@@ -95,7 +100,7 @@ function createDelegation(ctx, routing, fallbackOrderOverride) {
                         `the pinned ${options.model} failed over (issue #838 chain).`
                 );
             }
-            return { text: result, servedBy, fallbackUsed };
+            return { text: result, servedBy, fallbackUsed, attempts };
         },
     };
 }
@@ -468,6 +473,16 @@ export const routerDecide = defineWorkflow({
         ctx.phase("Decide");
         ctx.log(`router-decide on ${model} for router "${router.name}"`);
         const decided = await delegation.agent(routerDecidePrompt(router, task, "task"), { label: "decide", model });
+        // Issue #889: keep the trail of THIS decision for the canvas — recorded
+        // before parsing so the unparseable path (#876) reports it too. The
+        // store normalizes: only servedBy/fallbackUsed/attempts survive and the
+        // `error` field of every attempt is dropped (no provider text reaches
+        // the UI).
+        recordFailoverTrail({
+            servedBy: decided.servedBy,
+            fallbackUsed: decided.fallbackUsed,
+            attempts: decided.attempts,
+        });
         const text = asText(decided.text);
         const decision = parseRouteDecision(text, router);
         if (!decision) {

@@ -21,6 +21,13 @@
 /** Placeholder rendered for every value the server has not reported. */
 export const FAIL_OVER_TRAIL_NA = "n/a";
 
+// Issue #889: the type predicate is annotation-only (no runtime change), but it
+// lets tsc narrow `raw` after the guard now that server/ pulls this module into
+// the #499 type-check scope via failover-trail-store.mjs.
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
 function isPlainObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
