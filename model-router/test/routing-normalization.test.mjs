@@ -309,9 +309,16 @@ test("normalizeRoutingModels cache: mutation of a hit result never corrupts late
     const first = normalizeRoutingModels(routing, models);
     first.roles.plan.model = "tampered/x";
     first.roles.plan.fallback.push("tampered/y");
+    // Any nested field is protected, not just model/fallback: mutating a
+    // top-level object (providerLabels) or an unknown nested entry field must
+    // not leak into the cached entry or later hits.
+    first.providerLabels = { [PROVIDER]: "tampered" };
+    first.roles.plan.unknownNested = { touched: true };
     const second = normalizeRoutingModels(routing, models);
     assert.equal(second.roles.plan.model, CANONICAL);
     assert.deepEqual(second.roles.plan.fallback, [`${PROVIDER}/glm5.3-flash`]);
+    assert.equal(second.providerLabels, undefined);
+    assert.equal(second.roles.plan.unknownNested, undefined);
     clearNormalizationCache();
     setNormalizationCacheTtl(5000);
 });

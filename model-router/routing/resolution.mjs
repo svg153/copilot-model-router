@@ -44,37 +44,23 @@ export function normalizationCacheStats() {
     return { ...normalizeCacheStats, entries: normalizeCache.size, ttlMs: normalizeCacheTtlMs };
 }
 
-/** Per-entry copy of a normalized role/subagent entry (fallback array included). */
-function cloneNormalizedEntry(entry) {
-    if (!entry || typeof entry !== "object") return entry;
-    const out = { ...entry };
-    if (Array.isArray(out.fallback)) out.fallback = out.fallback.slice();
-    return out;
-}
-
 /**
- * Structural copy of a cached normalized document. The cache stores one
- * result per input pair and hands it out repeatedly; copying it on every hit
- * keeps callers free to mutate what they receive (persist paths JSON-encode
- * it, previews embed it) without ever corrupting the cached entry, while
- * skipping the expensive part of a hit: the per-pin catalog scan.
+ * Deep copy of plain objects/arrays; anything non-plain (functions, class
+ * instances, primitives) passes through by reference. Used on both cache
+ * store and cache hit so no nested field — `providerLabels`, unknown entry
+ * fields, future shapes — can leak a shared reference between the cached
+ * entry, the input `routing` object and what callers receive. Copying is
+ * O(document size) and still far cheaper than the per-pin catalog scan a
+ * miss pays.
  */
-function cloneNormalizedDocument(doc) {
-    const clone = { ...doc };
-    if (clone.roles && typeof clone.roles === "object") {
-        clone.roles = Object.fromEntries(
-            Object.entries(clone.roles).map(([role, entry]) => [role, cloneNormalizedEntry(entry)])
-        );
+function deepCopyPlainValue(value) {
+    if (Array.isArray(value)) return value.map(deepCopyPlainValue);
+    if (value && typeof value === "object") {
+        const out = {};
+        for (const [key, entry] of Object.entries(value)) out[key] = deepCopyPlainValue(entry);
+        return out;
     }
-    if (clone.subagents && clone.subagents.agents && typeof clone.subagents.agents === "object") {
-        clone.subagents = {
-            ...clone.subagents,
-            agents: Object.fromEntries(
-                Object.entries(clone.subagents.agents).map(([type, entry]) => [type, cloneNormalizedEntry(entry)])
-            ),
-        };
-    }
-    return clone;
+    return value;
 }
 
 /**
@@ -149,7 +135,7 @@ export function normalizeRoutingModels(routing, models) {
         const cached = normalizeCache.get(routing);
         if (cached && cached.models === models && cached.expiresAt > Date.now()) {
             normalizeCacheStats.hits += 1;
-            return /** @type {import("./types.mjs").RoutingConfig} */ (cloneNormalizedDocument(cached.result));
+            return /** @type {import("./types.mjs").RoutingConfig} */ (deepCopyPlainValue(cached.result));
         }
         normalizeCacheStats.misses += 1;
     }
@@ -193,9 +179,10 @@ export function normalizeRoutingModels(routing, models) {
             // Insertion-order eviction: the oldest stored pair goes first.
             normalizeCache.delete(normalizeCache.keys().next().value);
         }
-        // Store a private copy: the returned `next` may be mutated by the caller
-        // (persist paths embed it), and a mutation must never corrupt the cache.
-        normalizeCache.set(routing, { models, result: cloneNormalizedDocument(next), expiresAt: Date.now() + normalizeCacheTtlMs });
+        // Store a private deep copy: the returned `next` may be mutated by the
+        // caller (persist paths embed it), and a mutation must never corrupt
+        // the cached entry through any nested field.
+        normalizeCache.set(routing, { models, result: deepCopyPlainValue(next), expiresAt: Date.now() + normalizeCacheTtlMs });
     }
     return /** @type {import("./types.mjs").RoutingConfig} */ (next);
 }
