@@ -396,12 +396,16 @@ function assertPromptSafeFields(fields, label) {
 
 /**
  * Issue #892: the whole-profile gate extended to profile.routing.activeRouter.
- * The activeRouter snapshot's free text (displayName, route name/when/guidance,
- * fallbackOrder ids) is interpolated into the <model-routing-policy> section by
- * activeRouterLines (routing/policy.mjs), and sanitizePromptText only
- * neutralizes it at runtime — the import is the trust boundary. The label is
- * static because the snapshot was never through normalizeRouterDoc, so its
- * name must never be echoed back (issue #705 pattern).
+ * Issue #914: the object snapshot's `name` joins displayName/routes[]/
+ * fallbackOrder in the gate — activeRouterLines interpolates it as the
+ * fallback when displayName is missing, so it carries the same risk.
+ * The activeRouter snapshot's free text (name, displayName, route
+ * name/when/guidance, fallbackOrder ids) is interpolated into the
+ * <model-routing-policy> section by activeRouterLines (routing/policy.mjs),
+ * and sanitizePromptText only neutralizes it at runtime — the import is the
+ * trust boundary. The label is static because the snapshot was never through
+ * normalizeRouterDoc, so its name must never be echoed back (issue #705
+ * pattern).
  *
  * @param {any} routing - profile.routing of the imported profile
  */
@@ -416,7 +420,7 @@ function assertActiveRouterNoPromptUnsafe(routing) {
     }
     if (typeof active !== "object" || Array.isArray(active)) return;
     /** @type {Array<[string, unknown]>} */
-    const fields = [["displayName", active.displayName]];
+    const fields = [["name", active.name], ["displayName", active.displayName]];
     if (Array.isArray(active.routes)) {
         active.routes.forEach((route, index) => {
             if (route && typeof route === "object" && !Array.isArray(route)) {
