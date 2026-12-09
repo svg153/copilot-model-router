@@ -430,6 +430,12 @@ test("routerDecide returns ok:false on unparseable answer", async () => {
         const result = await routerDecide.run(stages.ctx);
         assert.equal(result.ok, false);
         assert.equal(result.router, "test-lane");
+        // Issue #876: the failure path carries the observability fields too;
+        // null when failover was not configured.
+        assert.equal("servedBy" in result, true);
+        assert.equal("fallbackUsed" in result, true);
+        assert.equal(result.servedBy, null);
+        assert.equal(result.fallbackUsed, null);
     } finally {
         await cleanAutoRouterRouting();
     }
