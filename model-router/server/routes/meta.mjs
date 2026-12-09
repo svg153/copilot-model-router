@@ -25,6 +25,9 @@ import {
     GENERIC_INTERNAL_ERROR,
     sendJson,
 } from "../http.mjs";
+// Issue #889: trail of the last routerDecide decision (workflow.mjs records
+// it); null until the first decide, and the canvas then renders «n/a» rows.
+import { lastFailoverTrail } from "../../failover-trail-store.mjs";
 
 /**
  * Issue #770: RFC 9110 §8.8.3.2 If-None-Match match for the /vendor/ route.
@@ -141,6 +144,10 @@ export function createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDeg
                 routers: await loadRouters(),
                 routersRevision: await routersRevision(),
                 routersUndos: await routersUndoDepth(),
+                // Issue #889: last failover trail reported by routerDecide
+                // (null when none yet). Part of renderOptions, so the #787
+                // fingerprint invalidates the cache whenever a new decide lands.
+                failoverTrail: lastFailoverTrail(),
             };
             // Issue #787: serve the root document from the in-process cache when
             // the render inputs are byte-identical to the last served state,
