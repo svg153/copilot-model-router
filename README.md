@@ -128,6 +128,18 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   siguen siendo **puro estado en memoria por diseño** (issue #821): nunca se escriben
   en disco, así que un reinicio los pone a cero y `GET /routers/metrics` vuelve a
   servir `metrics` vacío, sin forma de recuperarlos tras el reinicio.
+- **Export JSON del failover trail (issue #891)**: `GET /failover/export` sirve un
+  payload JSON listo para análisis offline: el último trail de failover (el mismo que
+  pinta el canvas), un histórico acotado de trails (`{ at, trail }`, rotación FIFO de 50
+  entradas en memoria) y el historial de cambios de routing de #786/#898. Igual que
+  `GET /routers/metrics`, exige `X-Router-Token` (sin token válido responde `401`) y la
+  respuesta lleva `Cache-Control: no-store`. El parámetro opcional `limit` (entero
+  positivo, clampado a 200; un valor inválido responde `400` con el código estable
+  `failover-export-bad-limit`) recorta ambos historiales, y el payload nunca supera
+  128 KB: si no cabe se descartan los trails más antiguos y, de seguir sin caber, el
+  servidor responde `400` con `failover-export-too-large`. Todo el contenido ya viene
+  saneado por `failover-trail.mjs` y por el historial de routing — en el export nunca
+  hay texto de errores del proveedor ni secretos.
 - **Rename transaccional y reconciliación en el arranque (issues #167/#178)**: renombrar un
   router es un swap con journal. La intención (`from`, `to`, contenido nuevo y previo) se
   escribe primero en un sidecar oculto `.rename-*` de `routers/`, y un único `rename` atómico
@@ -1026,7 +1038,7 @@ Sus protecciones:
   Solo en memoria, sin dependencias nuevas y sin registrar nunca el token.
 - **Rate limiter por ruta (issue #801)**: los GET sin token de la superficie HTTP
   (`/`, `/routing`, `/defaults`, `/routers`, `/routers/metrics`, `/catalog`,
-  `/data` y los exports/`/routers/apply-preview`/`/routers/playground`) llevan
+  `/data` y los exports/`/failover/export`/`/routers/apply-preview`/`/routers/playground`) llevan
   presupuestos independientes por ruta (120/min en lecturas de estado, 60/min en
   catálogo y datos, 30/min en exports, preview y playground), con la misma
   ventana deslizante de 60 s.

@@ -20,6 +20,8 @@ import { detectedCatalog } from "../../routing/defaults.mjs";
 // Issue #772: pure dry-run of POST /routers/apply (no I/O, nothing persisted).
 import { buildApplyPreview } from "../apply-preview.mjs";
 import { exportRoutingProfile, exportRouterProfile, exportBulkRouterProfiles } from "../profiles.mjs";
+// Issue #891: offline JSON export of the failover trail + bounded history.
+import { buildFailoverExport } from "../failover-export.mjs";
 import {
     sendJson,
     tokenMatches,
@@ -58,6 +60,25 @@ export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, r
             const wanted = url.searchParams.getAll("name");
             try {
                 sendJson(res, 200, await exportBulkRouterProfiles(wanted));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
+            return true;
+        }
+
+        if (url.pathname === "/failover/export") {
+            // Issue #891: offline JSON export of the last failover trail +
+            // bounded trail/routing history. Token-guarded like /routers/metrics
+            // (a missing/invalid X-Router-Token is a 401), no-store via sendJson
+            // (#107), curated ClientErrors for a bad limit / oversized payload,
+            // and every field already sanitized by failover-trail.mjs and the
+            // history store — no raw provider text, no secrets.
+            if (!tokenMatches(req.headers["x-router-token"], entry.token)) {
+                sendJson(res, 401, { error: "missing or invalid X-Router-Token", code: "invalid-router-token" });
+                return true;
+            }
+            try {
+                sendJson(res, 200, buildFailoverExport({ limit: url.searchParams.get("limit"), routingHistory }));
             } catch (error) {
                 sendCuratedError(res, error, reportUnexpected);
             }
