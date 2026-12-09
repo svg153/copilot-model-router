@@ -1082,10 +1082,15 @@ each phase, and the two phases gate differently because their noise profiles dif
   run (attempts at 1.43×–2.57× of a win32-calibrated anchor), so a relative band cannot be
   deterministic there; the absolute budget still catches real algorithmic regressions
   (e.g. an accidental O(n²) on the heal path) while never flaking on runtime variance.
-- **http-round-trip → relative ±15% band** vs the committed baseline
-  (`--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD`, `DEFAULT_REL_THRESHOLD = 0.15`) —
-  including suspicious *improvements*, since a 15% speedup on these paths means the
-  measurement changed, not that the code got better.
+- **http-round-trip → asymmetric relative band** vs the committed baseline: degradation
+  is strict at **±15%** (`--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD`,
+  `DEFAULT_REL_THRESHOLD = 0.15`); an *improvement* only breaches below
+  `anchor × (1 − band-floor)` (`--band-floor` / `STARTUP_BENCH_BAND_FLOOR`,
+  `DEFAULT_BAND_FLOOR = 0.6` → breach line at 40% of the anchor). Evidence for the
+  asymmetric floor: a GitHub-hosted Linux runner measured p95 6.4 ms (0.53×) against the
+  WSL-calibrated 12.0 ms anchor (run 48249272254) purely from faster host hardware — a
+  symmetric ±15% band flagged that as a false breach. The floor still catches dramatic
+  speedups while keeping regressions strict.
 
 **Baselines are strictly per-platform**: the baseline file maps
 `platforms[process.platform] → { node, generatedAt, phases.httpRoundTrip.p95Ms }`, and the
@@ -1106,7 +1111,8 @@ Modes and flags:
 | `--baseline PATH` | Use a different baseline file. |
 | `--resolve-iters` / `STARTUP_BENCH_RESOLVE_ITERS` | routing-resolution iterations (default 100). |
 | `--rt-iters` / `STARTUP_BENCH_RT_ITERS` | save+apply round-trip iterations (default 5). |
-| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Relative band for http-round-trip, e.g. `0.15` = ±15%. |
+| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Degradation band for http-round-trip, e.g. `0.15` = ±15% (strict, both directions of degradation). |
+| `--band-floor` / `STARTUP_BENCH_BAND_FLOOR` | Improvement floor for the http-round-trip band (default `0.6`): a run only breaches below `anchor × 0.4`. Must be `< 1`. |
 | `--resolve-budget` / `STARTUP_RESOLVE_BUDGET_MS` | Absolute p95 ceiling for routing-resolution in ms (default 10). |
 | `--retries` / `STARTUP_BENCH_RETRIES` | Extra measurement attempts before a breach fails (default 2; `0` disables retries). |
 
@@ -1116,8 +1122,10 @@ Calibration (#880, per platform, 2026-12-09): the committed anchors were generat
 - **win32** (node `v26.10.0`): http round-trip p95 ≈ **21.1 ms** (5 iters).
 - **linux** (WSL, node `v23.10.0`): four calibrations measured p95 8.2–10.5 ms; the
   committed anchor is deliberately **12.0 ms** — above the slow end of the measured
-  distribution — so the ±15% band absorbs CI runtime variance (node 22 shared runners)
-  instead of flaking. The entry carries a `note` field recording this.
+  distribution. The GitHub-hosted runner still measures ~6.4 ms (0.53×) because of faster
+  host hardware, which the asymmetric band tolerates: degradation breaches above
+  13.8 ms (anchor × 1.15), improvement only below 4.8 ms (anchor × 0.4). The entry
+  carries a `note` field recording this.
 
 The baseline file, the `--calibrate` JSON contract, the gated healthy run, an artificial
 breach in both gate modes (exit 1) and the missing-baseline usage error (exit 2) are
@@ -1146,10 +1154,15 @@ ruido son distintos:
   que una banda relativa no puede ser determinista ahí; el presupuesto absoluto sí atrapa
   regresiones algorítmicas reales (p. ej. un O(n²) accidental en la ruta de healing) sin
   flakear por varianza de runtime.
-- **http-round-trip → banda relativa ±15%** vs el baseline commiteado
-  (`--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD`, `DEFAULT_REL_THRESHOLD = 0.15`) —
-  incluyendo *mejoras* sospechosas, porque un speedup del 15% en estas rutas significa que
-  la medición cambió, no que el código haya mejorado.
+- **http-round-trip → banda relativa asimétrica** vs el baseline commiteado: el
+  deterioro es estricto al **±15%** (`--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD`,
+  `DEFAULT_REL_THRESHOLD = 0.15`); una *mejora* solo hace breach por debajo de
+  `ancla × (1 − band-floor)` (`--band-floor` / `STARTUP_BENCH_BAND_FLOOR`,
+  `DEFAULT_BAND_FLOOR = 0.6` → línea de breach al 40% del ancla). Evidencia del piso
+  asimétrico: un runner de GitHub-hosted Linux midió p95 6.4 ms (0.53×) contra el ancla
+  12.0 ms calibrada en WSL (run 48249272254) solo por hardware más rápido — una banda
+  simétrica ±15% la habría marcado como breach falso. El piso sigue atrapando speedups
+  drásticos mientras el deterioro se mantiene estricto.
 
 **Los baselines son estrictamente por plataforma**: el fichero mapea
 `platforms[process.platform] → { node, generatedAt, phases.httpRoundTrip.p95Ms }` y el gate
@@ -1171,7 +1184,8 @@ Modos y flags:
 | `--baseline PATH` | Usa otro fichero de baseline. |
 | `--resolve-iters` / `STARTUP_BENCH_RESOLVE_ITERS` | Iteraciones de routing-resolution (default 100). |
 | `--rt-iters` / `STARTUP_BENCH_RT_ITERS` | Iteraciones de round-trip save+apply (default 5). |
-| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Banda relativa para http-round-trip, p. ej. `0.15` = ±15%. |
+| `--rel-threshold` / `STARTUP_BENCH_REL_THRESHOLD` | Banda de deterioro para http-round-trip, p. ej. `0.15` = ±15% (estricta). |
+| `--band-floor` / `STARTUP_BENCH_BAND_FLOOR` | Piso de mejora para la banda de http-round-trip (default `0.6`): una corrida solo hace breach por debajo de `ancla × 0.4`. Debe ser `< 1`. |
 | `--resolve-budget` / `STARTUP_RESOLVE_BUDGET_MS` | Techo absoluto de p95 para routing-resolution en ms (default 10). |
 | `--retries` / `STARTUP_BENCH_RETRIES` | Intentos de medición extra antes de que un breach falle (default 2; `0` desactiva reintentos). |
 
@@ -1181,9 +1195,10 @@ Calibración (#880, por plataforma, 2026-12-09): las anclas commiteadas se gener
 - **win32** (node `v26.10.0`): http round-trip p95 ≈ **21.1 ms** (5 iters).
 - **linux** (WSL, node `v23.10.0`): cuatro calibraciones midieron p95 8.2–10.5 ms; el ancla
   commiteada es deliberadamente **12.0 ms** — por encima del extremo lento de la
-  distribución medida — para que la banda ±15% absorba la varianza de runtime de CI
-  (runners compartidos con node 22) en vez de flakear. La entrada lleva un campo `note`
-  que lo registra.
+  distribución medida. El runner de GitHub-hosted aun así mide ~6.4 ms (0.53×) por
+  hardware más rápido, que la banda asimétrica tolera: el deterioro hace breach por
+  encima de 13.8 ms (ancla × 1.15) y la mejora solo por debajo de 4.8 ms (ancla × 0.4).
+  La entrada lleva un campo `note` que lo registra.
 
 El fichero de baseline, el contrato JSON de `--calibrate`, la corrida healthy gateada, un
 breach artificial en ambos modos de gate (exit 1) y el error de uso por baseline ausente

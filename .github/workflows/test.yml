@@ -348,9 +348,11 @@ jobs:
     # Issue #880 adds two request-path phases to the same script:
     # routing-resolution against an absolute p95 budget (STARTUP_RESOLVE_BUDGET_MS,
     # default 10 ms) and the save+apply HTTP round-trip against the per-platform
-    # entry in scripts/startup-bench.baseline.json with a ±15% relative band and
+    # entry in scripts/startup-bench.baseline.json with an asymmetric relative band
+    # (±15% strict degradation; improvement only breaches below anchor × 0.4, i.e.
+    # --band-floor 0.6 — the hosted runner measures ~0.53× the WSL anchor) and
     # retries (docs/testing-ci.md — section 16). The linux anchor was calibrated on
-    # WSL node 23 with deliberate headroom for CI node-22 variance; if a #880 phase
+    # WSL node 23 with deliberate headroom for CI runtime variance; if a #880 phase
     # breaches here from runtime variance rather than a real regression, regenerate
     # the platform entry with `node scripts/startup-bench.mjs --update-baseline` on
     # this CI runtime and commit the result.

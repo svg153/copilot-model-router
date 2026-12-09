@@ -12,8 +12,9 @@
 // Issue #880 adds two gated request-path phases measured after the cold-start
 // gate: routing-resolution against an ABSOLUTE p95 budget (sub-ms phase, >2x CI
 // run-to-run noise) and the save+apply HTTP round-trip against a per-platform
-// committed baseline with a relative ±15% band and retries. The calibration
-// mode, the per-platform baseline file, and the artificial breach must all hold.
+// committed baseline with an asymmetric band (±15% strict degradation,
+// improvement floor --band-floor) and retries. The calibration mode, the
+// per-platform baseline file, and the artificial breach must all hold.
 
 import test from "node:test";
 import assert from "node:assert/strict";

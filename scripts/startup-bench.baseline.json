@@ -15,7 +15,7 @@
     "linux": {
       "node": "v23.10.0",
       "generatedAt": "2026-12-09T06:59:16.721Z",
-      "note": "Anchor intentionally set above the measured distribution (8.2-10.5ms p95 across four WSL calibrations, node v23.10.0) to absorb CI runtime variance (node 22 shared runners) inside the +/-15% band.",
+      "note": "Calibrated on WSL (8.2-10.5ms p95 across four runs, node v23.10.0) with deliberate headroom. The GitHub-hosted Linux runner measures ~6.4ms (0.53x this anchor, run 48249272254) due to faster host hardware, so the gate uses an asymmetric band: +/-15% strict for degradation, improvement only breaches below anchor*0.4 (--band-floor 0.6 / STARTUP_BENCH_BAND_FLOOR).",
       "phases": {
         "httpRoundTrip": {
           "p95Ms": 12.0,
