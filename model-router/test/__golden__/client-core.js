@@ -22,6 +22,12 @@ var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object"
 // then shows "n/a" rows instead of breaking the layout.
 var routerHealthDrift = null;
 var routerHealthMetrics = null;
+// Router history panel data (issue #915): the persisted decision log from
+// GET /routers/history (token-guarded), pulled on demand by
+// loadRouterHistory() («Actualizar historial» + after every restore, never
+// the routerDecide hot path). null until the first successful fetch — the
+// panel then shows its empty state.
+var routerHistory = null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
 var catalog = catalogGroups(catalogSnapshot);

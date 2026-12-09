@@ -80,6 +80,16 @@ export function routersHtml() {
     <dl class="defs" id="routerHealth"></dl>
   </div>
   <div class="section">
+    <h2><span class="ie">Historial</span><span class="ien">History</span></h2>
+    <p class="sub"><span class="ie">Registro durable de los últimos cambios del router (guardado, borrado, importación, aplicación y restauración), consultado bajo demanda con «Actualizar historial». «Restaurar» revuelve la pila de snapshots: los routers vuelven al estado guardado justo antes del último cambio (la misma pila que usa «Deshacer»). Si otra ventana guardó entre medias, el servidor responde un conflicto 412 con el listado actual en vez de pisarlo.</span><span class="ien">Durable log of the last router changes (save, delete, import, apply and restore), fetched on demand with «Refresh history». «Restore» walks the snapshot stack: routers go back to the state saved right before the last change (the same stack «Undo» uses). If another window saved in between, the server answers a 412 conflict with the current listing instead of clobbering it.</span></p>
+    <div style="display:flex; gap:6px">
+      <button id="routerHistoryRefresh" aria-label="Actualizar el historial de routers desde el servidor" title="Consulta GET /routers/history y refresca el listado. / Queries GET /routers/history and refreshes the listing."><span class="ie">Actualizar historial</span><span class="ien">Refresh history</span></button>
+      <button id="routerHistoryRestore" aria-label="Restaurar el último snapshot de routers" title="Pide confirmación y revuelve la pila de snapshots; si otra ventana guardó entre medias, el servidor responde conflicto y no se escribe nada. / Asks for confirmation and walks the snapshot stack; if another window saved in between, the server answers a conflict and nothing is written."><span class="ie">Restaurar último snapshot</span><span class="ien">Restore last snapshot</span></button>
+    </div>
+    <ul id="routerHistoryList"></ul>
+    <p class="sub" id="routerHistoryStatus" aria-live="polite"></p>
+  </div>
+  <div class="section">
     <h2><span class="ie">Routers guardados</span><span class="ien">Saved routers</span></h2>
     <p class="sub"><span class="ie">Un router es un conjunto de rutas con condiciones <span class="mono">when</span>. «Aplicar router» fija los modelos de cada ruta en los roles del flujo de trabajo; los ids que no existan en el catálogo se reportan, nunca se sustituyen.</span><span class="ien">A router is a set of routes with <span class="mono">when</span> conditions. "Apply router" pins each route's models onto the workflow roles; ids missing from the catalog are reported, never substituted.</span></p>
     <div id="routersList"></div>

@@ -11,6 +11,7 @@ import {
     isSafeRouterName,
     loadRouters,
     routingRevision,
+    routersRevision,
     saveRouter,
     saveRouting,
     undoRouters,
@@ -45,6 +46,23 @@ export function createRoutersRoutes({ fetchCatalog, notifyAfterPersist, broadcas
             } else if (url.pathname === "/routers/delete") {
                 result = await deleteRouter(body?.name, { baseRevision: body.baseRevision });
             } else if (url.pathname === "/routers/undo") {
+                result = await undoRouters();
+            } else if (url.pathname === "/routers/history/restore") {
+                // Issue #915: the «Historial» panel's restore button. The
+                // decision log itself is append-only (#898), so a restore
+                // walks the undo snapshot stack like /routers/undo — but the
+                // panel may send the baseRevision it rendered from; when
+                // another window already saved, the restore is refused with
+                // the same curated 412 manifest as every other routers writer
+                // instead of clobbering the newer state.
+                const wantedRevision = typeof body?.baseRevision === "string" ? body.baseRevision.trim() : "";
+                if (wantedRevision !== "" && wantedRevision !== await routersRevision()) {
+                    const conflict = /** @type {any} */ (new Error("revision-conflict"));
+                    conflict.status = 412;
+                    conflict.revision = await routersRevision();
+                    conflict.routers = await loadRouters();
+                    throw conflict;
+                }
                 result = await undoRouters();
             } else if (url.pathname === "/routers/import") {
                 // Issue #642: import a portable profile. routing.json is replaced
@@ -156,6 +174,12 @@ export function createRoutersRoutes({ fetchCatalog, notifyAfterPersist, broadcas
             } else if (url.pathname === "/routers/undo") {
                 routingHistory.append({ event: "router-undo" });
                 // Undo restores the whole folder: totals-only counter.
+                routingHistory.record("undoOk");
+            } else if (url.pathname === "/routers/history/restore") {
+                // Issue #915: a restore is a whole-folder undo through a
+                // guarded door — same counters as /routers/undo, plus its own
+                // log entry so the «Historial» panel can tell them apart.
+                routingHistory.append({ event: "router-restore" });
                 routingHistory.record("undoOk");
             } else if (url.pathname === "/routers/import") {
                 routingHistory.append({ event: "router-import" });

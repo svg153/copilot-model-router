@@ -241,6 +241,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/data` | `200` benchmarks | `500` generic |
 | GET | `/routers` | `200 { routers, revision, undos }` | `500` generic |
 | GET | `/routers/metrics` | `200 { history, metrics, persistence }` — append-only routing-change history + in-memory per-router metrics, read-only (issue #786; `persistence` state added by #898) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `500` generic |
+| GET | `/routers/history` | `200 { entries, limit, revision, undos, persistence }` — the persisted routing-change log as `{ at, event, router }` triples, newest-first (issue #915) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `400` `routers-history-bad-limit` (non-integer/`< 1` `?limit`, clamped to 200), `500` generic |
 | GET | `/failover/export` | `200 { exportedAt, lastTrail, trails, history, limit }` — sanitized failover trail + bounded histories as an offline-analysis JSON export (issue #891; sanitized by `failover-trail.mjs` and the routing history, no provider error text) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `400` `failover-export-bad-limit` / `failover-export-too-large`, `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
@@ -254,6 +255,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
 | POST | `/routers/save`, `/routers/delete`, `/routers/undo`, `/routers/apply` | `200` result | `412` revision conflict (see below), `400` `ClientError`, `500` generic; unknown `/routers/*` → `404` |
+| POST | `/routers/history/restore` | `200 { routers, revision, undos }` — pops the newest undo snapshot through a guarded `baseRevision` check; same reply shape as `/routers/undo` (issue #915) | `412` revision conflict, `400` `no-undo-snapshot` / `ClientError`, `500` generic |
 | — | any other path | — | `404 { error: "not found" }` |
 
 Error contract (issues #108/#116/#120): only curated `ClientError` messages reach

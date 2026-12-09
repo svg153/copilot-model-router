@@ -546,6 +546,67 @@ function renderRouterHealth() {
   ]);
 }
 
+/**
+ * Panel «Historial» de routers (issue #915): el registro durable de cambios
+ * del router (GET /routers/history, token-guarded) como filas { at, event,
+ * router }, más reciente primero, más una línea resumen con el cap del store
+ * y los niveles de deshacer que «Restaurar» puede revolver. El contrato puro
+ * vive en renderer/router-history.mjs y se refleja aquí inline con el mismo
+ * patrón que el panel de salud (issue #890): solo cadenas, datos ausentes
+ * como «n/a» y filas vía clear()/el()/textContent — nunca innerHTML.
+ */
+function routerHistoryClean(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function routerHistoryRows(payload) {
+  var root = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+  var entries = Array.isArray(root.entries) ? root.entries : [];
+  var rows = [];
+  entries.forEach(function (entry) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+    rows.push({
+      at: routerHistoryClean(entry.at) || "",
+      event: routerHistoryClean(entry.event) || "",
+      router: routerHistoryClean(entry.router)
+    });
+  });
+  return rows;
+}
+
+function routerHistorySummaryText(payload, rows) {
+  var root = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+  if (!rows.length) return L("sin entradas todavía", "no entries yet");
+  var persistence = root.persistence && typeof root.persistence === "object" && !Array.isArray(root.persistence) ? root.persistence : {};
+  var cap = Number.isInteger(persistence.cap) && persistence.cap >= 0 ? persistence.cap : null;
+  var undos = Number.isInteger(root.undos) && root.undos >= 0 ? root.undos : null;
+  var parts = [rows.length + " " + (rows.length === 1 ? L("entrada", "entry") : L("entradas", "entries"))];
+  if (cap !== null) parts.push(L("límite ", "cap ") + cap);
+  if (undos !== null) parts.push(undos + " " + L("nivel(es) de deshacer disponibles", "undo level(s) available"));
+  return parts.join(" · ");
+}
+
+function renderRouterHistory() {
+  var rows = routerHistoryRows(routerHistory);
+  var host = clear("routerHistoryList");
+  if (host) {
+    if (!rows.length) {
+      host.append(el("li", {
+        className: "sub",
+        textContent: L("Sin entradas todavía: guarda, importa o aplica un router y pulsa «Actualizar historial».", "No entries yet: save, import or apply a router, then press «Refresh history».")
+      }));
+    } else {
+      rows.forEach(function (row) {
+        host.append(el("li", {
+          textContent: (row.at || "n/a") + " · " + (row.event || "n/a") + (row.router ? " · router: " + row.router : "")
+        }));
+      });
+    }
+  }
+  var status = document.getElementById("routerHistoryStatus");
+  if (status) status.textContent = routerHistorySummaryText(routerHistory, rows);
+}
+
 function renderRoutingDefs() {
   defs("routingDefs", [
     [L("Modelo", "Model"), L("Qué modelo atiende ese papel. El botón abre un buscador sobre el catálogo: escribe nombre, ID o fabricante, y el grupo «Mis fijados» coloca delante los modelos que ya usas en otra fila. Los del plan de Copilot consumen tu cuota; los de clave propia se facturan aparte.", "Which model serves that role. The button opens a search over the catalog: type a name, ID, or vendor, and the «My pinned» group surfaces the models you already use in another row. Copilot plan models consume your quota; own-key models are billed separately.")],
