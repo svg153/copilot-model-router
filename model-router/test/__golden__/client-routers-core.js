@@ -141,6 +141,13 @@ function renderRouters() {
       ].filter(Boolean));
       card.append(badges);
       if (router.description) card.append(el("p", { className: "sub", textContent: router.description }));
+      // Issue #858: la lista hace visible la cadena de fallback configurada.
+      if (Array.isArray(router.fallbackOrder) && router.fallbackOrder.length) {
+        card.append(el("div", {
+          className: "tiny muted",
+          textContent: "fallback: " + router.fallbackOrder.join(", ")
+        }));
+      }
       router.routes.forEach(function (route) {
         var bits = [];
         bits.push(el("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" } }, [
