@@ -28,7 +28,7 @@
 //      range-validated, so a malformed summary, a NaN reading or an override
 //      outside 0-100 can never silently pass the gate.
 //
-// Usage: node scripts/check-coverage.mjs [--lines 90] [--branches 85] [--functions 84]
+// Usage: node scripts/check-coverage.mjs [--lines 91] [--branches 85] [--functions 84]
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -56,8 +56,25 @@ import { appendFileSync } from "node:fs";
  *  86.74 on Node 26 (2026-12). The branch margin over the floor of 84 was
  *  +2.98 pts, clearing the issue's >=2-point-margin rule, so branches was
  *  raised 84 -> 85; the post-raise margin (86.98 - 85 = 1.98 pts) still
- *  passes the blocking Node 26 gate. */
-export const THRESHOLDS = { lines: 90, branches: 85, functions: 84 };
+ *  passes the blocking Node 26 gate.
+ *
+ *  Issue #860 re-measured on origin/main (b9eef76, rounds 20-33 tests
+ *  landed): 93.28 / 87.84-87.86 / 85.32 on Node 26 (2026-12, two local
+ *  runs, ~zero variance). lines was raised 90 -> 91 (post-raise margin
+ *  +2.28 pts); branches stays 85 (87.84 - 2 = 85.84 truncates to 85,
+ *  margin +2.84) and functions stays 84 because the measured functions
+ *  coverage regressed since #619 (86.74 -> 85.32, margin +1.32 pts is
+ *  below the 2pt cushion — the #633 low-margin warning already flags it).
+ *
+ *  Ratchet rule (#860): a static floor freezes growth, so every deliberate
+ *  re-measurement (release or round) must raise each floor to
+ *  floor(measured - 2 pts) per metric and must NEVER lower one; a metric
+ *  whose measured coverage cannot hold the 2pt cushion keeps its current
+ *  floor and stays visible via the #633 low-margin warning until tests
+ *  restore the margin. Same process as #590/#619: update THRESHOLDS, this
+ *  header, docs/testing-ci.md section 4 (EN+ES) and
+ *  model-router/test/coverage-policy.test.mjs together. */
+export const THRESHOLDS = { lines: 91, branches: 85, functions: 84 };
 
 /** #469: the test file whose persistence tests reproduce the #458/#469
  *  anomaly; the preflight probe runs it alone before the coverage run. */

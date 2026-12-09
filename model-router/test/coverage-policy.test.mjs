@@ -106,8 +106,8 @@ test("#429 did not change the matrix or engines (#429)", async () => {
 // ---- #469: the gate logic itself -----------------------------------------
 
 test("the #469 mitigation keeps the documented floors and parses both summary formats", () => {
-    assert.deepEqual(THRESHOLDS, { lines: 90, branches: 85, functions: 84 },
-        "the documented floors must stay in sync with scripts/check-coverage.mjs (#619 re-measurement)");
+    assert.deepEqual(THRESHOLDS, { lines: 91, branches: 85, functions: 84 },
+        "the documented floors must stay in sync with scripts/check-coverage.mjs (#860 ratchet re-measurement)");
     // TAP style ("#" prefix, Node 20/22) and spec style ("ℹ" prefix, newer).
     const tap = "# all files                     |  95.32 |    90.43 |   92.42 |";
     const spec = "ℹ all files                     |  90.52 |    86.14 |   85.71 |";
@@ -117,15 +117,17 @@ test("the #469 mitigation keeps the documented floors and parses both summary fo
         "a missing summary must be reported, never guessed");
 });
 
-test("evaluateCoverageFloors blocks a regression and passes the #429 measurements", () => {
-    // The 3-run Node 26 measurement documented in section 4 passes with margin.
-    assert.deepEqual(
-        evaluateCoverageFloors({ lines: 90.52, branches: 86.14, functions: 85.71 }, THRESHOLDS),
-        [],
+test("evaluateCoverageFloors blocks a regression and passes an at-floor reading", () => {
+    // #860: derive the scenario from THRESHOLDS so a ratchet raise cannot
+    // silently break (or silently neuter) this guard.
+    const atFloors = { lines: THRESHOLDS.lines, branches: THRESHOLDS.branches, functions: THRESHOLDS.functions };
+    assert.deepEqual(evaluateCoverageFloors(atFloors, THRESHOLDS), []);
+    const violations = evaluateCoverageFloors(
+        { lines: THRESHOLDS.lines - 0.01, branches: THRESHOLDS.branches, functions: THRESHOLDS.functions },
+        THRESHOLDS,
     );
-    const violations = evaluateCoverageFloors({ lines: 89.99, branches: 85, functions: 84 }, THRESHOLDS);
     assert.equal(violations.length, 1);
-    assert.match(violations[0], /lines 89\.99% < floor 90%/);
+    assert.match(violations[0], new RegExp(`lines ${(THRESHOLDS.lines - 0.01).toFixed(2)}% < floor ${THRESHOLDS.lines}%`));
     // #469: a NaN or out-of-range reading must not pass silently
     // (NaN < floor is false, so an unchecked comparison reports success).
     assert.ok(isPlausibleMeasurement({ lines: 90, branches: 86, functions: 85 }));
@@ -139,22 +141,36 @@ test("evaluateCoverageFloors blocks a regression and passes the #429 measurement
 // ---- #633: margin surfacing and the <2pt low-margin warning --------------
 
 test("#633 computeMargins reports measured-minus-floor per metric, signs included", () => {
-    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, THRESHOLDS);
+    // #860: pin the scenario to the #619-era floors (90/85/84) so the
+    // arithmetic stays stable when the #860 ratchet raises THRESHOLDS.
+    const floors = { lines: 90, branches: 85, functions: 84 };
+    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, floors);
     // Float subtraction noise (~1e-14): compare the printed 2-decimal values.
     assert.equal(margins.lines.toFixed(2), "2.28");
     assert.equal(margins.branches.toFixed(2), "1.98"); // the #619 post-raise margin that motivated #633
     assert.equal(margins.functions.toFixed(2), "2.74");
     // Negative margins (a violation reading) must stay negative, not clamp to 0.
-    const neg = computeMargins({ lines: 89.5, branches: 85, functions: 84 }, THRESHOLDS);
+    const neg = computeMargins({ lines: 89.5, branches: 85, functions: 84 }, floors);
     assert.equal(neg.lines, -0.5);
     assert.equal(neg.branches, 0);
+    // The live THRESHOLDS are used as-is (no clamping, no offsets).
+    const live = computeMargins(
+        { lines: THRESHOLDS.lines + 1, branches: THRESHOLDS.branches + 1, functions: THRESHOLDS.functions + 1 },
+        THRESHOLDS,
+    );
+    assert.equal(live.lines.toFixed(2), "1.00");
+    assert.equal(live.branches.toFixed(2), "1.00");
+    assert.equal(live.functions.toFixed(2), "1.00");
 });
 
 test("#633 lowMarginWarnings flags every metric under the 2pt cushion and only those", () => {
     assert.equal(LOW_MARGIN_PT, 2, "the round-20 cushion rule is 2pt");
-    // The #619 post-raise Node 26 readings: branches 86.98 - 85 = +1.98pt is
-    // under the cushion; lines/functions clear it.
-    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, THRESHOLDS);
+    // The #619 post-raise Node 26 readings against the #619-era floors
+    // (#860: pinned locally so a ratchet raise cannot shift the scenario):
+    // branches 86.98 - 85 = +1.98pt is under the cushion; lines/functions
+    // clear it.
+    const floors = { lines: 90, branches: 85, functions: 84 };
+    const margins = computeMargins({ lines: 92.28, branches: 86.98, functions: 86.74 }, floors);
     const warnings = lowMarginWarnings(margins);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /branches/);
@@ -162,7 +178,7 @@ test("#633 lowMarginWarnings flags every metric under the 2pt cushion and only t
     assert.match(warnings[0], /2/);
     assert.match(warnings[0], /round-20/);
     // Exactly 2pt is NOT a warning (the rule is "under 2pt").
-    const exact = lowMarginWarnings(computeMargins({ lines: 92, branches: 87, functions: 86 }, THRESHOLDS));
+    const exact = lowMarginWarnings(computeMargins({ lines: 92, branches: 87, functions: 86 }, floors));
     assert.equal(exact.length, 0);
     // A healthy reading produces no warnings; a non-finite margin never does.
     assert.deepEqual(lowMarginWarnings({ lines: 5, branches: 5, functions: 5 }), []);
