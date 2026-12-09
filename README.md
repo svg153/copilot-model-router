@@ -161,6 +161,15 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   cae al modelo del rol sin interrumpir el workflow. También existe el workflow
   **`router-decide`** (registrado como herramienta) para pedir una decisión puntual
   a un router activo o por nombre, sin ejecutar nada.
+- **Cadena de fallback y failover en la UI (issues #858/#852)**: cada tarjeta de
+  router muestra su cadena `fallback` configurada y el editor de router la edita con
+  el mismo picker de catálogo que usa la pestaña de routing; una cadena vacía
+  significa sin failover y `POST /routers/save` revalida los ids contra el catálogo
+  antes de persistir (`pins-unconfirmed` si alguno no se confirma). El failover es
+  opt-in vía `fallbackOrder`: reintento único ante 5xx/timeout, y el resultado del
+  workflow reporta `servedBy`/`fallbackUsed` (más la traza `attempts`); la pestaña
+  de routing pinta esa traza («Trail de failover») del último resultado reportado.
+  El detalle completo está en [`docs/configuration.md`](docs/configuration.md).
 - **Límite conocido**: el decisor solo se consulta en las etapas del workflow interno
   (`planThenExecute`); la decisión no reescrite los pines de subagentes externos.
 
@@ -759,7 +768,7 @@ cambia.
 > El perfil de enrutado de `Auto` y cómo se comprueba está en [`docs/configuration.md`](docs/configuration.md).
 > La detección de modelos BYOK por forma de id y las etiquetas visibles del grupo (`providerLabels`) están en [`docs/configuration.md`](docs/configuration.md).
 > Las cadenas `fallback` por rol y subagente (proyectadas como permiso en `policyProse`, no como reintento automático) están en [`docs/configuration.md`](docs/configuration.md).
-> El failover automático de routers (`fallbackOrder`, opt-in: reintento único ante 5xx/timeout con `servedBy` trazable, issue #838) está en [`docs/configuration.md`](docs/configuration.md).
+> El failover automático de routers (`fallbackOrder`, opt-in: reintento único ante 5xx/timeout con `servedBy` trazable, issues #838/#852; edición de la cadena en la UI del editor de router desde #858 y traza `servedBy`/`fallbackUsed`/`attempts` visible en la pestaña de routing desde #877) está en [`docs/configuration.md`](docs/configuration.md).
 
 ## Seguridad del servidor loopback
 

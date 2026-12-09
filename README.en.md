@@ -155,6 +155,15 @@ per router) and managed from the canvas **Routers** tab.
   direct module invocations: over HTTP `readBody` rejects bodies above
   `MAX_BODY_BYTES` (256 KiB) first, and the invariant "bulk cap >= MAX_BODY_BYTES"
   is locked by `model-router/test/bulk-cap-coherence.test.mjs` (issue #791).
+- **Fallback chain and failover in the UI (issues #858/#852)**: each router card shows
+  its configured `fallback` chain and the router editor edits it with the same catalog
+  picker used by the routing tab; an empty chain means no failover, and
+  `POST /routers/save` revalidates the ids against the catalog before persisting
+  (`pins-unconfirmed` if any id cannot be confirmed). Failover is opt-in via
+  `fallbackOrder`: a single retry on 5xx/timeout, and the workflow result reports
+  `servedBy`/`fallbackUsed` (plus the `attempts` trail); the routing tab paints that
+  trail («Failover trail») from the latest result the server reported. The full
+  detail lives in [`docs/configuration.md`](docs/configuration.md).
 - **Known limit**: the decider is only consulted in the stages of the internal workflow
   (`planThenExecute`); its decision does not rewrite external subagent pins.
 
@@ -492,7 +501,7 @@ is not rewritten until the next save. With no catalog available, nothing changes
 > The routing profile behind `Auto` and how to inspect it is in [`docs/configuration.md`](docs/configuration.md).
 > BYOK model detection by id shape and the group display labels (`providerLabels`) are in [`docs/configuration.md`](docs/configuration.md).
 > Per-role and per-subagent `fallback` chains (projected as permission in `policyProse`, not as automatic retry) are in [`docs/configuration.md`](docs/configuration.md).
-> Router failover (`fallbackOrder`, opt-in: a single retry on 5xx/timeout with a traceable `servedBy`, issue #838) is in [`docs/configuration.md`](docs/configuration.md).
+> Router failover (`fallbackOrder`, opt-in: a single retry on 5xx/timeout with a traceable `servedBy`, issues #838/#852; chain editing in the router editor UI since #858 and the `servedBy`/`fallbackUsed`/`attempts` trail visible in the routing tab since #877) is in [`docs/configuration.md`](docs/configuration.md).
 
 ## Loopback server security
 
