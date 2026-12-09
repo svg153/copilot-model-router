@@ -146,7 +146,7 @@ code, .mono {
 .sub[data-tone="warn"] { color: var(--true-color-yellow, #9a6700); }
 .sub[data-tone="err"] { color: var(--true-color-red, #cf222e); }
 
-button, select, input {
+button, select, input, textarea {
     font: inherit;
     color: inherit;
     background: var(--background-color-default, #ffffff);
@@ -169,7 +169,14 @@ button.danger { color: var(--true-color-red, #cf222e); border-color: color-mix(i
 button.danger:hover { background: color-mix(in srgb, var(--true-color-red, #cf222e) 8%, transparent); }
 button.mini { padding: 2px 8px; font-size: 11px; border-radius: 7px; }
 select { max-width: 100%; }
-select:hover, input:hover { border-color: color-mix(in srgb, var(--text-color-muted, #59636e) 40%, transparent); }
+select:hover, input:hover, textarea:hover { border-color: color-mix(in srgb, var(--text-color-muted, #59636e) 40%, transparent); }
+
+/* Issue #896: playground de la pestaña guía — textarea y layout del formulario. */
+textarea { resize: vertical; min-height: 72px; }
+.pg-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0; }
+.pg-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-color-muted, #59636e); }
+.pg-label-wide { flex: 1 1 320px; }
+.pg-prompt { width: 100%; }
 
 .tabs {
     display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 20px;
@@ -768,6 +775,7 @@ h2::before {
     <div class="tabs guide-tabs" id="guideTabs" role="tablist">
       <button data-guide-tab="guide" role="tab" id="guide-tab-guide" aria-controls="guide-panel-guide" aria-selected="true" tabindex="0"><span class="ie">Guía rápida</span><span class="ien">Quick guide</span></button>
       <button data-guide-tab="sources" role="tab" id="guide-tab-sources" aria-controls="guide-panel-sources" aria-selected="false" tabindex="-1"><span class="ie">De dónde salen los datos</span><span class="ien">Where the data comes from</span></button>
+      <button data-guide-tab="playground" role="tab" id="guide-tab-playground" aria-controls="guide-panel-playground" aria-selected="false" tabindex="-1"><span class="ie">Playground</span><span class="ien">Playground</span></button>
     </div>
     <div class="guide-tabpanel" id="guide-panel-guide" role="tabpanel" aria-labelledby="guide-tab-guide" data-active="true">
       <p class="sub"><span class="ie">Todo lo que hace este panel, explicado sin dar nada por sabido.</span><span class="ien">Everything this panel does, explained without assuming prior knowledge.</span></p>
@@ -776,6 +784,20 @@ h2::before {
     <div class="guide-tabpanel" id="guide-panel-sources" role="tabpanel" aria-labelledby="guide-tab-sources" data-active="false" hidden>
       <dl class="defs" id="sourceDefs"></dl>
       <div class="note" id="sourceMeta"></div>
+    </div>
+    <div class="guide-tabpanel" id="guide-panel-playground" role="tabpanel" aria-labelledby="guide-tab-playground" data-active="false" hidden>
+      <p class="sub"><span class="ie">Simulación en seco (issue #896): escribe un prompt y comprueba qué ruta, modelo y esfuerzo elegiría el router, sin llamar a ningún proveedor ni guardar nada.</span><span class="ien">Dry-run simulation (issue #896): type a prompt and see which route, model, and effort the router would pick, without calling any provider or saving anything.</span></p>
+      <div class="pg-controls">
+        <label for="pgRouter" class="pg-label"><span class="ie">Router</span><span class="ien">Router</span>
+          <select id="pgRouter"></select>
+        </label>
+        <label for="pgPrompt" class="pg-label pg-label-wide"><span class="ie">Prompt</span><span class="ien">Prompt</span>
+          <textarea id="pgPrompt" class="pg-prompt" rows="4"></textarea>
+        </label>
+        <button id="pgRun" type="button"><span class="ie">Simular decisión</span><span class="ien">Simulate decision</span></button>
+      </div>
+      <span id="pgStatus" class="status"></span>
+      <dl class="defs" id="pgResult"></dl>
     </div>
   </div>
   <div class="section">
@@ -4880,6 +4902,72 @@ function renderSources() {
   document.getElementById("sourceMeta").textContent = parts.join(" ");
 }
 
+// Issue #896: playground tab — dry-run simulation of a routing decision.
+// El servidor calcula la decisión (GET /routers/playground); aquí solo hay DOM
+// puro (el/clear/textContent, cero innerHTML) y el texto localizado via L().
+
+function renderPlaygroundRouters() {
+  var host = clear("pgRouter");
+  if (!host) return;
+  host.append(el("option", { value: "", text: L("Router activo (o el único guardado)", "Active router (or the only saved one)") }));
+  (routers || []).forEach(function (router) {
+    var label = router && router.displayName ? router.name + " — " + router.displayName : String((router && router.name) || "");
+    host.append(el("option", { value: String((router && router.name) || ""), text: label }));
+  });
+}
+
+function runPlayground() {
+  var status = document.getElementById("pgStatus");
+  var host = clear("pgResult");
+  var promptNode = document.getElementById("pgPrompt");
+  var routerNode = document.getElementById("pgRouter");
+  if (!status || !host) return;
+  var prompt = promptNode ? String(promptNode.value || "").trim() : "";
+  var name = routerNode ? String(routerNode.value || "") : "";
+  status.textContent = L("Simulando…", "Simulating…");
+  status.dataset.tone = "";
+  var path = "/routers/playground?prompt=" + encodeURIComponent(prompt);
+  if (name) path += "&router=" + encodeURIComponent(name);
+  fetchWithTimeout(path)
+    .then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (payload) {
+        return { response: response, payload: payload };
+      });
+    })
+    .then(function (result) {
+      if (!result.response.ok) {
+        var error = new Error("HTTP " + result.response.status);
+        error.status = result.response.status;
+        if (result.payload && typeof result.payload.error === "string") {
+          error.serverError = result.payload.error;
+        }
+        // Issue #666: código estable del servidor; errorCodeDetail lo traduce.
+        if (result.payload && typeof result.payload.code === "string") { error.code = result.payload.code; }
+        throw error;
+      }
+      var payload = result.payload || {};
+      var rows = [
+        [L("Router", "Router"), payload.router],
+        [L("Ruta", "Route"), payload.route],
+        [L("Modelo", "Model"), payload.model],
+        [L("Esfuerzo", "Effort"), payload.effort],
+        [L("Motivo", "Reason"), payload.reason]
+      ];
+      rows.forEach(function (row) {
+        host.append(el("dt", { text: row[0] }));
+        host.append(el("dd", { text: row[1] === null || row[1] === undefined ? "—" : String(row[1]) }));
+      });
+      status.textContent = L("Simulación lista: nada se ejecutó ni se guardó.", "Simulation ready: nothing ran or was saved.");
+      status.dataset.tone = "ok";
+    })
+    .catch(function (error) {
+      status.textContent = friendlyError(error);
+      status.dataset.tone = "err";
+    });
+}
+
+document.getElementById("pgRun").addEventListener("click", function () { runPlayground(); });
+
 // Issue #737: guide tablist keyboard navigation — begin #737 block
 function activateGuideTab(name) {
   document.querySelectorAll("#guideTabs button").forEach(function (button) {
@@ -4969,6 +5057,12 @@ function errorCodeDetail(code) {
     case "invalid-router-name": return L("Nombre de router inválido.", "Invalid router name.");
     case "router-not-found": return L("Ese router no existe.", "That router does not exist.");
     case "no-routers-to-apply": return L("No hay routers que aplicar.", "There are no routers to apply.");
+    // Issue #896: playground dry-run — validación curada del prompt y del router elegido.
+    case "playground-empty-prompt": return L("Escribe un prompt para simular la decisión de enrutado.", "Type a prompt to simulate the routing decision.");
+    case "playground-prompt-unsafe": return L("El prompt incluye contenido inseguro para prompts (caracteres de control o delimitadores de política); retíralo antes de simular.", "The prompt includes prompt-unsafe content (control characters or policy delimiters); remove it before simulating.");
+    case "playground-router-ambiguous": return L("Hay varios routers guardados; indica cuál simular con ?router=<nombre>.", "Several routers are saved; indicate which one to simulate with ?router=<name>.");
+    case "playground-no-routers": return L("No hay ningún router activo ni guardado que simular.", "There is no active or saved router to simulate with.");
+    case "playground-simulation-failed": return L("La simulación del playground no pudo completarse.", "The playground simulation could not complete.");
     case "pins-unconfirmed": return L("Hay pins de modelo no confirmados por el catálogo actual.", "Some model pins are not confirmed by the current catalog.");
     case "routing-locked": return L("Otra escritura del enrutado está en curso; espera un momento.", "Another routing write is in progress; wait a moment.");
     case "no-undo-snapshot": return L("No hay una versión anterior de los routers que deshacer.", "There is no earlier routers version to undo.");
@@ -5531,6 +5625,7 @@ function renderAll() {
   renderSceneLegend();
   renderGuide();
   renderSources();
+  renderPlaygroundRouters();
 }
 
 function activateTab(name) {

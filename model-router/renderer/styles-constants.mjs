@@ -103,7 +103,7 @@ code, .mono {
 .sub[data-tone="warn"] { color: var(--true-color-yellow, #9a6700); }
 .sub[data-tone="err"] { color: var(--true-color-red, #cf222e); }
 
-button, select, input {
+button, select, input, textarea {
     font: inherit;
     color: inherit;
     background: var(--background-color-default, #ffffff);
@@ -126,7 +126,14 @@ button.danger { color: var(--true-color-red, #cf222e); border-color: color-mix(i
 button.danger:hover { background: color-mix(in srgb, var(--true-color-red, #cf222e) 8%, transparent); }
 button.mini { padding: 2px 8px; font-size: 11px; border-radius: 7px; }
 select { max-width: 100%; }
-select:hover, input:hover { border-color: color-mix(in srgb, var(--text-color-muted, #59636e) 40%, transparent); }
+select:hover, input:hover, textarea:hover { border-color: color-mix(in srgb, var(--text-color-muted, #59636e) 40%, transparent); }
+
+/* Issue #896: playground de la pestaña guía — textarea y layout del formulario. */
+textarea { resize: vertical; min-height: 72px; }
+.pg-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0; }
+.pg-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-color-muted, #59636e); }
+.pg-label-wide { flex: 1 1 320px; }
+.pg-prompt { width: 100%; }
 
 .tabs {
     display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 20px;

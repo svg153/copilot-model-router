@@ -58,6 +58,8 @@ const EXPECTED_FACADE = {
     applyRouterPatch: core,
     routerDecidePrompt: core,
     parseRouteDecision: core,
+    // issue #896: pure dry-run simulation of a router decision (routing/playground.mjs via core)
+    simulateRouteDecision: core,
     // issue #838: opt-in provider failover chain (routing/failover.mjs via core)
     parseFallbackOrder: core,
     isFailoverableError: core,

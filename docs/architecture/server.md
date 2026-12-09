@@ -51,7 +51,8 @@ Part of [`docs/architecture.md`](../architecture.md).
   `formatErrorForLog`.
 - Issue #801 per-route rate limiting: `DEFAULT_ROUTE_RATE_LIMITS` freezes
   per-path budgets for the token-free GET surface (120/min state reads, 60/min
-  `/catalog` + `/data`, 30/min exports + `/routers/apply-preview`); paths absent
+  `/catalog` + `/data`, 30/min exports + `/routers/apply-preview` +
+  `/routers/playground`); paths absent
   from the map (SSE `/events`, `/vendor/*`, 404s) stay ungated.
   `resolveRouteRateLimit(pathname)` does an own-property lookup (never an
   inherited key) and returns 0 — "ungated" — for missing/non-positive values.
@@ -92,7 +93,7 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Rate limiting por ruta (issue #801): `DEFAULT_ROUTE_RATE_LIMITS` fija
   presupuestos por ruta para la superficie GET sin token (120/min en lecturas de
   estado, 60/min en `/catalog` + `/data`, 30/min en exports +
-  `/routers/apply-preview`); las rutas ausentes del mapa (SSE `/events`,
+  `/routers/apply-preview` + `/routers/playground`); las rutas ausentes del mapa (SSE `/events`,
   `/vendor/*`, 404) quedan sin gate. `resolveRouteRateLimit(pathname)` busca solo
   propiedades propias (nunca claves heredadas) y devuelve 0 — «sin gate» — para
   valores ausentes/no positivos. `createRouteRateLimiter({ limits, windowMs,
@@ -247,6 +248,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers/export-bulk` | `200` whitelisted bulk profile of the selected routers (issue #750) | `400` `ClientError`, `500` generic |
 | POST | `/routers/import-bulk` | `200 { results, imported, revision, undos }` (issue #750) | `412` revision conflict, `400` `ClientError` (with `items` on `bulk-router-profile-invalid-items`; `bulk-router-profile-too-many-items` / `bulk-router-profile-payload-too-large` on the issue #764 caps), `500` generic |
 | GET | `/routers/apply-preview` | `200 { preview, name, before, routing, diff, unresolved, matched }` — dry-run de `POST /routers/apply`, sin persistir nada (issue #772) | `404` `router-not-found` (nombre inexistente), `400` `no-routers-to-apply` / `ClientError`, `500` generic |
+| GET | `/routers/playground` | `200 { router, route, model, effort, reason }` — dry-run determinista de la decisión de un router, sin tocar providers ni disco (issue #896) | `404` `router-not-found`, `400` `playground-empty-prompt` / `playground-prompt-unsafe` / `playground-router-ambiguous` / `playground-no-routers`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
@@ -456,6 +458,17 @@ diferencia del 400 del POST, aquí es una lectura) y un registro vacío un
 **400** `no-routers-to-apply`. El endpoint no toma lock, no escribe snapshot ni
 backup y lee el catálogo con `refresh: false`: `routing.json` nunca se toca y
 el preview no perturba el estado de la extensión.
+
+Playground de decisión (issue #896): `GET /routers/playground?prompt=<texto>[&router=<nombre>]`
+simula en memoria qué elegiría un router — la lógica pura de
+`routing/playground.mjs` (`simulateRouteDecision`) tokeniza el prompt, puntúa cada
+ruta por keywords contra su `name`/`when`/`guidance` y reutiliza
+`parseRouteDecision` para construir `{ router, route, model, effort, reason }`.
+Sin `router` usa el snapshot `activeRouter` o el único router guardado (varios sin
+nombre → `400` `playground-router-ambiguous`). Nunca llama a `fetchCatalog`: el
+dry-run no toca providers ni `routing.json`, y el prompt se valida antes de
+puntuar (vacío → `playground-empty-prompt`, contenido inseguro →
+`playground-prompt-unsafe`).
 
 Export/import de perfiles de enrutado (issue #642): `GET /routers/export`
 devuelve un documento portable `{ format: "copilot-model-router-profile",

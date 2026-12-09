@@ -4,6 +4,7 @@
 // Returns true when the request was handled.
 
 import {
+    ClientError,
     applyProviderKillSwitch,
     checkRouterDrift,
     isSafeRouterName,
@@ -11,6 +12,7 @@ import {
     loadRouters,
     routersRevision,
     routersUndoDepth,
+    simulateRouteDecision,
 } from "../../routing.mjs";
 // Issue #710: same module instance profiles.mjs uses, so the catalog loader
 // state (setDefaultCatalogLoader) is shared.
@@ -144,6 +146,60 @@ export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, r
                 const saveCatalog = await detectedCatalog();
                 const current = await loadRouting(saveCatalog);
                 sendJson(res, 200, buildApplyPreview(router, providers, current, saveCatalog));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
+            return true;
+        }
+
+        if (url.pathname === "/routers/playground") {
+            // Issue #896: playground dry-run — simulates which route/model a
+            // router would pick for a prompt. Reuses the real decider's answer
+            // parsing (parseRouteDecision via simulateRouteDecision) but never
+            // calls the LLM nor any provider: strictly state reads (loadRouting
+            // + loadRouters, in-memory catalog), nothing persisted, and the
+            // reply carries no-store like every dynamic GET (#107).
+            try {
+                const prompt = url.searchParams.get("prompt") ?? "";
+                const wanted = (url.searchParams.get("router") ?? "").trim();
+                // Router resolution mirrors workflow.mjs routerDecide: the
+                // active snapshot in routing.json first, then the saved
+                // definitions; several saved routers without a name is a
+                // curated 400, and a named router that does not exist is a
+                // 404 that never echoes unsafe input (#690, like apply-preview).
+                const routingDoc = await loadRouting();
+                const active = routingDoc && routingDoc.activeRouter ? routingDoc.activeRouter : null;
+                let router = active && (!wanted || active.name === wanted) ? active : null;
+                if (!router) {
+                    const all = await loadRouters();
+                    router = wanted
+                        ? all.find((r) => r.name === wanted) ?? null
+                        : all.length === 1
+                            ? all[0]
+                            : null;
+                    if (!router && !wanted && all.length > 1) {
+                        throw new ClientError(
+                            "Hay varios routers guardados; indica cuál simular con ?router=<nombre>.",
+                            "playground-router-ambiguous"
+                        );
+                    }
+                    if (!router && wanted) {
+                        sendJson(res, 404, {
+                            error: isSafeRouterName(wanted)
+                                ? `The router «${wanted}» does not exist.`
+                                : "Router not found.",
+                            code: "router-not-found",
+                        });
+                        return true;
+                    }
+                    if (!router) {
+                        throw new ClientError(
+                            "No hay ningún router activo ni guardado que simulator.",
+                            "playground-no-routers"
+                        );
+                    }
+                }
+                sendJson(res, 200, simulateRouteDecision(router, prompt));
             } catch (error) {
                 sendCuratedError(res, error, reportUnexpected);
             }

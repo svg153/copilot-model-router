@@ -14,6 +14,7 @@
 //   routing/policy.mjs      — policy prose generation
 //   routing/merge.mjs       — config merge logic and wire projection
 //   routing/routers.mjs     — router validation, application, decision
+//   routing/playground.mjs   — playground dry-run decision simulation (#896)
 //
 // normalizeRouterDoc stays here because client-error-contract.test.mjs pins its
 // location in this file (static scan for ClientError-only throws).
@@ -32,6 +33,7 @@ export { DEFAULT_ROUTING, setDefaultCatalogLoader, detectedCatalog, defaultRouti
 export { policyProse } from "./routing/policy.mjs";
 export { mergeRouting, toSubagentSettings } from "./routing/merge.mjs";
 export { ROUTER_NAME_RE, ROUTER_NAME_RESERVED_RE, isSafeRouterName, parseRouting, applyRouterPatch, routerDecidePrompt, parseRouteDecision } from "./routing/routers.mjs";
+export { simulateRouteDecision } from "./routing/playground.mjs";
 export { parseFallbackOrder, isFailoverableError, runWithFailover, createFailoverRunner } from "./routing/failover.mjs";
 export { findRouterDrift } from "./routing/drift.mjs";
 
