@@ -3,6 +3,7 @@
 
 import { BUILTIN_SUBAGENT_TYPES, EXPENSIVE_TIERS } from "./constants.mjs";
 import { expensiveModelIds } from "./catalog.mjs";
+import { sanitizePromptText } from "./prompt-safety.mjs";
 
 /**
  * The `<model-routing-policy>` lines for an applied router (issue #68): its
@@ -17,16 +18,21 @@ function activeRouterLines(active) {
     if (!active || typeof active !== "object" || !Array.isArray(active.routes) || !active.routes.length) return [];
     const switching = active.switching === "auto" ? "auto" : "manual";
     const lines = [
-        `Active router: "${active.displayName || active.name}" (switching: ${switching}).`,
+        // Issue #856: free-text fields (displayName/name/when/fallbackOrder) are
+        // sanitized before interpolation so a config value cannot break out of
+        // the <model-routing-policy> section.
+        `Active router: "${sanitizePromptText(active.displayName || active.name)}" (switching: ${switching}).`,
         "Routes of the active router — pick the route whose `when` criterion matches the task; if none matches, keep the role defaults above:",
         ...active.routes.map((route) => {
             const models = Array.isArray(route.models) ? route.models.join(", ") : "(none)";
-            const bits = [`- ${route.name}: models ${models}`];
+            const bits = [`- ${sanitizePromptText(route.name)}: models ${models}`];
             if (route.effort) bits.push(`(effort: ${route.effort})`);
             if (route.enforcement === "required") bits.push("(required)");
             return bits.join(" ");
         }),
-        ...active.routes.filter((route) => route.when).map((route) => `  - ${route.name} when: ${route.when}`),
+        ...active.routes
+            .filter((route) => route.when)
+            .map((route) => `  - ${sanitizePromptText(route.name)} when: ${sanitizePromptText(route.when)}`),
     ];
     if (switching === "auto") {
         lines.push(
@@ -41,7 +47,7 @@ function activeRouterLines(active) {
     // the failover must never be a silent switch.
     if (Array.isArray(active.fallbackOrder) && active.fallbackOrder.length) {
         lines.push(
-            `Failover order: if the pinned provider of a route answers 5xx or times out, retry exactly once with ${active.fallbackOrder.join(", ")}; the response must report which model actually served (no silent switch).`
+            `Failover order: if the pinned provider of a route answers 5xx or times out, retry exactly once with ${sanitizePromptText(active.fallbackOrder.join(", "))}; the response must report which model actually served (no silent switch).`
         );
     }
     return lines;
