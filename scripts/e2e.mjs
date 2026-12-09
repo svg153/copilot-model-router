@@ -78,6 +78,13 @@
 //      API — only the newest 3 buckets survive in GET /routers/metrics — an
 //      evicted router reappears on re-import, and the eviction is LRU (a
 //      touched bucket refreshes its recency and the stalest one is evicted).
+//   28-30. SSE streaming + catalog flows over real HTTP (issue #839): the
+//      full SSE lifecycle (connect, retry/connected frames, heartbeats, a
+//      routing broadcast triggered by a real save, clean disconnect with slot
+//      and timer cleanup), the GET /catalog wire shape with no-store, and the
+//      single-flight coalescing of /catalog?refresh=1 (N concurrent requests
+//      -> one upstream download, same snapshot for all, fresh reads keyed
+//      apart).
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -98,6 +105,8 @@
 //   scripts/e2e/bulk-lifecycle.mjs  flow 25 (bulk lifecycle + caps + 429, #802)
 //   scripts/e2e/metrics-history.mjs flow 26 (metrics endpoint + history rotation, #803)
 //   scripts/e2e/metrics-lru.mjs     flow 27 (metrics LRU cap over HTTP, #822)
+//   scripts/e2e/streaming.mjs       flows 28-30 (SSE lifecycle + catalog
+//                                   shape + refresh coalescing, #839)
 //   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //
@@ -260,6 +269,12 @@ const { run: runMetricsLru } = await import(e2eUrl("metrics-lru.mjs"));
 // ROUTER_RATE_LIMIT_PER_MIN env (restored in a finally), but never swaps the
 // catalog loader, so it slots in before injection takes the loader.
 const { run: runRateLimit } = await import(e2eUrl("rate-limit.mjs"));
+// Issue #839: SSE streaming + catalog domain (flows 28–30), runs after
+// rate-limit and before injection — like metrics-lru it boots throwaway second
+// servers (one with a short SSE heartbeat, one with a coalescing counting
+// fetchCatalog) but never flips env or swaps the catalog loader, and it leaves
+// the routers store as it found it (its routing save is undone).
+const { run: runStreaming } = await import(e2eUrl("streaming.mjs"));
 // Issue #725: catalog-injection domain (flows 19–21), runs last — like gaps'
 // flow 13 it swaps the process-wide catalog loader, so it must hold the loader
 // exclusively and nothing may run while it does.
@@ -282,6 +297,7 @@ await runBulkLifecycle(ctx);
 await runMetricsHistory(ctx);
 await runMetricsLru(ctx);
 await runRateLimit(ctx);
+await runStreaming(ctx);
 await runInjection(ctx);
 
 // ---- teardown ---------------------------------------------------------------
@@ -301,7 +317,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 27;
+const total = 30;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);
