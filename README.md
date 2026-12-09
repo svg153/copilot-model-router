@@ -10,42 +10,48 @@ Read this in other languages: [ES](README.md) | [EN](README.en.md)
 
 | Pieza | Qué hace |
 | --- | --- |
-| **Model Router** canvas | Configure the model and reasoning effort for Orchestrate, Plan, Execute, and Verify, and pin a model and enforcement policy for each subagent. |
+| **Model Router** canvas | Configura el modelo y el esfuerzo de razonamiento de Orchestrate, Plan, Execute y Verify, y fija un modelo y una política de exigencia para cada subagente. |
 | Catálogo de modelos | Se lee en vivo de la sesión, así que refleja tu plan y tus proveedores reales. |
 | Pestaña **Comparativa** | Ranking de benchmarks públicos, gráfico calidad/precio, una recomendación por tipo de subagente, **filtros por fabricante y por modelo** y **coste estimado por modelo y router** (tokens × precio del catálogo; «n/a» si el precio falta o está incompleto). |
 | Pestaña **3D** | Mapa tridimensional de los 70 modelos medidos (calidad, precio y velocidad) con marco de referencia, rejilla y etiquetas de eje. Arranca solo con los modelos que puedes elegir y tiene filtros propios por estimadas, sin precio y fabricante. Solo se carga al abrir la pestaña. |
-| Workflow `plan-then-execute` | Orchestrate decomposes the task and supplies targets; Plan creates a detailed plan; Execute works in parallel; Verify independently checks the results. |
+| Workflow `plan-then-execute` | Orchestrate descompone la tarea y entrega objetivos; Plan crea un plan detallado; Execute trabaja en paralelo; Verify comprueba los resultados de forma independiente. |
+| **Routers** guardados | Combina rutas con condiciones `when` al estilo de VS Code y fíjalas con «Aplicar router»; exporta e importa perfiles y deshace cambios desde el historial. |
+| Trail de failover | Muestra el último resultado de enrutado con failover: qué modelo sirvió la petición, si se usó la cadena de fallback y los intentos. |
+| Pestaña **Guía** | Guía de uso y fuentes de datos con un playground para la decisión de ruta del router en dry-run determinista. |
 | Ajustes de subagentes | Se aplican a la sesión viva vía `session.rpc.tools.updateSubagentSettings`. |
 | Bloque de política | Al iniciar sesión se inyecta `<model-routing-policy>` para que el agente enrute a propósito. |
 | Instantánea de datos | `model-router/data/models-enriched.json`: fabricante, precio, notas de benchmark y velocidad de 279 modelos, regenerada cada semana por un GitHub Action. |
 
 ## Enrutado por defecto de los workflows
 
-The four workflow roles use these model IDs by default. They remain configured even if
-the current live catalog does not list them; the workflow does not silently substitute a
-different model. A user can still override each model from the canvas or workflow args.
+Los cuatro roles del workflow usan estos IDs de modelo por defecto. Siguen configurados
+aunque el catálogo vivo actual no los liste; el workflow no sustituye silenciosamente por
+otro modelo. El usuario puede anular cada modelo desde el canvas o desde los argumentos
+del workflow.
 
-| Stage | Model | Reasoning effort |
+| Etapa | Modelo | Esfuerzo de razonamiento |
 | --- | --- | --- |
 | Orchestrate | `deepseek-v4-flash` | `high` |
 | Plan | `glm5.3-flash` | `max` |
 | Execute | `qwen3.8-flash` | `low` |
 | Verify | `mimo-v2.6-flash` | `medium` |
 
-Orchestrate produces a task decomposition and targets for Plan only. It must not implement
-changes. Plan receives the orchestration summary and targets, then produces a detailed,
-implementation-ready plan. When explicit targets are provided, they remain the Execute
-units and are also included in the planning targets.
-Orchestrated targets are required to be self-contained and pairwise non-overlapping;
-dependent or conflicting changes must be grouped into one target before Execute runs
-its units in parallel.
+Orchestrate produce una descomposición de la tarea y objetivos para Plan únicamente; no
+debe implementar cambios. Plan recibe el resumen de orquestación y los objetivos, y produce
+un plan detallado listo para implementar. Cuando se proporcionan objetivos explícitos,
+siguen siendo las unidades de Execute y también se incluyen en los objetivos de planificación.
+Los objetivos orquestados deben ser autónomos y no solaparse dos a dos; los cambios
+dependientes o en conflicto deben agruparse en un solo objetivo antes de que Execute ejecute
+sus unidades en paralelo.
 
-The six built-in subagents (`explore`, `task`, `general-purpose`, `code-review`,
-`research`, `security-review`) retain their independently configured routing. Missing
-Orchestrate settings in older `routing.json` files are filled from the defaults without
-replacing existing Plan, Execute, Verify, or subagent settings.
+Los seis subagentes integrados (`explore`, `task`, `general-purpose`, `code-review`,
+`research`, `security-review`) conservan su enrutado configurado de forma independiente.
+Los ajustes de Orchestrate que falten en archivos `routing.json` antiguos se completan con
+los valores por defecto sin reemplazar los ajustes existentes de Plan, Execute, Verify ni
+los subagentes.
 
-Resetting routing writes the built-in defaults and replaces customized role settings.
+Restablecer el enrutado escribe los valores por defecto integrados y reemplaza los ajustes
+de roles personalizados.
 
 ### Columna *Enforcement*
 

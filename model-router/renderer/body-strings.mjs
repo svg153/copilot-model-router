@@ -112,7 +112,7 @@ export function catalogHtml() {
     </div>
     <div class="filters-row mb10">
       <label for="catalogSearch" class="filters-label"><span class="ie">Buscar</span><span class="ien">Search</span></label>
-      <input type="text" id="catalogSearch" placeholder="Buscar por nombre, ID o fabricante…" class="catalog-search-input">
+      <input type="text" id="catalogSearch" class="catalog-search-input">
     </div>
     <div id="catalogDiagnostics"></div>
     <div id="catalogMeta" class="note"></div>

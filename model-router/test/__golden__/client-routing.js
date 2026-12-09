@@ -46,8 +46,15 @@ function modelSelect(current, onChange) {
   ]);
 }
 
-function selectFrom(values, current, onChange) {
-  var select = el("select", { onchange: function (event) { onChange(event.target.value); } });
+// Issue #897: «label» opcional fija el aria-label del select. Los selects del
+// tab de enrutado no tienen <label> asociado en el DOM, así que cada uno se
+// autodescribe con un aria-label bilingüe que incluye el contexto de la fila
+// (rol o subagente).
+function selectFrom(values, current, onChange, label) {
+  var select = el("select", {
+    onchange: function (event) { onChange(event.target.value); },
+    attrs: label ? { "aria-label": label } : null
+  });
   var found = false;
   values.forEach(function (value) {
     var option = el("option", { value: value, textContent: value });
@@ -307,7 +314,7 @@ function renderRoles() {
       selectFrom(effortOptionsFor(entry.model), entry.effort, function (value) {
         state.roles[role] = Object.assign({}, state.roles[role], { effort: value });
         markDirty();
-      })
+      }, L("Esfuerzo del rol ", "Effort for role ") + role)
     ]);
     host.append(row);
 
@@ -327,7 +334,12 @@ function renderSubagents() {
   var host = clear("subagents");
   var agents = (state.subagents && state.subagents.agents) || {};
 
-  var head = el("div", { className: "meter", style: { gridTemplateColumns: "150px minmax(0, 2.2fr) 92px 118px" } }, [
+  // Issue #897: estos encabezados son spans sueltos de una rejilla CSS (no son
+  // <th> de una tabla, así que «scope» no aplica). Cada control de las filas ya
+  // se autodescribe con su aria-label bilingüe, así que los encabezados se
+  // marcan aria-hidden para que los lectores de pantalla no anuncien columnas
+  // huérfanas: la información ya viaja en el nombre accesible de cada control.
+  var head = el("div", { className: "meter", style: { gridTemplateColumns: "150px minmax(0, 2.2fr) 92px 118px" }, attrs: { "aria-hidden": "true" } }, [
     el("span", { className: "tiny muted", textContent: L("Subagente", "Subagent") }),
     el("span", { className: "tiny muted", textContent: L("Modelo fijado", "Pinned model") }),
     el("span", { className: "tiny muted", textContent: L("Esfuerzo", "Effort") }),
@@ -359,14 +371,14 @@ function renderSubagents() {
         agents[type] = Object.assign({}, entry, { effortLevel: value });
         state.subagents.agents = agents;
         markDirty();
-      }),
+      }, L("Esfuerzo del subagente ", "Effort for subagent ") + type),
       selectFrom(modelPolicies.concat(["inherit"]), entry.modelPolicy, function (value) {
         var next = Object.assign({}, entry);
         if (value === "inherit") delete next.modelPolicy; else next.modelPolicy = value;
         agents[type] = next;
         state.subagents.agents = agents;
         markDirty();
-      })
+      }, L("Exigencia del subagente ", "Requirement for subagent ") + type)
     ]);
     host.append(row);
 

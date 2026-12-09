@@ -767,6 +767,15 @@ document.getElementById("catalogSearch").addEventListener("input", function (eve
   }, CATALOG_SEARCH_DEBOUNCE_MS);
 });
 // Issue #769: end #769 block
+// Issue #897: el placeholder del buscador es un atributo estático, así que no
+// puede usar los spans .ie/.ien del resto de textos. Se fija aquí en el idioma
+// activo y se registra en langRefreshers para que el toggle ES/EN lo actualice.
+function refreshCatalogSearchPlaceholder() {
+  var input = document.getElementById("catalogSearch");
+  if (input) input.placeholder = L("Buscar por nombre, ID o fabricante…", "Search by name, ID, or vendor…");
+}
+langRefreshers.push(refreshCatalogSearchPlaceholder);
+refreshCatalogSearchPlaceholder();
 wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {
