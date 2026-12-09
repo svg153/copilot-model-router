@@ -18,8 +18,10 @@ Part of [`docs/architecture.md`](../architecture.md).
   DEFAULT_PROVIDER_LABELS, EXTERNAL_PROVIDER_* (70 líneas).
 - `routing/catalog.mjs` — `buildFallbackCatalog`, `normalizeCatalog`,
   `modelsFromCatalog`, `expensiveModelIds`, `fallbackProviderLabel`, FALLBACK_MODELS (130 líneas).
-- `routing/resolution.mjs` — `resolveModelId`, `normalizeRoutingModels`,
-  `findInvalidModelPins`, `assertValidModelPins`, `resolveOrNull` (130 líneas).
+- `routing/resolution.mjs` — `resolveModelId`, `normalizeRoutingModels`
+  (con caché in-process TTL por par de referencias `routing`+`models`, issue
+  #894; se desactiva con `COPILOT_ROUTING_NORMALIZE_CACHE=0`),
+  `findInvalidModelPins`, `assertValidModelPins`, `resolveOrNull`.
 - `routing/defaults.mjs` — `setDefaultCatalogLoader`, `defaultRoutingFor`,
   `detectedCatalog` (90 líneas).
 - `routing/policy.mjs` — `activeRouterLines`, `policyProse` (90 líneas).

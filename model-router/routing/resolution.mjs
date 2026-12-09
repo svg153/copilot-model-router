@@ -4,6 +4,65 @@
 import { EFFORT_LEVELS } from "./constants.mjs";
 import { ClientError } from "./errors.mjs";
 
+// Issue #894: in-process cache for normalizeRoutingModels (bench #888's
+// routing-resolution phase repeats the same normalization over the same
+// routing document and catalog array; 162-model catalog x every pin made a
+// full catalog scan the dominant routing cost). Entries are keyed by input
+// reference identity with a TTL, so a hit only happens when the *same*
+// routing object is normalized against the *same* catalog array; any other
+// input recomputes exactly as before. Disabled entirely via
+// COPILOT_ROUTING_NORMALIZE_CACHE=0|off|false, in which case the hot path
+// performs no cache work at all.
+const NORMALIZE_CACHE_TTL_MS_DEFAULT = 5000;
+const NORMALIZE_CACHE_MAX_ENTRIES = 32;
+
+let normalizeCacheTtlMs = NORMALIZE_CACHE_TTL_MS_DEFAULT;
+const normalizeCache = new Map();
+const normalizeCacheStats = { hits: 0, misses: 0, entries: 0 };
+
+/** Whether the normalization cache is active; env kill switch for #894. */
+export function isNormalizationCacheEnabled() {
+    const flag = process.env.COPILOT_ROUTING_NORMALIZE_CACHE;
+    return !(flag === "0" || flag === "off" || flag === "false");
+}
+
+/** Sets the cache TTL in ms (tests/diagnostics); 0 expires every entry immediately. */
+export function setNormalizationCacheTtl(ms) {
+    normalizeCacheTtlMs = Number.isFinite(ms) && ms >= 0 ? ms : NORMALIZE_CACHE_TTL_MS_DEFAULT;
+}
+
+/** Drops every cached normalization entry and resets the hit/miss counters. */
+export function clearNormalizationCache() {
+    normalizeCache.clear();
+    normalizeCacheStats.hits = 0;
+    normalizeCacheStats.misses = 0;
+    normalizeCacheStats.entries = 0;
+}
+
+/** Observability for the #894 cache: hits, misses and live entry count. */
+export function normalizationCacheStats() {
+    return { ...normalizeCacheStats, entries: normalizeCache.size, ttlMs: normalizeCacheTtlMs };
+}
+
+/**
+ * Deep copy of plain objects/arrays; anything non-plain (functions, class
+ * instances, primitives) passes through by reference. Used on both cache
+ * store and cache hit so no nested field — `providerLabels`, unknown entry
+ * fields, future shapes — can leak a shared reference between the cached
+ * entry, the input `routing` object and what callers receive. Copying is
+ * O(document size) and still far cheaper than the per-pin catalog scan a
+ * miss pays.
+ */
+function deepCopyPlainValue(value) {
+    if (Array.isArray(value)) return value.map(deepCopyPlainValue);
+    if (value && typeof value === "object") {
+        const out = {};
+        for (const [key, entry] of Object.entries(value)) out[key] = deepCopyPlainValue(entry);
+        return out;
+    }
+    return value;
+}
+
 /**
  * Resolves a persisted model id to the canonical id the catalog actually knows.
  *
@@ -69,6 +128,18 @@ export function normalizeRoutingModels(routing, models) {
         return /** @type {import("./types.mjs").RoutingConfig} */ (routing);
     }
 
+    // Issue #894 cache lookup: only the exact (routing, models) reference pair
+    // can hit, so a stale catalog can never be served — a refreshed catalog is
+    // a new array and misses by construction.
+    if (isNormalizationCacheEnabled()) {
+        const cached = normalizeCache.get(routing);
+        if (cached && cached.models === models && cached.expiresAt > Date.now()) {
+            normalizeCacheStats.hits += 1;
+            return /** @type {import("./types.mjs").RoutingConfig} */ (deepCopyPlainValue(cached.result));
+        }
+        normalizeCacheStats.misses += 1;
+    }
+
     const normalizeEntry = (entry) => {
         if (!entry || typeof entry !== "object") return entry;
         const out = { ...entry };
@@ -100,6 +171,18 @@ export function normalizeRoutingModels(routing, models) {
                 Object.entries(routing.subagents.agents).map(([type, entry]) => [type, normalizeEntry(entry)])
             ),
         };
+    }
+
+    // Issue #894: store the computed result for repeated (routing, models) pairs.
+    if (isNormalizationCacheEnabled()) {
+        if (normalizeCache.size >= NORMALIZE_CACHE_MAX_ENTRIES) {
+            // Insertion-order eviction: the oldest stored pair goes first.
+            normalizeCache.delete(normalizeCache.keys().next().value);
+        }
+        // Store a private deep copy: the returned `next` may be mutated by the
+        // caller (persist paths embed it), and a mutation must never corrupt
+        // the cached entry through any nested field.
+        normalizeCache.set(routing, { models, result: deepCopyPlainValue(next), expiresAt: Date.now() + normalizeCacheTtlMs });
     }
     return /** @type {import("./types.mjs").RoutingConfig} */ (next);
 }

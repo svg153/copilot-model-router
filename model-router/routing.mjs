@@ -51,6 +51,10 @@ export {
         runWithFailover,
         createFailoverRunner,
         findRouterDrift,
+    isNormalizationCacheEnabled,
+    setNormalizationCacheTtl,
+    clearNormalizationCache,
+    normalizationCacheStats,
 } from "./routing-core.mjs";
 
 export {
