@@ -47,11 +47,13 @@
 //   httpRoundTrip     — ASYMMETRIC relative band vs the committed baseline in
 //       scripts/startup-bench.baseline.json, per platform: degradation is strict
 //       at ±15% (default; tunable) and an improvement only breaches below
-//       anchor × (1 − band-floor), floor 0.6 by default — the calibration host
-//       and the CI runner differ by hardware (measured 0.53x), so symmetric
+//       anchor × (1 − band-floor), floor 0.6 by default — hosted-runner hardware
+//       variance is real even once the anchor matches the job runtime (issue
+//       #899: 9 gated linux runs spanned p95 5.4–9.5ms, 1.76x), so symmetric
 //       improvement bands produce false breaches. Baselines are strictly
-//       per-platform (win32 anchors are meaningless on Linux); an uncalibrated
-//       platform exits 2.
+//       per-platform AND per-runtime (win32 anchors are meaningless on Linux;
+//       the linux anchor is calibrated on the CI job runtime, node v22.x —
+//       #899): an uncalibrated platform exits 2.
 // On a breach the phase is re-measured (default 2 retries) and any attempt
 // landing inside the limit passes — best-of-N keeps runner variance from
 // flaking the gate. Modes:
@@ -109,11 +111,14 @@ const DEFAULT_RT_ITERS = 5;
 // http round-trip: fail when p95 moves >±15% vs the same-platform baseline anchor.
 const DEFAULT_REL_THRESHOLD = 0.15;
 // Asymmetric floor for the relative band: degradation stays strict at ±relThreshold,
-// but an IMPROVEMENT only breaches below anchor*(1-bandFloor). Evidence: the
-// calibration platform and the CI runner differ by host hardware — a GitHub-hosted
-// Linux runner measured p95 6.4ms (0.53x) against the WSL-calibrated 12.0ms anchor
-// (run 48249272254), which a symmetric ±15% band would flag as a false breach.
-// With floor 0.6 the improvement breach line sits at anchor*0.4 (4.8ms here), so
+// but an IMPROVEMENT only breaches below anchor*(1-bandFloor). Evidence: hosted
+// runners vary by hardware even against an anchor calibrated on the job runtime —
+// issue #899 collected 9 gated linux runs (ubuntu-latest, node v22.23.5) with
+// httpRoundTrip p95 spanning 5.385–9.474ms (1.76x), which a symmetric ±15% band
+// would flag as false breaches on both edges. History: the pre-#899 anchor was
+// calibrated on WSL node v23 (12.0ms) while the job runs node 22/linux; #899
+// recalibrated it to 10.5ms from the real runner data (baseline note + docs §16).
+// With floor 0.6 the improvement breach line sits at anchor*0.4 (4.2ms here), so
 // dramatic speedups are still caught and regressions stay strict at ±15%.
 // Tunable via --band-floor / STARTUP_BENCH_BAND_FLOOR.
 const DEFAULT_BAND_FLOOR = 0.6;

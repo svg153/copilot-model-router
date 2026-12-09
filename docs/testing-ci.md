@@ -1087,9 +1087,11 @@ each phase, and the two phases gate differently because their noise profiles dif
   `DEFAULT_REL_THRESHOLD = 0.15`); an *improvement* only breaches below
   `anchor × (1 − band-floor)` (`--band-floor` / `STARTUP_BENCH_BAND_FLOOR`,
   `DEFAULT_BAND_FLOOR = 0.6` → breach line at 40% of the anchor). Evidence for the
-  asymmetric floor: a GitHub-hosted Linux runner measured p95 6.4 ms (0.53×) against the
-  WSL-calibrated 12.0 ms anchor (run 48249272254) purely from faster host hardware — a
-  symmetric ±15% band flagged that as a false breach. The floor still catches dramatic
+  asymmetric floor (issue #899): 9 gated runs of the actual CI job (ubuntu-latest,
+  node v22.23.5) measured httpRoundTrip p95 between 5.385 ms and 9.474 ms — a 1.76×
+  hardware-variance span that a symmetric ±15% band would flag as false breaches on
+  both edges (history: the pre-#899 WSL-calibrated 12.0 ms anchor made the fast end
+  breach outright, run 48249272254 at 0.53×). The floor still catches dramatic
   speedups while keeping regressions strict.
 
 **Baselines are strictly per-platform**: the baseline file maps
@@ -1116,16 +1118,28 @@ Modes and flags:
 | `--resolve-budget` / `STARTUP_RESOLVE_BUDGET_MS` | Absolute p95 ceiling for routing-resolution in ms (default 10). |
 | `--retries` / `STARTUP_BENCH_RETRIES` | Extra measurement attempts before a breach fails (default 2; `0` disables retries). |
 
-Calibration (#880, per platform, 2026-12-09): the committed anchors were generated with
-`node scripts/startup-bench.mjs --update-baseline`:
+Calibration (per platform; linux recalibrated in #899, 2026-12-09):
 
-- **win32** (node `v26.10.0`): http round-trip p95 ≈ **21.1 ms** (5 iters).
-- **linux** (WSL, node `v23.10.0`): four calibrations measured p95 8.2–10.5 ms; the
-  committed anchor is deliberately **12.0 ms** — above the slow end of the measured
-  distribution. The GitHub-hosted runner still measures ~6.4 ms (0.53×) because of faster
-  host hardware, which the asymmetric band tolerates: degradation breaches above
-  13.8 ms (anchor × 1.15), improvement only below 4.8 ms (anchor × 0.4). The entry
-  carries a `note` field recording this.
+- **win32** (node `v26.10.0`, local dev gate): generated with
+  `node scripts/startup-bench.mjs --update-baseline`; http round-trip p95 ≈ **21.1 ms**
+  (5 iters). No CI job gates win32, so the local runtime is the reference.
+- **linux** (CI job runtime, ubuntu-latest, node `v22.23.5`): the anchor is **10.5 ms**,
+  derived from the real runner — 9 gated runs of the `startup-bench` job itself
+  (48249272254, 48250165862, 48251417818, 48256259066, 48256261564, 48256886101,
+  48257165876, 48257950463, 48259148432) measured httpRoundTrip p95 **5.385–9.474 ms**
+  (median 6.4 ms). The anchor sits at the geometric centre of the data-justified band
+  [max ÷ 1.15 = 8.24 ms, min ÷ 0.4 = 13.46 ms]: degradation breaches above **12.075 ms**
+  (27% above the observed max) and improvement only below **4.2 ms** (22% below the
+  observed min), so ≥20% margin on both edges against the measured distribution.
+  Strategy (issue #899): *per-platform/per-runtime baseline recalibrated with real
+  runner variance data* — it replaces the earlier WSL node `v23.10.0` anchor
+  (12.0 ms), which overestimated this runner by ~50–120% and would have masked a real
+  ~35% CI regression. The entry carries `node: v22.23.5` matching the job's pinned
+  node-version and a `note` field recording the run data; the alignment is
+  machine-checked by `startup-bench-policy.test.mjs` (the linux `node` field must keep
+  matching the workflow's pinned major). After an intentional request-path change, or
+  a CI node-version bump, regenerate on the gated runtime with
+  `node scripts/startup-bench.mjs --update-baseline`.
 
 The baseline file, the `--calibrate` JSON contract, the gated healthy run, an artificial
 breach in both gate modes (exit 1) and the missing-baseline usage error (exit 2) are
@@ -1159,10 +1173,12 @@ ruido son distintos:
   `DEFAULT_REL_THRESHOLD = 0.15`); una *mejora* solo hace breach por debajo de
   `ancla × (1 − band-floor)` (`--band-floor` / `STARTUP_BENCH_BAND_FLOOR`,
   `DEFAULT_BAND_FLOOR = 0.6` → línea de breach al 40% del ancla). Evidencia del piso
-  asimétrico: un runner de GitHub-hosted Linux midió p95 6.4 ms (0.53×) contra el ancla
-  12.0 ms calibrada en WSL (run 48249272254) solo por hardware más rápido — una banda
-  simétrica ±15% la habría marcado como breach falso. El piso sigue atrapando speedups
-  drásticos mientras el deterioro se mantiene estricto.
+  asimétrico (issue #899): 9 corridas gateadas del job real de CI (ubuntu-latest,
+  node v22.23.5) midieron p95 de httpRoundTrip entre 5.385 ms y 9.474 ms — un rango de
+  varianza de hardware de 1.76× que una banda simétrica ±15% habría marcado como breach
+  falso en ambos extremos (historial: el ancla pre-#899 calibrada en WSL, 12.0 ms, hizo
+  breachear el extremo rápido de plano, run 48249272254 a 0.53×). El piso sigue
+  atrapando speedups drásticos mientras el deterioro se mantiene estricto.
 
 **Los baselines son estrictamente por plataforma**: el fichero mapea
 `platforms[process.platform] → { node, generatedAt, phases.httpRoundTrip.p95Ms }` y el gate
@@ -1189,16 +1205,29 @@ Modos y flags:
 | `--resolve-budget` / `STARTUP_RESOLVE_BUDGET_MS` | Techo absoluto de p95 para routing-resolution en ms (default 10). |
 | `--retries` / `STARTUP_BENCH_RETRIES` | Intentos de medición extra antes de que un breach falle (default 2; `0` desactiva reintentos). |
 
-Calibración (#880, por plataforma, 2026-12-09): las anclas commiteadas se generaron con
-`node scripts/startup-bench.mjs --update-baseline`:
+Calibración (por plataforma; linux recalibrada en #899, 2026-12-09):
 
-- **win32** (node `v26.10.0`): http round-trip p95 ≈ **21.1 ms** (5 iters).
-- **linux** (WSL, node `v23.10.0`): cuatro calibraciones midieron p95 8.2–10.5 ms; el ancla
-  commiteada es deliberadamente **12.0 ms** — por encima del extremo lento de la
-  distribución medida. El runner de GitHub-hosted aun así mide ~6.4 ms (0.53×) por
-  hardware más rápido, que la banda asimétrica tolera: el deterioro hace breach por
-  encima de 13.8 ms (ancla × 1.15) y la mejora solo por debajo de 4.8 ms (ancla × 0.4).
-  La entrada lleva un campo `note` que lo registra.
+- **win32** (node `v26.10.0`, gate local de dev): generada con
+  `node scripts/startup-bench.mjs --update-baseline`; http round-trip p95 ≈ **21.1 ms**
+  (5 iters). Ningún job de CI gatea win32, así que el runtime local es la referencia.
+- **linux** (runtime del job de CI, ubuntu-latest, node `v22.23.5`): el ancla es
+  **10.5 ms**, derivada del runner real — 9 corridas gateadas del propio job
+  `startup-bench` (48249272254, 48250165862, 48251417818, 48256259066, 48256261564,
+  48256886101, 48257165876, 48257950463, 48259148432) midieron p95 de httpRoundTrip
+  **5.385–9.474 ms** (mediana 6.4 ms). El ancla se sitúa en el centro geométrico de la
+  banda justificada por datos [máx ÷ 1.15 = 8.24 ms, mín ÷ 0.4 = 13.46 ms]: el
+  deterioro hace breach por encima de **12.075 ms** (27% sobre el máximo observado) y la
+  mejora solo por debajo de **4.2 ms** (22% bajo el mínimo observado), con ≥20% de
+  margen en ambos extremos frente a la distribución medida. Estrategia (issue #899):
+  *baseline por plataforma/runtime recalibrado con datos de varianza del runner real* —
+  reemplaza a la ancla anterior de WSL node `v23.10.0` (12.0 ms), que sobreestimaba este
+  runner en ~50–120% y habría enmascarado una regresión real de ~35% en CI. La entrada
+  lleva `node: v22.23.5` haciendo match con el node-version fijado en el job y un campo
+  `note` que registra los datos de las corridas; esta alineación la comprueba
+  `startup-bench-policy.test.mjs` (el campo `node` de linux debe seguir haciendo match
+  con el major fijado en el workflow). Tras un cambio intencional en la ruta de petición,
+  o un bump del node-version de CI, regenerar en el runtime gateado con
+  `node scripts/startup-bench.mjs --update-baseline`.
 
 El fichero de baseline, el contrato JSON de `--calibrate`, la corrida healthy gateada, un
 breach artificial en ambos modos de gate (exit 1) y el error de uso por baseline ausente

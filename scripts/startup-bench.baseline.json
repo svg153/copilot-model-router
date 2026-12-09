@@ -13,12 +13,12 @@
       }
     },
     "linux": {
-      "node": "v23.10.0",
-      "generatedAt": "2026-12-09T06:59:16.721Z",
-      "note": "Calibrated on WSL (8.2-10.5ms p95 across four runs, node v23.10.0) with deliberate headroom. The GitHub-hosted Linux runner measures ~6.4ms (0.53x this anchor, run 48249272254) due to faster host hardware, so the gate uses an asymmetric band: +/-15% strict for degradation, improvement only breaches below anchor*0.4 (--band-floor 0.6 / STARTUP_BENCH_BAND_FLOOR).",
+      "node": "v22.23.5",
+      "generatedAt": "2026-12-09T08:20:00.000Z",
+      "note": "Recalibrated for the real CI job runtime (issue #899). The anchor is derived from 9 gated startup-bench runs of the actual job (ubuntu-latest, node v22.23.5: runs 48249272254, 48250165862, 48251417818, 48256259066, 48256261564, 48256886101, 48257165876, 48257950463, 48259148432) which measured httpRoundTrip p95 between 5.385ms and 9.474ms (median 6.4ms). The 10.5ms anchor sits at the geometric centre of the data-justified band [max/1.15 = 8.24ms, min/0.4 = 13.46ms]: degradation breaches above 12.075ms (27% above the observed max) and improvement only breaches below 4.2ms (22% below the observed min). It replaces the earlier WSL node v23.10.0 anchor (12.0ms), which overestimated this runner by ~50-120% and would have masked a real ~35% CI regression. The asymmetric band stays: hosted-runner hardware variance across those 9 runs spanned 1.76x (5.4-9.5ms). Regenerate on this runtime after an intentional request-path change: node scripts/startup-bench.mjs --update-baseline",
       "phases": {
         "httpRoundTrip": {
-          "p95Ms": 12.0,
+          "p95Ms": 10.5,
           "iters": 5
         }
       }
