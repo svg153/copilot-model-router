@@ -10,6 +10,10 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.193] - 2026-12-09
+
+- No pull requests recorded in the release notes.
+
 ## [1.0.192] - 2026-12-09
 
 - perf(bench): routing-resolution y HTTP round-trip latency budgets (issue #880) ([#888](https://github.com/svg153/copilot-model-router/pull/888))
@@ -29,10 +33,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - No pull requests recorded in the release notes.
 
 ## [1.0.189] - 2026-12-09
-
-- No pull requests recorded in the release notes.
-
-## [1.0.188] - 2026-12-08
 
 - No pull requests recorded in the release notes.
 
