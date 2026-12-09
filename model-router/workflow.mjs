@@ -65,9 +65,13 @@ export function sanitizePromptValue(value, limit) {
 // on 5xx/timeout; 4xx, ClientError and user aborts never retry) without that
 // hazard. The catalog/enrichment fetches are not model-pinned provider calls,
 // so failover does not apply to them.
-function createDelegation(ctx, routing) {
-    const active = routing.activeRouter;
-    const fallbackOrder = active && Array.isArray(active.fallbackOrder) ? active.fallbackOrder : [];
+function createDelegation(ctx, routing, fallbackOrderOverride) {
+    // Issue #875: an explicit override is the DECIDED router's own chain (the
+    // active snapshot only applies when it IS the decided router). Without an
+    // override the previous behavior is byte-identical: the active router's
+    // chain, closed when fallbackOrder is absent.
+    const source = fallbackOrderOverride !== undefined ? fallbackOrderOverride : routing.activeRouter?.fallbackOrder;
+    const fallbackOrder = Array.isArray(source) ? source : [];
     return {
         enabled: fallbackOrder.length > 0,
         /**
@@ -453,7 +457,14 @@ export const routerDecide = defineWorkflow({
         }
         const model = ctx.args.model || routing.roles.execute.model;
         // Issue #852: the decider is a delegation call too — same gated failover.
-        const delegation = createDelegation(ctx, routing);
+        // Issue #875: the chain must be the DECIDED router's own fallbackOrder —
+        // routing.activeRouter could be null (saved-router-only case) or a
+        // different router than the requested one (active A + requested B).
+        const delegation = createDelegation(
+            ctx,
+            routing,
+            Array.isArray(router.fallbackOrder) ? router.fallbackOrder : []
+        );
         ctx.phase("Decide");
         ctx.log(`router-decide on ${model} for router "${router.name}"`);
         const decided = await delegation.agent(routerDecidePrompt(router, task, "task"), { label: "decide", model });

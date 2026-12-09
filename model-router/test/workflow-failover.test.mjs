@@ -218,3 +218,103 @@ test("routerDecide delegation fails over and reports servedBy/fallbackUsed", asy
         await cleanRouting();
     }
 });
+
+// --- Issue #875: the decide delegation must use the DECIDED router's chain ----
+// Before the fix createDelegation always read routing.activeRouter.fallbackOrder,
+// so a saved-router-only decide call never failed over, and active A + requested
+// B applied A's chain to B's decide call.
+
+const ROUTERS_DIR = join(home, "extensions", "model-router", "routers");
+
+function savedRouterDoc(name, { fallbackOrder }) {
+    return {
+        version: 1,
+        name,
+        switching: "manual",
+        routes: [{ name: "execute", models: ["pin/primary"], effort: "low" }],
+        ...(fallbackOrder ? { fallbackOrder } : {}),
+    };
+}
+
+async function writeSavedRouter(doc) {
+    await mkdir(ROUTERS_DIR, { recursive: true });
+    await writeFile(join(ROUTERS_DIR, `${doc.name}.json`), JSON.stringify(doc, null, 2), "utf8");
+}
+
+async function cleanSavedRouters() {
+    await rm(ROUTERS_DIR, { recursive: true, force: true });
+}
+
+test("routerDecide fails over with the saved router's own fallbackOrder when no router is active (issue #875a)", async () => {
+    await writeRouting(routingFixture({ activeRouter: null }));
+    await writeSavedRouter(savedRouterDoc("saved-lane", { fallbackOrder: ["alt/first"] }));
+    try {
+        const stages = contextWith({ task: "T" }, (options) => {
+            if (options.label === "decide") {
+                if (options.model === "pin/primary") throw httpError(503);
+                return '{"route": "execute", "reason": "cheap task"}';
+            }
+            throw new Error(`unexpected stage ${options.label}`);
+        });
+        const result = await routerDecide.run(stages.ctx);
+        assert.equal(result.ok, true);
+        assert.equal(result.router, "saved-lane");
+        // The chain came from the saved router, not the (absent) active one.
+        assert.equal(result.servedBy, "alt/first");
+        assert.equal(result.fallbackUsed, true);
+        assert.deepEqual(stages.calls.map(({ model }) => model), ["pin/primary", "alt/first"]);
+    } finally {
+        await cleanRouting();
+        await cleanSavedRouters();
+    }
+});
+
+test("routerDecide fails over with the requested router's chain, not the active router's (issue #875b)", async () => {
+    const activeA = { ...ROUTER_DOC, name: "alpha", fallbackOrder: ["alt-a1"] };
+    await writeRouting(routingFixture({ activeRouter: activeA }));
+    await writeSavedRouter(savedRouterDoc("alpha", { fallbackOrder: ["alt-a1"] }));
+    await writeSavedRouter(savedRouterDoc("beta", { fallbackOrder: ["alt-b1", "alt-b2"] }));
+    try {
+        const stages = contextWith({ task: "T", router: "beta" }, (options) => {
+            if (options.label === "decide") {
+                if (options.model === "pin/primary") throw httpError(503);
+                // Any other model (including A's chain alt-a1) is an error: the
+                // fix must walk B's chain, so only alt-b1 may be tried.
+                if (options.model === "alt-b1") return '{"route": "execute", "reason": "cheap task"}';
+                throw httpError(500);
+            }
+            throw new Error(`unexpected stage ${options.label}`);
+        });
+        const result = await routerDecide.run(stages.ctx);
+        assert.equal(result.ok, true);
+        assert.equal(result.router, "beta");
+        assert.equal(result.servedBy, "alt-b1");
+        assert.equal(result.fallbackUsed, true);
+        assert.deepEqual(stages.calls.map(({ model }) => model), ["pin/primary", "alt-b1"]);
+    } finally {
+        await cleanRouting();
+        await cleanSavedRouters();
+    }
+});
+
+test("routerDecide keeps the gate closed when the decided router has no fallbackOrder even if the active one does (issue #875 hot path)", async () => {
+    await writeRouting(routingFixture({ activeRouter: ROUTER_DOC }));
+    await writeSavedRouter(savedRouterDoc("plain-lane", { fallbackOrder: null }));
+    try {
+        const stages = contextWith({ task: "T", router: "plain-lane" }, (options) => {
+            if (options.label === "decide") {
+                if (options.model === "pin/primary") throw httpError(503);
+                return '{"route": "execute"}';
+            }
+            throw new Error(`unexpected stage ${options.label}`);
+        });
+        // B's absent chain means no failover: the 5xx propagates after one call,
+        // never A's chain.
+        await assert.rejects(() => routerDecide.run(stages.ctx), (error) => error.status === 503);
+        assert.deepEqual(stages.calls.map(({ model }) => model), ["pin/primary"]);
+        assert.equal(stages.logs.some((line) => line.includes("fell back")), false);
+    } finally {
+        await cleanRouting();
+        await cleanSavedRouters();
+    }
+});
