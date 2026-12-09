@@ -56,6 +56,81 @@ server) garantiza que no exista ciclo de importación.
 
 ---
 
+## Full pipeline / Pipeline completo
+
+End-to-end view (issue #841): panel renderer over HTTP, request routing,
+persistence (history, undo, locks), providers, the enrichment + single-flight
+path, and the SSE push path. Every node maps to a real module under
+`model-router/`.
+
+Vista de extremo a extremo (issue #841): panel renderer sobre HTTP,
+enrutamiento de peticiones, persistencia (historial, undo, locks), proveedores,
+la ruta de enriquecimiento + single-flight y la ruta de empuje SSE. Cada nodo
+corresponde a un módulo real bajo `model-router/`.
+
+```mermaid
+graph TD
+    subgraph PANEL["Renderer (renderer/index.mjs)"]
+        UI["Panel UI + client-sse.mjs"]
+    end
+    subgraph SERVER["HTTP server, 127.0.0.1 only"]
+        SRV["server.mjs<br/>token, rate limits, listen"]
+        RT["server/routes.mjs<br/>GET/POST dispatcher"]
+        HTTP["server/http.mjs<br/>primitives + sanitization"]
+        SSE["server/sse.mjs<br/>broadcast + /events"]
+        SPERS["server/persistence.mjs<br/>post-persist degradation"]
+    end
+    subgraph PERSIST["Persistence (persistence/)"]
+        HIST["history.mjs"]
+        UNDO["undo-stack.mjs"]
+        LOCKS["routers-lock.mjs / routing-lock.mjs"]
+        ATOMIC["atomic-write.mjs"]
+    end
+    RP["routing.mjs / routing-persistence.mjs<br/>routing config resolution"]
+    EXT["extension.mjs<br/>startServer(deps)"]
+    SF["single-flight.mjs<br/>coalescer"]
+    ENR["enrichment.mjs<br/>parsers + scoring"]
+    PROV["Providers<br/>catalog + benchmarks"]
+
+    UI -->|HTTP JSON| SRV
+    UI -.->|SSE /events| SSE
+    SRV --> RT
+    RT --> HTTP
+    RT --> SSE
+    RT --> SPERS
+    RT -->|history endpoints| HIST
+    SPERS --> RP
+    RP --> HIST
+    RP --> UNDO
+    RP --> LOCKS
+    RP --> ATOMIC
+    EXT --> SRV
+    EXT -->|catalog + benchmark fetch| SF
+    ENR --> SF
+    SF -->|one in-flight request| PROV
+    ENR -->|atomic cache write| ATOMIC
+    SSE -.->|routing changes broadcast| UI
+```
+
+Solid arrows are imports/request flow; dotted arrows are the SSE push channel
+(`server/sse.mjs` ↔ `renderer/client-sse.mjs`). The single-flight coalescer
+(`single-flight.mjs`, extracted to core in #836) deduplicates concurrent
+catalog/benchmark fetches: `extension.mjs` wraps its provider calls and
+`enrichment.mjs` wraps its refreshes, so bursts collapse into one upstream
+request. Persistence mutations serialise through the routers/routing locks and
+are journalled via `history.mjs` and `undo-stack.mjs` with atomic writes.
+
+Las flechas sólidas son imports/flujo de petición; las punteadas son el canal
+de empuje SSE (`server/sse.mjs` ↔ `renderer/client-sse.mjs`). El coalescer
+single-flight (`single-flight.mjs`, extraído a core en #836) deduplica
+obtenciones concurrentes de catálogo/benchmarks: `extension.mjs` envuelve sus
+llamadas al proveedor y `enrichment.mjs` envuelve sus refreshes, de modo que las
+rachas colapsan en una única petición aguas arriba. Las mutaciones de
+persistencia se serializan mediante los locks de routers/routing y se
+registran en `history.mjs` y `undo-stack.mjs` con escrituras atómicas.
+
+---
+
 ## Documents / Documentos
 
 | Document | Content |

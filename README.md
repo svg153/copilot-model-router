@@ -1045,7 +1045,7 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 
 | Documento | Contenido |
 | --- | --- |
-| `docs/architecture.md` | Índice de la arquitectura tras la división modular de la ronda 14 (issue #306); los ficheros temáticos viven en `docs/architecture/` (issue #498): `routing.md`, `server.md`, `renderer.md`, `data-pipeline.md`. |
+| `docs/architecture.md` | Índice de la arquitectura tras la división modular de la ronda 14 (issue #306) con diagrama mermaid del pipeline completo (issue #841); los ficheros temáticos viven en `docs/architecture/` (issue #498): `routing.md`, `server.md`, `renderer.md`, `data-pipeline.md`. |
 | `docs/branch-protection.md` | Cómo se aplican y verifican las reglas de protección de `main`. |
 | `docs/golden-files.md` | Los pines dorados del renderer: qué son, el gate de CI y el flujo de regeneración controlada (issue #261). |
 | `docs/token-threat-model.md` | Modelo de amenaza del token loopback por instancia, incluido el plano de datos de terceros (issues #219/#338). |

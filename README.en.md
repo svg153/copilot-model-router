@@ -614,7 +614,7 @@ The README is a quickstart overview. The detail lives in modular documents under
 
 | Document | Contents |
 | --- | --- |
-| `docs/architecture.md` | Index of the architecture after the round-14 module split (issue #306); the thematic files live in `docs/architecture/` (issue #498): `routing.md`, `server.md`, `renderer.md`, `data-pipeline.md`. |
+| `docs/architecture.md` | Index of the architecture after the round-14 module split (issue #306) with the full-pipeline mermaid diagram (issue #841); the thematic files live in `docs/architecture/` (issue #498): `routing.md`, `server.md`, `renderer.md`, `data-pipeline.md`. |
 | `docs/branch-protection.md` | How the `main` branch protection rules are applied and verified. |
 | `docs/golden-files.md` | The renderer golden pins: what they are, the CI gate and the guarded regeneration flow (issue #261). |
 | `docs/token-threat-model.md` | Threat model of the per-instance loopback token, including the third-party data plane (issues #219/#338). |
