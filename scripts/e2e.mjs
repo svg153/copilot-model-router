@@ -106,6 +106,7 @@
 //   scripts/e2e/gaps.mjs        flows 12-15 (coverage gaps found by the #516 audit)
 //   scripts/e2e/coverage.mjs    flows 16-18 (critical-route coverage, #559)
 //   scripts/e2e/router-profiles.mjs flow 22 (single-router export/import, #736)
+//   scripts/e2e/import-export.mjs   flow 32 (export/import + prompt-safety, #879)
 //   scripts/e2e/bulk-profiles.mjs   flow 23 (bulk export/import, #750)
 //   scripts/e2e/bulk-lifecycle.mjs  flow 25 (bulk lifecycle + caps + 429, #802)
 //   scripts/e2e/metrics-history.mjs flow 26 (metrics endpoint + history rotation, #803)
@@ -254,6 +255,10 @@ const { run: runCoverage } = await import(e2eUrl("coverage.mjs"));
 // and before injection — like injection's flows it must not run while the
 // catalog loader is swapped, so it slots in before injection takes the loader.
 const { run: runRouterProfiles } = await import(e2eUrl("router-profiles.mjs"));
+// Issue #879: export/import with prompt-safety validation (flow 32), runs right
+// after router-profiles — like the other profile flows it must not run while
+// the catalog loader is swapped (injection's flows do that later).
+const { run: runImportExport } = await import(e2eUrl("import-export.mjs"));
 // Issue #750: bulk export/import domain (flow 23), runs after router-profiles
 // and before injection — like injection's flows it must not run while the
 // catalog loader is swapped, so it slots in before injection takes the loader.
@@ -315,6 +320,7 @@ await run("subagent", runSubagent);
 await run("gaps", runGaps);
 await run("coverage", runCoverage);
 await run("router-profiles", runRouterProfiles);
+await run("import-export", runImportExport);
 await run("bulk-profiles", runBulkProfiles);
 await run("bulk-lifecycle", runBulkLifecycle);
 await run("metrics-history", runMetricsHistory);
@@ -341,7 +347,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 31;
+const total = 32;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);

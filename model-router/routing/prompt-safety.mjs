@@ -26,3 +26,28 @@ export function sanitizePromptText(value) {
         .replace(/>/g, "&gt;")
         .trim();
 }
+
+// Issue #879: the import-time counterpart of sanitizePromptText. Sanitizing at
+// interpolation time (#856/#865) already neutralizes a malicious value on the
+// wire, but an imported profile should not silently persist text that can only
+// survive because of that runtime escape — the trust boundary is the import.
+// A free-text value is prompt-unsafe when it carries raw control characters
+// (the same class sanitizePromptText collapses: newlines, tabs, …) or a literal
+// `<model-routing-policy>` / `</model-routing-policy>` section delimiter, which
+// is the exact token that would forge or close a policy section.
+const PROMPT_SECTION_DELIMITER_RE = /<\/?\s*model-routing-policy\s*>/i;
+
+/**
+ * Whether a free-text config value (displayName, description, route `when` or
+ * `guidance`) carries content that must never be persisted from an imported
+ * profile: raw control characters or a forged policy section delimiter.
+ * Reuses the same control-character class as sanitizePromptText.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function hasPromptUnsafeContent(value) {
+    if (typeof value !== "string") return false;
+    // eslint-disable-next-line no-control-regex -- issue #879: detecting control characters is the whole point of this guard.
+    return /[\u0000-\u001f\u007f]/.test(value) || PROMPT_SECTION_DELIMITER_RE.test(value);
+}

@@ -33,6 +33,7 @@ import {
 } from "../routing.mjs";
 import { detectedCatalog } from "../routing/defaults.mjs";
 import { modelsFromCatalog } from "../routing/catalog.mjs";
+import { hasPromptUnsafeContent } from "../routing/prompt-safety.mjs";
 import { dropLevel, snapshotRouters } from "../persistence/undo-commands.mjs";
 import { readLevels } from "../persistence/undo-stack.mjs";
 import { readRouterFiles } from "../persistence/router-files.mjs";
@@ -195,6 +196,9 @@ export async function importRoutingProfile(profile, { baseRevision } = {}) {
 
     // --- Router document validation ---
     const routerDocs = profile.routers.map((doc) => normalizeRouterDoc(doc, models));
+    // Issue #879: prompt-safety gate for every router, before any write —
+    // a rejected import never partially applies (all-or-nothing).
+    routerDocs.forEach((doc) => assertNoPromptUnsafe(doc, `El router «${doc.name}»`));
 
     // --- Apply under lock with optimistic concurrency (issue #687) ---
     // The snapshot, the routing write, the router writes, and the rollback on
@@ -351,6 +355,38 @@ export async function exportRouterProfile(rawName) {
  *
  * @param {any} doc - the router document from a profile
  */
+/**
+ * Issue #879: prompt-safety gate at import time. The XPIA hardening of #856/
+ * #865 neutralizes free-text when the prompt is interpolated, but an imported
+ * profile should not silently persist text that can only survive thanks to
+ * that runtime escape — the import is the trust boundary. Free-text fields
+ * (displayName, description, route when/guidance) carrying control characters
+ * or a forged <model-routing-policy> section delimiter are rejected with a
+ * curated ClientError that never echoes the payload (issue #705 pattern).
+ *
+ * @param {any} doc - a normalized router document (or activeRouter object)
+ * @param {string} label - static, already-validated label for the message
+ */
+function assertNoPromptUnsafe(doc, label) {
+    const fields = [["displayName", doc.displayName], ["description", doc.description]];
+    if (Array.isArray(doc.routes)) {
+        doc.routes.forEach((route, index) => {
+            if (route && typeof route === "object" && !Array.isArray(route)) {
+                fields.push([`routes[${index}].when`, route.when]);
+                fields.push([`routes[${index}].guidance`, route.guidance]);
+            }
+        });
+    }
+    for (const [field, value] of fields) {
+        if (hasPromptUnsafeContent(value)) {
+            throw new ClientError(
+                `${label}: el campo "${field}" incluye texto libre inseguro para prompts (saltos de línea, caracteres de control o delimitadores de sección de política); corrígelo antes de importar.`,
+                "profile-prompt-unsafe"
+            );
+        }
+    }
+}
+
 function validateRouterProfileRouter(doc) {
     if (Object.keys(doc).some((key) => !ROUTER_DOC_KEYS.includes(key))) {
         throw new ClientError("El router del perfil incluye campos desconocidos.", "router-profile-unknown-fields");
@@ -409,6 +445,8 @@ export async function importRouterProfile(profile, { baseRevision } = {}) {
     const catalog = await detectedCatalog();
     const models = modelsFromCatalog(catalog);
     const routerDoc = normalizeRouterDoc(profile.router, models);
+    // Issue #879: reject injectable free-text before the write (all-or-nothing).
+    assertNoPromptUnsafe(routerDoc, `El router «${routerDoc.name}»`);
     // saveRouter re-validates under the routers lock and honors baseRevision
     // with the 412 conflict, so the import is revertible in one undo step.
     return saveRouter(routerDoc, { baseRevision });
@@ -530,6 +568,9 @@ export async function importBulkRouterProfiles(profile, { baseRevision, maxItems
         try {
             validateRouterProfileRouter(doc);
             const routerDoc = normalizeRouterDoc(doc, models);
+            // Issue #879: prompt-safety per item; a ClientError here rides the
+            // curated per-item error list and cancels the whole import.
+            assertNoPromptUnsafe(routerDoc, `El router «${routerDoc.name}»`);
             validated.push({ name: routerDoc.name, routerDoc });
             items.push({ index, name: safeName, ok: true });
         } catch (err) {
