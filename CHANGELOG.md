@@ -10,6 +10,22 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.193] - 2026-12-09
+
+- chore: deuda cosmética r34 (JSDoc + indentación) ([#901](https://github.com/svg153/copilot-model-router/pull/901))
+- fix: gate assertNoPromptUnsafe cubre profile.routing.activeRouter (#892) ([#902](https://github.com/svg153/copilot-model-router/pull/902))
+- chore(release): resync lockfile and CHANGELOG for v1.0.192 ([#903](https://github.com/svg153/copilot-model-router/pull/903))
+- feat: wiring failoverTrail servidor→UI (#889) ([#904](https://github.com/svg153/copilot-model-router/pull/904))
+- feat: playground de decision de router (dry-run) ([#905](https://github.com/svg153/copilot-model-router/pull/905))
+- fix(renderer): a11y labels on selects, bilingual search placeholder, README ES residuals ([#906](https://github.com/svg153/copilot-model-router/pull/906))
+- perf(bench): align linux startup-bench baseline with the real CI job runtime ([#907](https://github.com/svg153/copilot-model-router/pull/907))
+- feat(persistence): durable routing decision history with cap (#898) ([#908](https://github.com/svg153/copilot-model-router/pull/908))
+- test(e2e): round-34 features over real HTTP — drift, failover decide, journey (issue #900) ([#909](https://github.com/svg153/copilot-model-router/pull/909))
+- feat(renderer): responsive media query for Routers/Comparativa tabs (#893) ([#910](https://github.com/svg153/copilot-model-router/pull/910))
+- perf(routing): caché de normalización del catálogo con TTL (#894) ([#911](https://github.com/svg153/copilot-model-router/pull/911))
+- feat(routers): panel de salud de routers — drift + último failover + pins + métricas (#890) ([#912](https://github.com/svg153/copilot-model-router/pull/912))
+- feat(server): export JSON del failover trail/histórico para análisis offline (#891) ([#913](https://github.com/svg153/copilot-model-router/pull/913))
+
 ## [1.0.192] - 2026-12-09
 
 - perf(bench): routing-resolution y HTTP round-trip latency budgets (issue #880) ([#888](https://github.com/svg153/copilot-model-router/pull/888))
@@ -29,10 +45,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - No pull requests recorded in the release notes.
 
 ## [1.0.189] - 2026-12-09
-
-- No pull requests recorded in the release notes.
-
-## [1.0.188] - 2026-12-08
 
 - No pull requests recorded in the release notes.
 
