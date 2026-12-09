@@ -11,6 +11,10 @@ var routersRevision = BOOT.routersRevision || "absent";
 var routersUndos = Number(BOOT.routersUndos) || 0;
 function cloneConfig(value) { return JSON.parse(JSON.stringify(value)); }
 var ROUTER_TOKEN = BOOT.routerToken || "";
+// Failover trail of the last routing result surfaced on the canvas (issue
+// #877); null when the server has not reported one — the «Failover trail»
+// section then shows "n/a" rows instead of breaking the layout.
+var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object" ? BOOT.failoverTrail : null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
 var catalog = catalogGroups(catalogSnapshot);
