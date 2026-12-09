@@ -83,6 +83,9 @@ graph TD
     SRV --> HTTP["server/http.mjs — HTTP primitives + sanitization"]
     RT --> SSE
     RT --> HTTP
+    RT --> RDOM["server/routes/ — domain route modules (#842)"]
+    RDOM --> HTTP
+    RDOM --> SSE
     PERS --> SSE
     SSE --> HTTP
 ```
@@ -92,7 +95,10 @@ Module responsibilities:
 - **`routes.mjs` — HTTP handlers**: `createRequestHandler(ctx)` returns the
   `handle(req, res)` that applies the transport guards (`Host` → 403, POST token →
   403, idle timer → 408) and dispatches every endpoint; it delegates `GET /events`
-  to `sse.mjs`.
+  to `sse.mjs`. Since issue #842 it is a thin aggregator: the endpoint handlers
+  live in the domain modules under `server/routes/` (`guards`, `events`,
+  `routing`, `catalog`, `routers`, `routers-read`, `meta`, `reply`), composed
+  without behavior changes.
 - **`sse.mjs` — Server-Sent Events**: `broadcastRouting` pushes the `event: routing`
   frame to live clients; `connect` opens `/events` with a token gate (403), slot
   admission (503, max 4) and a ~20 s `: ping` heartbeat.
@@ -133,6 +139,9 @@ graph TD
     SRV --> HTTP["server/http.mjs — primitivas HTTP + saneo"]
     RT --> SSE
     RT --> HTTP
+    RT --> RDOM["server/routes/ — módulos de dominio de rutas (#842)"]
+    RDOM --> HTTP
+    RDOM --> SSE
     PERS --> SSE
     SSE --> HTTP
 ```
@@ -142,7 +151,10 @@ Responsabilidades de cada módulo:
 - **`routes.mjs` — manejadores HTTP**: `createRequestHandler(ctx)` devuelve el
   `handle(req, res)` que aplica las guardas de transporte (`Host` → 403, token de
   POST → 403, temporizador de inactividad → 408) y despacha cada endpoint; delega
-  `GET /events` en `sse.mjs`.
+  `GET /events` en `sse.mjs`. Desde la issue #842 es un agregado delgado: los
+  manejadores de endpoints viven en los módulos de dominio bajo `server/routes/`
+  (`guards`, `events`, `routing`, `catalog`, `routers`, `routers-read`, `meta`,
+  `reply`), compuestos sin cambios de comportamiento.
 - **`sse.mjs` — Server-Sent Events**: `broadcastRouting` empuja el frame
   `event: routing` a los clientes vivos; `connect` abre `/events` con guardián de
   token (403), admisión por plazas (503, máx. 4) y heartbeat `: ping` (~20 s).
@@ -170,7 +182,10 @@ same Mermaid diagram above applies. Module responsibilities:
 - **`routes.mjs` — HTTP handlers**: `createRequestHandler(ctx)` returns the
   `handle(req, res)` that applies the transport guards (`Host` → 403, POST token →
   403, idle timer → 408) and dispatches each endpoint; it delegates `GET /events`
-  to `sse.mjs`.
+  to `sse.mjs`. Since issue #842 it is a thin aggregator: the endpoint handlers
+  live in the domain modules under `server/routes/` (`guards`, `events`,
+  `routing`, `catalog`, `routers`, `routers-read`, `meta`, `reply`), composed
+  without behavior changes.
 - **`sse.mjs` — Server-Sent Events**: `broadcastRouting` pushes the `event: routing`
   frame to live clients; `connect` opens `/events` with a token gate (403), slot
   admission (503, max 4) and a ~20 s `: ping` heartbeat.

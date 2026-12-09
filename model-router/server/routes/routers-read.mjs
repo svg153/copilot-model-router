@@ -1,0 +1,139 @@
+// Issue #842: routers read routes (GET) extracted verbatim from routes.mjs —
+// the listing, the token-guarded metrics snapshot (#786), the portable
+// profile exports (#642/#736/#750) and the read-only apply preview (#772).
+// Returns true when the request was handled.
+
+import {
+    applyProviderKillSwitch,
+    isSafeRouterName,
+    loadRouting,
+    loadRouters,
+    routersRevision,
+    routersUndoDepth,
+} from "../../routing.mjs";
+// Issue #710: same module instance profiles.mjs uses, so the catalog loader
+// state (setDefaultCatalogLoader) is shared.
+import { detectedCatalog } from "../../routing/defaults.mjs";
+// Issue #772: pure dry-run of POST /routers/apply (no I/O, nothing persisted).
+import { buildApplyPreview } from "../apply-preview.mjs";
+import { exportRoutingProfile, exportRouterProfile, exportBulkRouterProfiles } from "../profiles.mjs";
+import {
+    sendJson,
+    tokenMatches,
+} from "../http.mjs";
+import { sendCuratedError } from "./reply.mjs";
+
+export function createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, reportUnexpected }) {
+    return async function routersReadRoutes(req, res, url) {
+        if (req.method !== "GET") return false;
+
+        if (url.pathname === "/routers/export") {
+            // Issue #642: portable profile export — routing config + router
+            // definitions, sanitized so no secret ever leaves the machine.
+            sendJson(res, 200, await exportRoutingProfile());
+            return true;
+        }
+
+        if (url.pathname === "/routers/export-router") {
+            // Issue #736: export a single router as a portable JSON profile —
+            // strict field whitelist, sanitized so no secret ever leaves the
+            // machine. Unknown or missing routers are curated 400s, never 500s.
+            const wanted = url.searchParams.get("name") ?? "";
+            try {
+                sendJson(res, 200, await exportRouterProfile(wanted));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
+            return true;
+        }
+
+        if (url.pathname === "/routers/export-bulk") {
+            // Issue #750: export the selected routers as one portable bulk JSON
+            // profile — same strict whitelist, sanitized so no secret ever leaves
+            // the machine. Unknown/missing routers and empty selections are
+            // curated 400s, never 500s.
+            const wanted = url.searchParams.getAll("name");
+            try {
+                sendJson(res, 200, await exportBulkRouterProfiles(wanted));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
+            return true;
+        }
+
+        if (url.pathname === "/routers") {
+            // `undos` is the depth of the snapshot stack: how many times /routers/undo
+            // can still walk the history back (issue #166).
+            sendJson(res, 200, {
+                routers: await loadRouters(),
+                revision: await routersRevision(),
+                undos: await routersUndoDepth(),
+            });
+            return true;
+        }
+
+        if (url.pathname === "/routers/metrics") {
+            // Issue #786: read-only snapshot of the append-only routing history
+            // and the in-memory per-router metrics. Unlike the other token-free
+            // GETs (/routing, /routers, …) this one is token-guarded per spec:
+            // a missing/invalid X-Router-Token is a 401 (the POST guard above
+            // only covers POSTs), and the snapshot leaves no cacheable trace
+            // (sendJson adds no-store like every dynamic reply).
+            if (!tokenMatches(req.headers["x-router-token"], entry.token)) {
+                sendJson(res, 401, { error: "missing or invalid X-Router-Token", code: "invalid-router-token" });
+                return true;
+            }
+            sendJson(res, 200, routingHistory.snapshot());
+            return true;
+        }
+
+        if (url.pathname === "/routers/apply-preview") {
+            // Issue #772: dry-run of POST /routers/apply. Same pure pipeline the
+            // apply path runs (applyRouterPatch + the validation/merge/
+            // normalization saveRouting would compose), but strictly read-only:
+            // no lock, no snapshot, no backup — routing.json is never touched.
+            try {
+                const all = await loadRouters();
+                const wanted = (url.searchParams.get("name") ?? "").trim();
+                const router = wanted ? all.find((r) => r.name === wanted) : all[0];
+                if (!router) {
+                    // Issue #690 + #688: never echo raw user input; the name is
+                    // only included when it passes isSafeRouterName (shape +
+                    // reserved list). Unlike the POST path's 400, the issue
+                    // specifies 404 for a named router that does not exist; an
+                    // empty registry stays a 400 like the POST path's.
+                    sendJson(
+                        res,
+                        wanted ? 404 : 400,
+                        wanted
+                            ? {
+                                error: isSafeRouterName(wanted)
+                                    ? `The router «${wanted}» does not exist.`
+                                    : "Router not found.",
+                                code: "router-not-found",
+                            }
+                            : { error: "There are no routers to apply.", code: "no-routers-to-apply" },
+                    );
+                    return true;
+                }
+                // GET is read-only, so the catalog is fetched WITHOUT refresh
+                // (POST apply forces a refresh before writing; a preview must
+                // not perturb extension state).
+                const catalog = applyProviderKillSwitch(await fetchCatalog({ refresh: false }));
+                // applyRouterPatch also accepts a bare provider array (legacy
+                // loader shape); the JSDoc union keeps tsc happy either way.
+                const providers = /** @type {any} */ (catalog?.providers ?? catalog);
+                // Fidelity with the POST path (#710): validation and healing use
+                // the same detectedCatalog() snapshot saveRouting receives.
+                const saveCatalog = await detectedCatalog();
+                const current = await loadRouting(saveCatalog);
+                sendJson(res, 200, buildApplyPreview(router, providers, current, saveCatalog));
+            } catch (error) {
+                sendCuratedError(res, error, reportUnexpected);
+            }
+            return true;
+        }
+
+        return false;
+    };
+}
