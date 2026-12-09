@@ -139,20 +139,27 @@ async function acquire(lockFile, { timeoutMs, pollMs, staleMs, busyMessage, fall
             }
             // Somebody holds the lock — or the path is occupied by something that
             // is not a regular file (a directory never releases), which no writer
-            // will ever unlink: with the fallback allowed, degrade instead of
-            // waiting on a lock that cannot exist here.
+            // will ever unlink: waiting on it is pointless (issue #837). With the
+            // fallback allowed, degrade; in the legacy default path, fail fast
+            // with the curated busy error instead of polling until the deadline.
             let entry;
             try {
                 entry = await stat(lockFile);
             } catch {
                 continue; /* vanished meanwhile: retry the exclusive create */
             }
-            if (!entry.isFile() && fallbackToInProcess) {
-                if (!warnedLockFiles.has(lockFile)) {
-                    warnedLockFiles.add(lockFile);
-                    console.warn(`[model-router] lock file ${lockFile} unavailable (occupied by a non-file); continuing with the in-process mutex only.`);
+            if (!entry.isFile()) {
+                if (fallbackToInProcess) {
+                    if (!warnedLockFiles.has(lockFile)) {
+                        warnedLockFiles.add(lockFile);
+                        console.warn(`[model-router] lock file ${lockFile} unavailable (occupied by a non-file); continuing with the in-process mutex only.`);
+                    }
+                    return false;
                 }
-                return false;
+                throw new ClientError(
+                    busyMessage ?? "Otra escritura de routing.json está en curso; espera un momento y vuelve a intentarlo.",
+                    "routing-locked"
+                );
             }
             // Reap the lock when its owner is provably gone, otherwise wait for
             // the deadline.

@@ -16,7 +16,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rmdir, writeFile, readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -221,6 +221,31 @@ test("single-process save works without regression", async () => {
     assert.ok(result.roles.plan.model === "custom/flash", "saveRouting updated the routing");
     const after = await routingRevision();
     assert.notEqual(after, before, "revision advanced after save");
+});
+
+// ---- (vi) non-file occupant fails fast in the legacy lock path (issue #837) --
+// A directory at the lock path is never released by any writer: the legacy
+// default path (no fallbackToInProcess) must fail fast with a curated
+// `routing-locked` ClientError instead of polling until the acquire deadline.
+test("directory occupying the lock path fails fast with routing-locked", async () => {
+    await unlink(ROUTING_LOCK_FILE).catch(() => {});
+    // Occupy the lock path with a directory (never reaped by any writer).
+    await mkdir(ROUTING_LOCK_FILE, { recursive: true });
+    try {
+        const timeoutMs = 20_000; // far beyond the fail-fast bound we assert
+        const startedAt = Date.now();
+        await assert.rejects(
+            withRoutingLock(async () => "ok", { timeoutMs }),
+            (error) => {
+                assert.equal(error.code, "routing-locked", "must surface the curated routing-locked code");
+                return true;
+            }
+        );
+        const elapsed = Date.now() - startedAt;
+        assert.ok(elapsed < 5_000, `expected fail-fast well under the ${timeoutMs}ms deadline, took ${elapsed}ms`);
+    } finally {
+        await rmdir(ROUTING_LOCK_FILE).catch(() => {});
+    }
 });
 
 after(async () => {
