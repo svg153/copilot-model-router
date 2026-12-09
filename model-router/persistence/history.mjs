@@ -68,6 +68,7 @@ const PER_ROUTER_KINDS = Object.freeze(["applyOk", "applyFail", "importOk"]);
  *   append: (entry: { event: string, router?: string }) => void,
  *   record: (kind: string, router?: string) => void,
  *   forget: (router: string) => void,
+ *   seed: (entries: Array<{ at?: string, event?: string, router?: string }>) => number,
  *   snapshot: () => { history: object[], metrics: { totals: object, routers: object } }
  * }}
  */
@@ -131,6 +132,34 @@ export function createRoutingHistory({ max = ROUTING_HISTORY_MAX, maxRouters = r
     }
 
     /**
+     * Issue #898: seeds the log from previously persisted entries so the
+     * history survives a server restart (persistence/history-store.mjs calls
+     * this from its restore step). Entries are re-sanitized exactly like
+     * `append` — only the three string fields survive, timestamps are kept
+     * verbatim — and the rotation bound is applied afterwards, so a bloated or
+     * tampered file can never grow the log past `max`. Invalid items are
+     * skipped, never thrown: a corrupt seed degrades to fewer entries.
+     *
+     * @param {Array<{ at?: unknown, event?: unknown, router?: unknown }>} persisted
+     * @returns {number} how many entries survived sanitization + rotation
+     */
+    function seed(persisted) {
+        if (!Array.isArray(persisted)) return 0;
+        let kept = 0;
+        for (const entry of persisted) {
+            if (!entry || typeof entry !== "object") continue;
+            entries.push({
+                at: typeof entry.at === "string" && entry.at.length > 0 ? entry.at : new Date().toISOString(),
+                event: String(entry.event ?? ""),
+                router: String(entry.router ?? ""),
+            });
+            kept += 1;
+        }
+        while (entries.length > max) entries.shift();
+        return kept;
+    }
+
+    /**
      * Issue #798: drops one router's bucket. The delete route calls this after
      * a landed mutation so removing a router prunes its metrics immediately;
      * forgetting an unknown name is a harmless no-op.
@@ -155,5 +184,5 @@ export function createRoutingHistory({ max = ROUTING_HISTORY_MAX, maxRouters = r
         };
     }
 
-    return { append, record, forget, snapshot };
+    return { append, record, forget, seed, snapshot };
 }

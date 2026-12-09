@@ -62,6 +62,9 @@ export const RUNTIME_PATHS = new Set([
   'artifacts/routing.json.bak',
   'artifacts/routing.json.corrupt',
   'model-router/artifacts/routing.json',
+  // Issue #898: the durable decision log lives under COPILOT_HOME too.
+  'artifacts/routing-history.json',
+  'artifacts/routing-history.json.corrupt',
   'routers/',
   'routers.bak/',
 ]);
