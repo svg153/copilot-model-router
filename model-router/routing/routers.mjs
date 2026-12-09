@@ -6,6 +6,7 @@ import { ClientError } from "./errors.mjs";
 import { WORKFLOW_ROLES } from "./constants.mjs";
 import { resolveOrNull } from "./resolution.mjs";
 import { modelsFromCatalog } from "./catalog.mjs";
+import { sanitizePromptText } from "./prompt-safety.mjs";
 
 // ============================== Routers (issue #68) ==============================
 //
@@ -135,9 +136,11 @@ export function applyRouterPatch(router, catalog = []) {
 export function routerDecidePrompt(router, task, stage = "task") {
     const routeLines = (Array.isArray(router?.routes) ? router.routes : [])
         .map((route) => {
-            const bits = [`- ${route.name}: models ${(route.models ?? []).join(", ")}`];
-            if (route.when) bits.push(`when: ${route.when}`);
-            if (route.guidance) bits.push(`guidance: ${route.guidance}`);
+            // Issue #856: free-text fields are sanitized before interpolation so
+            // a config value cannot forge prompt lines or section delimiters.
+            const bits = [`- ${sanitizePromptText(route.name)}: models ${(route.models ?? []).join(", ")}`];
+            if (route.when) bits.push(`when: ${sanitizePromptText(route.when)}`);
+            if (route.guidance) bits.push(`guidance: ${sanitizePromptText(route.guidance)}`);
             return bits.join("; ");
         })
         .join("\n");
@@ -147,7 +150,7 @@ export function routerDecidePrompt(router, task, stage = "task") {
         "Prefer the cheaper route unless the task clearly needs more capability.",
         'Return only a JSON object, no prose: {"route": "<route name>", "reason": "<one short sentence>"}.',
         "",
-        `Router "${router?.name ?? ""}" routes:`,
+        `Router "${sanitizePromptText(router?.name ?? "")}" routes:`,
         routeLines,
         "",
         `Stage: ${stage}`,

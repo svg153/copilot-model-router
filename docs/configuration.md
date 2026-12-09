@@ -190,6 +190,25 @@ sirvió de verdad), `fallbackUsed` y una traza `attempts`, y `policyProse` decla
 cadena explícitamente. Los intentos concurrentes sobre el mismo proveedor se
 coalescen mediante el módulo single-flight compartido (issue #836).
 
+### Free text in route criteria / Texto libre en los criterios de ruta (issue #856)
+
+EN: The free-text fields of a router (`displayName`, route `name`, `when`, `guidance`,
+`fallbackOrder`) are sanitized before they are interpolated into the injected
+`<model-routing-policy>` prose and the decider prompt: newlines and control characters
+are collapsed into spaces and `<`/`>` are escaped, so a config value cannot close the
+section or forge new prompt lines. Note that importing a profile whose `when`/`guidance`
+contains free text still means **trusting that config**: sanitization prevents prompt
+section breakout, not malicious instructions inside a router you chose to import.
+
+ES: Los campos de texto libre de un router (`displayName`, `name` de ruta, `when`,
+`guidance`, `fallbackOrder`) se sanitizan antes de interpolarse en la prose
+`<model-routing-policy>` inyectada y en el prompt del decisor: los saltos de línea y
+los caracteres de control se colapsan a espacios y `<`/`>` se escapan, de modo que un
+valor de config no puede cerrar la sección ni forjar líneas nuevas del prompt. Ten en
+cuenta que importar un perfil cuyo `when`/`guidance` contenga texto libre sigue
+significando **confiar en esa config**: la sanitización evita la fuga de secciones del
+prompt, no las instrucciones maliciosas dentro de un router que decidiste importar.
+
 ## 5. Environment variables / Variables de entorno
 
 All environment variables the runtime reads are declared in a single schema in
