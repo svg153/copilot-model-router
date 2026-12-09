@@ -85,6 +85,11 @@
 //      single-flight coalescing of /catalog?refresh=1 (N concurrent requests
 //      -> one upstream download, same snapshot for all, fresh reads keyed
 //      apart).
+//   31. Corrupt routing.json quarantine + recovery (issue #861): a throwaway
+//      server boots in safe mode over a truncated routing.json (defaults
+//      served, one visible diagnostic, the corrupt bytes untouched on disk),
+//      a subsequent save quarantines the original bytes into
+//      routing.json.corrupt and leaves a valid routing.json behind.
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -109,6 +114,8 @@
 //                                   shape + refresh coalescing, #839)
 //   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
+//   scripts/e2e/quarantine.mjs  flow 31   (corrupt routing.json quarantine +
+//                                   recovery, #861)
 //
 // Acceptance: "npm run e2e" prints ok N/N and exits non-zero on failure. No
 // secrets are logged: the per-instance token is only ever printed masked. The
@@ -282,6 +289,11 @@ const { run: runStreaming } = await import(e2eUrl("streaming.mjs"));
 // flow 13 it swaps the process-wide catalog loader, so it must hold the loader
 // exclusively and nothing may run while it does.
 const { run: runInjection } = await import(e2eUrl("injection.mjs"));
+// Issue #861: corrupt-routing quarantine domain (flow 31), runs last — it
+// corrupts the on-disk routing.json and re-saves over it, so nothing may run
+// after it and depend on the disk state or the once-per-process safe-mode
+// warning.
+const { run: runQuarantine } = await import(e2eUrl("quarantine.mjs"));
 
 // Issue #859: every flow runs through the bounded retry wrapper. It re-runs a
 // flow ONLY when the error matches the known-flaky signature (EPERM/EBUSY on
@@ -310,6 +322,7 @@ await run("metrics-lru", runMetricsLru);
 await run("rate-limit", runRateLimit);
 await run("streaming", runStreaming);
 await run("injection", runInjection);
+await run("quarantine", runQuarantine);
 
 // ---- teardown ---------------------------------------------------------------
 // Stop the wall-clock budget so the process can exit normally if the event loop
@@ -328,7 +341,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 30;
+const total = 31;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);
