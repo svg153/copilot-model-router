@@ -90,6 +90,12 @@
 //      served, one visible diagnostic, the corrupt bytes untouched on disk),
 //      a subsequent save quarantines the original bytes into
 //      routing.json.corrupt and leaves a valid routing.json behind.
+//   33-35. Round-34 features over real HTTP (issue #900): GET /routers/drift
+//      (stale-id contract, TTL cache, ?force=1 strict no-op, per-route 429),
+//      a forced failover routerDecide exposing servedBy/fallbackUsed on the
+//      result and on the canvas trail (GET / BOOT.failoverTrail), and a
+//      compact save -> apply -> pins -> 412 -> catalog -> undo journey.
+//      (Import/export round-trips over HTTP with no-store: flow 32.)
 //
 // Domain layout (issue #430), each module exporting run(ctx) with the asserts
 // unchanged from the former single file:
@@ -114,6 +120,8 @@
 //   scripts/e2e/streaming.mjs       flows 28-30 (SSE lifecycle + catalog
 //                                   shape + refresh coalescing, #839)
 //   scripts/e2e/rate-limit.mjs      flow 24 (real 429 + Retry-After, #766)
+//   scripts/e2e/round34.mjs         flows 33-35 (drift endpoint, failover
+//                                   decide observability, round-34 journey, #900)
 //   scripts/e2e/injection.mjs   flows 19-21 (pre-resolved catalog injection, #725)
 //   scripts/e2e/quarantine.mjs  flow 31   (corrupt routing.json quarantine +
 //                                   recovery, #861)
@@ -290,6 +298,12 @@ const { run: runRateLimit } = await import(e2eUrl("rate-limit.mjs"));
 // fetchCatalog) but never flips env or swaps the catalog loader, and it leaves
 // the routers store as it found it (its routing save is undone).
 const { run: runStreaming } = await import(e2eUrl("streaming.mjs"));
+// Issue #900: round-34 features domain (flows 33–35), runs after streaming and
+// before injection — like streaming it boots a throwaway second server (the
+// per-route drift rate-limit one) and briefly swaps the default catalog loader
+// (restored in a finally), so it must hold the loader only for its own flow and
+// slots in before injection takes the loader exclusively.
+const { run: runRound34 } = await import(e2eUrl("round34.mjs"));
 // Issue #725: catalog-injection domain (flows 19–21), runs last — like gaps'
 // flow 13 it swaps the process-wide catalog loader, so it must hold the loader
 // exclusively and nothing may run while it does.
@@ -327,6 +341,7 @@ await run("metrics-history", runMetricsHistory);
 await run("metrics-lru", runMetricsLru);
 await run("rate-limit", runRateLimit);
 await run("streaming", runStreaming);
+await run("round34", runRound34);
 await run("injection", runInjection);
 await run("quarantine", runQuarantine);
 
@@ -347,7 +362,7 @@ const cleanedUp = await removeTempDir(home);
 // never a failure, so cleanup can no longer turn a green run red.
 if (!cleanedUp && existsSync(home)) console.warn(`e2e: warning: temp home still present after cleanup: ${home}`);
 
-const total = 32;
+const total = 35;
 const passed = harness.passed();
 if (harness.failures.length) {
     console.error(`e2e: ${passed}/${total} flows pass; ${harness.failures.length} problem(s):`);
