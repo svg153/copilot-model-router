@@ -29,7 +29,8 @@ import { ROUTERS_BAK_DIR } from "./paths.mjs";
  * repeated per save. Cache the last computed depth and drop it only where the
  * stack actually changes (snapshot/push, level drop, undo, reconcile).
  *
- * Like `withRoutersLock` (#182), the cache is per-process and best-effort across
+ * Unlike `withRoutersLock` (cross-process since #823), the cache is per-process and
+ * best-effort across
  * separate canvas instances writing the same directory; every mutation this
  * process performs through the module keeps it correct, and reconcile at
  * startup / mutation converges it after external changes.

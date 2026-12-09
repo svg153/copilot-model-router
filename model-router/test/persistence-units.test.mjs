@@ -75,14 +75,23 @@ describe("routers-lock (persistence/routers-lock.mjs)", () => {
             order.push("second:end");
             return "second-result";
         });
-        // One event-loop turn: all pending microtasks flush, so if the lock
-        // did NOT serialise, "second:start" would already be in `order`.
-        await new Promise((resolve) => { setImmediate(resolve); });
-        assert.deepEqual(order, ["first:start"], "the second acquisition must wait for the first");
-        releaseFirst();
-        assert.equal(await first, "first-result");
-        assert.equal(await second, "second-result");
-        assert.deepEqual(order, ["first:start", "first:end", "second:start", "second:end"]);
+        // The cross-process lock acquisition (#823) adds async turns before the
+        // task starts, so poll until the first task actually begins instead of
+        // assuming one event-loop turn is enough. If the lock did NOT serialise,
+        // "second:start" would already be in `order` by then.
+        try {
+            const deadline = Date.now() + 5_000;
+            while (!order.includes("first:start") && Date.now() < deadline) {
+                await new Promise((resolve) => { setImmediate(resolve); });
+            }
+            assert.deepEqual(order, ["first:start"], "the second acquisition must wait for the first");
+            releaseFirst();
+            assert.equal(await first, "first-result");
+            assert.equal(await second, "second-result");
+            assert.deepEqual(order, ["first:start", "first:end", "second:start", "second:end"]);
+        } finally {
+            releaseFirst(); // a failed assertion must never wedge the chain
+        }
     });
 
     test("a rejected task does not wedge the chain; callers still see the rejection", async () => {

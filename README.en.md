@@ -83,14 +83,16 @@ per router) and managed from the canvas **Routers** tab.
   ≈6.1 seconds in the worst case (issue #237; exact bound 6125 ms, documented in #246). The
   undo stack depth is cached to avoid re-scanning the directory on every read (issue #196).
   There is concurrency control: if the routers changed since the revision you know about,
-  the save is rejected with a 412 instead of overwriting someone else's change. Mind the
-  scope: write serialization is **per process** (a promise mutex, #167), so the 412 is
-  exact between concurrent writes inside the same process, but **best-effort across
-  different processes** — every canvas window boots its own loopback server over the same
-  `routers/` directory, and two windows can interleave their check and their write without
-  the conflict firing (documented limit in #182; see *Loopback server security*). The
-  `baseRevision` that is sent is always the revision of `routers/`: applying a router,
-  which only touches `routing.json`, does not change it.
+  the save is rejected with a 412 instead of overwriting someone else's change. Write
+  serialization is **reliable across processes** since #823: on top of the in-process
+  mutex (#167), `withRoutersLock` composes the cross-process lock file
+  `${ROUTERS_DIR}.lock` (exclusive-create `open(..., "wx")`, live-PID probe, stale-lock
+  TTL — the same mechanism as `routing.json` since #523), so every canvas window —its own
+  loopback server over the same `routers/`— waits for the writer's lock, re-checks the
+  revision at the commit point and the loser gets a deterministic 412 (before #823
+  cross-process protection was best-effort, limit documented in #182; see *Loopback
+  server security*). The `baseRevision` that is sent is always the revision of
+  `routers/`: applying a router, which only touches `routing.json`, does not change it.
 - **Append-only history and per-router metrics (issue #786)**: the server keeps an append-only
   in-memory log of every successful routing change (router save/delete/undo, profile import,
   applying a router, and routing save/reset/undo) with bounded rotation: past 50 entries
@@ -462,8 +464,8 @@ Its protections:
   router; there is no consolidated `routers.json`) and reset/undo only change anything if
   the request echoes the per-instance token (`X-Router-Token`) that the canvas HTML receives
   in `BOOT.routerToken`.
-- **Scope of the optimistic-concurrency 412 (issue #182; cross-process lock for
-  `routing.json` since #523/#534)**: `routing.json` and `routers/` are protected against
+- **Scope of the optimistic-concurrency 412 (issue #182; cross-process locks for
+  `routing.json` since #523/#534 and for `routers/` since #823)**: `routing.json` and `routers/` are protected against
   concurrent writes with different mechanisms. **`routing.json`**: every canvas window
   boots its own loopback server over the same artifacts directory, so serialising only
   within one process is not enough; since #523/#534 the full read-check-write window of
@@ -474,15 +476,21 @@ Its protections:
   lock whose recorded PID is this process's — TOCTOU fix in #547). The 412 is therefore
   **reliable cross-process**: if another process saved first, the on-disk revision no
   longer matches and the conflict is detected deterministically (the message was
-  hardened in #537, without the old "best-effort" caveat). **`routers/`**: mutations are
-  serialised by a promise mutex **within each server process** (#167, `withRoutersLock`
-  in `model-router/persistence/routers-lock.mjs`): two concurrent writes with the same
-  `baseRevision` in one process can never clobber — exactly one lands, the rest get 412
-  — but protection **across processes remains best-effort** (limitation documented in
-  #182; documented rather than locked with a lock file because no two-process test
-  demonstrates a reproducible clobber on that path). The same per-process scope applies
-  to `reconcileRouters()`, which settles rename journals another process wrote
-  mid-operation.
+  hardened in #537, without the old "best-effort" caveat).   **`routers/`**: since #823 mutations serialise in two layers inside
+  `withRoutersLock` (`model-router/persistence/routers-lock.mjs`): the in-process
+  promise mutex (#167) and, on top of it, the same cross-process lock file as
+  `routing.json` (`${ROUTERS_DIR}.lock`, exclusive-create `open(..., "wx")` with a
+  live-PID probe, a stale-lock TTL and guaranteed release in a `finally` block),
+  with a graceful fallback to the mutex when the lock cannot be created (e.g.
+  permissions): a single warning is logged and the in-process serialisation
+  continues. The 412 is therefore **reliable across processes**: two processes with
+  the same `baseRevision` can never clobber — exactly one write lands, the loser
+  waits for the lock, re-checks the revision at the commit point and gets 412
+  (closing the race documented in #182; a real two-process spawn test lives in
+  `model-router/test/routers-xlock.test.mjs`). The lock self-recovers when the
+  recorded PID died or the TTL expired, so a crash never leaves `routers/` stuck;
+  `reconcileRouters()` remains best-effort across processes for rename journals a
+  different process left mid-operation.
 - **`Cache-Control: no-store` on every dynamic GET/SSE response** (`/routing`, `/routers`,
   `/catalog`, `/data`, `/defaults`, `/events`, the HTML and the JSON errors): routing data
   never lands in webview or intermediary caches. The single deliberate exception:

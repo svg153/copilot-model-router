@@ -95,17 +95,27 @@ async function lockIsStale(lockFile, staleMs) {
     }
 }
 
+// Error codes that mean the lock file CANNOT exist here for environmental
+// reasons (read-only media, no permission, path occupied by a directory), not
+// because another writer holds it. With `fallbackToInProcess` the lock degrades
+// to a warn and the caller proceeds unshared (issue #823 spec: a lock that
+// cannot be created must never block a legitimate mutation).
+const UNAVAILABLE_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOTSUP", "EISDIR"]);
+const warnedLockFiles = new Set();
+
 /**
  * Takes the lock file, reaping stale holders and polling live ones until
  * `timeoutMs`. Throws a ClientError (→ 400) when the deadline passes with the
  * lock still legitimately held, so a wedged writer surfaces as a curated message
- * instead of a 500.
+ * instead of a 500. Returns whether the lock is actually held: `false` only when
+ * `fallbackToInProcess` is set and the lock file could not be created at all
+ * (permission-family error), in which case the caller runs unshared.
  *
  * @param {string} lockFile
- * @param {{ timeoutMs: number, pollMs: number, staleMs: number }} options
- * @returns {Promise<void>}
+ * @param {{ timeoutMs: number, pollMs: number, staleMs: number, busyMessage?: string, fallbackToInProcess?: boolean }} options
+ * @returns {Promise<boolean>}
  */
-async function acquire(lockFile, { timeoutMs, pollMs, staleMs }) {
+async function acquire(lockFile, { timeoutMs, pollMs, staleMs, busyMessage, fallbackToInProcess = false }) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
         try {
@@ -115,17 +125,46 @@ async function acquire(lockFile, { timeoutMs, pollMs, staleMs }) {
             } finally {
                 await handle.close();
             }
-            return;
+            return true;
         } catch (error) {
-            if (error?.code !== "EEXIST") throw error;
-            // Somebody holds the lock. Reap it when its owner is provably gone,
-            // otherwise wait for the deadline.
+            if (error?.code !== "EEXIST") {
+                if (fallbackToInProcess && UNAVAILABLE_CODES.has(error?.code)) {
+                    if (!warnedLockFiles.has(lockFile)) {
+                        warnedLockFiles.add(lockFile);
+                        console.warn(`[model-router] lock file ${lockFile} unavailable (${error.code}); continuing with the in-process mutex only.`);
+                    }
+                    return false;
+                }
+                throw error;
+            }
+            // Somebody holds the lock — or the path is occupied by something that
+            // is not a regular file (a directory never releases), which no writer
+            // will ever unlink: with the fallback allowed, degrade instead of
+            // waiting on a lock that cannot exist here.
+            let entry;
+            try {
+                entry = await stat(lockFile);
+            } catch {
+                continue; /* vanished meanwhile: retry the exclusive create */
+            }
+            if (!entry.isFile() && fallbackToInProcess) {
+                if (!warnedLockFiles.has(lockFile)) {
+                    warnedLockFiles.add(lockFile);
+                    console.warn(`[model-router] lock file ${lockFile} unavailable (occupied by a non-file); continuing with the in-process mutex only.`);
+                }
+                return false;
+            }
+            // Reap the lock when its owner is provably gone, otherwise wait for
+            // the deadline.
             if (await lockIsStale(lockFile, staleMs)) {
                 await unlink(lockFile).catch(() => {});
                 continue;
             }
             if (Date.now() >= deadline) {
-                throw new ClientError("Otra escritura de routing.json está en curso; espera un momento y vuelve a intentarlo.", "routing-locked");
+                throw new ClientError(
+                    busyMessage ?? "Otra escritura de routing.json está en curso; espera un momento y vuelve a intentarlo.",
+                    "routing-locked"
+                );
             }
             await sleep(pollMs);
         }
@@ -172,7 +211,7 @@ async function release(lockFile) {
  * would let two same-process writers clobber each other.
  *
  * @param {() => any} task
- * @param {{ lockFile?: string, timeoutMs?: number, pollMs?: number, staleMs?: number }} [options]
+ * @param {{ lockFile?: string, timeoutMs?: number, pollMs?: number, staleMs?: number, busyMessage?: string, fallbackToInProcess?: boolean }} [options]
  * @returns {Promise<any>} resolves/rejects with `task`'s outcome.
  */
 export async function withRoutingLock(task, options = {}) {
@@ -180,7 +219,18 @@ export async function withRoutingLock(task, options = {}) {
     const timeoutMs = options.timeoutMs ?? ACQUIRE_TIMEOUT_MS;
     const pollMs = options.pollMs ?? POLL_MS;
     const staleMs = options.staleMs ?? STALE_MS;
-    await acquire(lockFile, { timeoutMs, pollMs, staleMs });
+    const held = await acquire(lockFile, {
+        timeoutMs,
+        pollMs,
+        staleMs,
+        busyMessage: options.busyMessage,
+        fallbackToInProcess: options.fallbackToInProcess ?? false,
+    });
+    if (!held) {
+        // Lock file environmentally unavailable and the caller opted into the
+        // graceful fallback (issue #823): run unshared, nothing to release.
+        return await task();
+    }
     try {
         return await task();
     } finally {

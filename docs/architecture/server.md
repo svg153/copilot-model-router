@@ -282,9 +282,12 @@ write with **412** (optimistic concurrency, issue #182). Every 412 reply carries
   routers: <current list>, revision: <current fingerprint> }`. Since issue
   #703 the wire text is the same fixed neutral constant as `/routing`
   (`REVISION_CONFLICT_ERROR` in `server/http.mjs`) — never the raw error
-  message — and the canvas localizes it via the `revision-conflict` code. The
-  routers mutex is still an in-process promise chain, so cross-process
-  detection here remains **best-effort**.
+  message — and the canvas localizes it via the `revision-conflict` code. Since
+  issue #823 the routers mutex composes an atomic cross-process lock file
+  (`${ROUTERS_DIR}.lock`, same mechanism as `withRoutingLock`), so the loser of
+  a two-process race waits for the lock, re-checks the revision at the commit
+  point and reliably receives the 412: cross-process detection here is no longer
+  best-effort.
 
 `POST /routers/apply` also serializes (issue #637): its routing.json
 read-modify-write runs inside the same `withRoutingLock` cross-process lock as
@@ -397,9 +400,12 @@ Toda respuesta 412 lleva `Cache-Control: no-store`.
   routers: <lista actual>, revision: <huella actual> }`. Desde el issue #703 el
   texto del cable es la misma constante neutra fija que `/routing`
   (`REVISION_CONFLICT_ERROR` en `server/http.mjs`) — nunca el mensaje crudo del
-  error — y el canvas lo traduce vía el código `revision-conflict`. El mutex de
-  routers sigue siendo una cadena de promesas intra-proceso, así que la
-  detección entre procesos aquí continúa siendo **de mejor esfuerzo**.
+  error — y el canvas lo traduce vía el código `revision-conflict`. Desde el issue
+  #823 el mutex de routers compone un fichero de bloqueo atómico entre procesos
+  (`${ROUTERS_DIR}.lock`, mismo mecanismo que `withRoutingLock`), así que el
+  perdedor de una carrera entre procesos espera el lock, revalida la revisión en
+  el punto de commit y recibe el 412 de forma fiable: la detección entre procesos
+  aquí ya no es de mejor esfuerzo.
 
 `POST /routers/apply` también serializa (issue #637): su
 leer-modificar-escribir de routing.json se ejecuta dentro del mismo lock

@@ -426,9 +426,11 @@ left behind by issue #200), restore from the `.bak` or re-initialise with the
 default routing profile.
 
 **`routers/` directory is inconsistent (missing/extra router files):** The `routers-lock.mjs`
-module serialises mutations within a single process (promise-chain mutex), and the
-`routing-lock.mjs` serialises across processes. If a process died mid-rename,
-`reconcileRouters()` runs `finaliseRenameJournal()` to complete every interrupted rename.
+module serialises mutations within a single process (promise-chain mutex) and, since issue
+#823, across processes too via the `${ROUTERS_DIR}.lock` lock file (same mechanism as
+`routing-lock.mjs`: exclusive create, live-PID probe, stale TTL). If a process died
+mid-rename, `reconcileRouters()` runs `finaliseRenameJournal()` to complete every
+interrupted rename.
 
 **Undo stack is unexpectedly empty:** The undo depth cache is invalidated every time
 `reconcileRouters()` runs (a rename may have moved files outside the undo directory,
@@ -446,7 +448,9 @@ por defecto.
 
 **Directorio `routers/` inconsistente (ficheros de router faltantes o sobrantes):** El
 módulo `routers-lock.mjs` serializa mutaciones dentro de un mismo proceso (mutex
-promise-chain), y `routing-lock.mjs` serializa entre procesos. Si un proceso murió
+promise-chain) y, desde el issue #823, también entre procesos mediante el fichero de
+bloqueo `${ROUTERS_DIR}.lock` (mismo mecanismo que `routing-lock.mjs`: creación exclusiva,
+sonda de PID vivo, TTL anti-lock-obsoleto). Si un proceso murió
 durante un rename, `reconcileRouters()` ejecuta `finaliseRenameJournal()` para completar
 todos los renames interrumpidos.
 

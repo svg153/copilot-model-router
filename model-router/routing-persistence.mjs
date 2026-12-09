@@ -65,11 +65,11 @@ export { reconcileRouters } from "./persistence/recovery.mjs";
 export { ROUTERS_DIR, ROUTERS_BAK_DIR, ROUTING_FILE, ROUTING_BAK_FILE, loadRouters, routersRevision, routersUndoDepth };
 
 function routerConflictError(current, routers) {
-    // Issue #182: honest wording. The revision check reads the on-disk fingerprint,
-    // so another process's *completed* write is normally detected; what is NOT
-    // guaranteed is detection of two writers interleaving inside the check-then-write
-    // window across separate processes (see the serialisation note in
-    // persistence/routers-lock.mjs).
+    // Issue #182/#823: honest wording. The revision check reads the on-disk
+    // fingerprint inside the cross-process routers lock (#823), so two writers
+    // carrying the same revision can no longer interleave their check-then-write
+    // windows across separate processes: the loser waits for the lock, re-checks
+    // the revision at the commit point and reliably receives this 412.
     // Issue #703: the message is neutral English, matching the fixed wire text the
     // server layer sends (server/http.mjs REVISION_CONFLICT_ERROR); the canvas
     // localizes via the "revision-conflict" code, so no Spanish ships on the wire.

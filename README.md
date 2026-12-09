@@ -87,14 +87,16 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   para evitar reescaneos del directorio en cada lectura (issue #196).
   Hay control de concurrencia: si los routers
   cambiaron desde la revisión que conocías, el guardado se rechaza con un 412 en vez
-  de pisar el cambio ajeno. Ojo con el alcance: la serialización de escrituras es
-  **por proceso** (un mutex de promesas, #167), así que el 412 es exacto entre
-  escrituras concurrentes del mismo proceso, pero **de mejor esfuerzo entre procesos
-  distintos** — cada ventana del canvas arranca su propio servidor loopback sobre el
-  mismo `routers/`, y dos ventanas pueden solapar su comprobación y su escritura sin
-  que salte el conflicto (límite documentado en #182; ver
-  *Seguridad del servidor loopback*). El `baseRevision` que se envía es siempre la revisión de
-  `routers/`: aplicar un router, que solo toca `routing.json`, no la altera.
+  de pisar el cambio ajeno. La serialización es **fiable entre procesos** desde #823:
+  además del mutex intra-proceso (#167), `withRoutersLock` compone el lock file
+  cross-process `${ROUTERS_DIR}.lock` (creación exclusiva `open(..., "wx")`, sonda de
+  PID vivo, TTL anti-lock-obsoleto; mismo mecanismo que `routing.json` desde #523),
+  así que cada ventana del canvas —su propio servidor loopback sobre el mismo `routers/`—
+  espera el lock de quien escribe, revalida la revisión en el punto de commit y el
+  perdedor recibe 412 de forma determinista (antes de #823 la protección entre
+  procesos era de mejor esfuerzo, límite documentado en #182). El `baseRevision` que
+  se envía es siempre la revisión de `routers/`: aplicar un router, que solo toca
+  `routing.json`, no la altera.
 - **Reordenar la prioridad (issue #746)**: los botones **▲ Subir** / **▼ Bajar** de cada
   tarjeta cambian el orden de la lista y lo persisten: cada router guarda un campo opcional
   `priority` (entero ≥ 0) y `GET /routers` ordena por él — los routers sin `priority`
@@ -728,8 +730,8 @@ Sus protecciones:
   `routers/` (un `.json` por router; no existe un `routers.json` consolidado) y
   reset/undo solo cambian si la petición hace eco del token por instancia
   (`X-Router-Token`) que el HTML del canvas recibe en `BOOT.routerToken`.
-- **Alcance del 412 de concurrencia optimista (issue #182; lock cross-process para
-  `routing.json` desde #523/#534)**: `routing.json` y `routers/` se protegen contra
+- **Alcance del 412 de concurrencia optimista (issue #182; locks cross-process para
+  `routing.json` desde #523/#534 y para `routers/` desde #823)**: `routing.json` y `routers/` se protegen contra
   escrituras concurrentes con mecanismos distintos. **`routing.json`**: cada ventana del
   canvas arranca su propio servidor loopback sobre el mismo directorio de artefactos, de
   modo que serializar solo dentro del proceso no basta; desde #523/#534 la ventana
@@ -742,15 +744,21 @@ Sus protecciones:
   El 412 es por tanto **fiable cross-process**: si otro proceso guardó antes, la
   revisión en disco ya no coincide y el conflicto se detecta de forma determinista (el
   mensaje se endureció en #537, ya sin la advertencia de «mejor esfuerzo»).
-  **`routers/`**: las mutaciones se serializan con un mutex de promesas **dentro de cada
-  proceso** del servidor (#167, `withRoutersLock` en
-  `model-router/persistence/routers-lock.mjs`): dos escrituras concurrentes del mismo
-  proceso con la misma `baseRevision` nunca se pisan — exactamente una gana y el resto
-  recibe 412 —, pero la protección **entre procesos sigue siendo de mejor esfuerzo**
-  (limitación documentada en #182; se documenta en lugar de bloquearse con un lock file
-  porque no hay ningún test de dos procesos que demuestre una pisada reproducible en ese
-  path). El mismo alcance por-proceso tiene `reconcileRouters()`, que liquida journals de
-  renombrado escritos por otro proceso a mitad de operación.
+  **`routers/`**: desde #823 las mutaciones se serializan en dos capas dentro de
+  `withRoutersLock` (`model-router/persistence/routers-lock.mjs`): el mutex de
+  promesas intra-proceso (#167) y, encima, el mismo lock file cross-process que
+  `routing.json` (`${ROUTERS_DIR}.lock`, creación exclusiva `open(..., "wx")` con
+  sonda de PID vivo, TTL anti-lock-obsoleto y liberación garantizada en `finally`),
+  con fallback graceful al mutex si el lock no puede crearse (p. ej. permisos): se
+  avisa una vez y la serialización intra-proceso continúa. El 412 es por tanto
+  **fiable entre procesos**: dos procesos con la misma `baseRevision` nunca se
+  pisan — exactamente una escritura gana, el perdedor espera el lock, revalida la
+  revisión en el punto de commit y recibe 412 (cierra el race documentado en #182;
+  hay un test de dos procesos reales con spawn en
+  `model-router/test/routers-xlock.test.mjs`). El lock se recupera solo si el PID
+  registrado murió o expiró el TTL, así que un crash no deja `routers/` bloqueado;
+  `reconcileRouters()` sigue siendo best-effort entre procesos para los journals de
+  renombrado que otro proceso dejó a mitad de operación.
   EN: scope of the optimistic-concurrency 412 (issue #182; cross-process lock for
   `routing.json` since #523/#534). `routing.json` and `routers/` are protected against
   concurrent writes with different mechanisms. **`routing.json`**: every canvas window
@@ -763,15 +771,21 @@ Sus protecciones:
   lock whose recorded PID is this process's — TOCTOU fix in #547). The 412 is therefore
   **reliable cross-process**: if another process saved first, the on-disk revision no
   longer matches and the conflict is detected deterministically (the message was
-  hardened in #537, without the old "best-effort" caveat). **`routers/`**: mutations are
-  serialised by a promise mutex **within each server process** (#167, `withRoutersLock`
-  in `model-router/persistence/routers-lock.mjs`): two concurrent writes with the same
-  `baseRevision` in one process can never clobber — exactly one lands, the rest get 412
-  — but protection **across processes remains best-effort** (limitation documented in
-  #182; documented rather than locked with a lock file because no two-process test
-  demonstrates a reproducible clobber on that path). The same per-process scope applies
-  to `reconcileRouters()`, which settles rename journals another process wrote
-  mid-operation.
+  hardened in #537, without the old "best-effort" caveat).   **`routers/`**: since #823 mutations serialise in two layers inside
+  `withRoutersLock` (`model-router/persistence/routers-lock.mjs`): the in-process
+  promise mutex (#167) and, on top of it, the same cross-process lock file as
+  `routing.json` (`${ROUTERS_DIR}.lock`, exclusive-create `open(..., "wx")` with a
+  live-PID probe, a stale-lock TTL and guaranteed release in a `finally` block),
+  with a graceful fallback to the mutex when the lock cannot be created (e.g.
+  permissions): a single warning is logged and the in-process serialisation
+  continues. The 412 is therefore **reliable across processes**: two processes with
+  the same `baseRevision` can never clobber — exactly one write lands, the loser
+  waits for the lock, re-checks the revision at the commit point and gets 412
+  (closing the race documented in #182; a real two-process spawn test lives in
+  `model-router/test/routers-xlock.test.mjs`). The lock self-recovers when the
+  recorded PID died or the TTL expired, so a crash never leaves `routers/` stuck;
+  `reconcileRouters()` remains best-effort across processes for rename journals a
+  different process left mid-operation.
 - **`Cache-Control: no-store` en todas las respuestas GET/SSE dinámicas**
   (`/routing`, `/routers`, `/catalog`, `/data`, `/defaults`, `/events`, el HTML y
   los errores JSON): los datos de enrutado no quedan en cachés del webview ni de

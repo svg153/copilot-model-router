@@ -87,10 +87,11 @@ persistence/
   del temporizador de inactividad de 30 s. Trátala como recuperable y reintenta;
   los streams SSE están exentos por diseño.
 - **412 `conflict: true`** — another window saved first; adopt the server state in
-  the payload instead of overwriting blind. Cross-process detection is best-effort
-  (issue #182). / Otra ventana guardó primero; adopta el estado del servidor del
-  payload en vez de pisar a ciegas. La detección entre procesos es de mejor
-  esfuerzo (issue #182).
+  the payload instead of overwriting blind. Cross-process detection is reliable
+  for both `routing.json` (#523/#534) and `routers/` (#823). / Otra ventana guardó
+  primero; adopta el estado del servidor del payload en vez de pisar a ciegas. La
+  detección entre procesos es fiable tanto para `routing.json` (#523/#534) como
+  para `routers/` (#823).
 - **500 generic error** — an unexpected failure whose detail only reaches the
   extension log. Set `MODEL_ROUTER_DEBUG_STACK=1` to restore full stacks in the
   local log; nothing leaks to the canvas. / Un fallo inesperado cuyo detalle solo
