@@ -348,6 +348,7 @@ export function mountCoreClient(boot, { uiLang = "es" } = {}) {
         renderRoles: noop,
         renderSubagents: noop,
         renderFailoverTrail: noop,
+        renderRouterHealth: noop,
         renderRoutingDefs: noop,
         renderRouters: noop,
         wireRoutersTab: noop,
