@@ -215,6 +215,18 @@ jobs:
           # release; because the window batches merges, this is now one aggregated
           # window's notes instead of one note per merge. Nothing else to change.
 
+      - name: Publish checksums
+        if: ${{ steps.window.outputs.release_now == 'true' }}
+        # Issue #945: publish SHA256SUMS.txt as an extra release asset so
+        # install.ps1 -FromRelease can verify the zip's integrity before
+        # installing. Same gating as the release step itself: only when this
+        # run actually published.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT: ${{ steps.bump.outputs.version }}
+        run: |
+          node scripts/publish-checksums.mjs --tag "v${NEXT}" --asset "model-router-v${NEXT}.zip"
+
       - name: Update CHANGELOG.md on main
         if: ${{ steps.window.outputs.release_now == 'true' }}
         # Issue #161: keep CHANGELOG.md in the tree in sync with the published
