@@ -25,10 +25,19 @@ import { normalizeFailoverTrail } from "./renderer/failover-trail.mjs";
 /** Rotation bound: the trail history keeps at most this many entries. */
 export const FAILOVER_TRAIL_HISTORY_MAX = 50;
 
+// Issue #919: bounded snapshot of the latest latency-probe measurements, so
+// GET /failover/export (server/failover-export.mjs) can expose them next to
+// the trails. Same pure in-memory + bounded pattern as the trail history:
+// the probe never writes to disk and never blocks the main response.
+/** Rotation bound: the latency snapshot keeps at most this many entries. */
+export const LATENCY_SNAPSHOT_MAX = 50;
+
 /** @type {{ servedBy: string | null, fallbackUsed: boolean | null, attempts: Array<{ model: string, outcome: string }> | null } | null} */
 let lastTrail = null;
 /** @type {Array<{ at: string, trail: { servedBy: string | null, fallbackUsed: boolean | null, attempts: Array<{ model: string, outcome: string }> | null } }>} */
 let trailHistory = [];
+/** @type {Array<{ model: string, latencyMs: number }>} */
+let latencySnapshot = [];
 
 /**
  * Record the trail of the latest routerDecide decision. Malformed input
@@ -85,4 +94,36 @@ export function failoverTrailSize() {
 export function resetFailoverTrailStore() {
     lastTrail = null;
     trailHistory = [];
+    latencySnapshot = [];
+}
+
+// --- Issue #919: latency snapshot (opt-in probe measurements) ----------------
+
+/**
+ * Record the latest latency-probe measurements, replacing the previous
+ * snapshot. Entries that are not `{ model: non-empty string, latencyMs:
+ * finite number >= 0 }` are dropped rather than stored; the snapshot is
+ * bounded by LATENCY_SNAPSHOT_MAX (latest entries win).
+ *
+ * @param {Array<{ model: string, latencyMs: number }>} entries probe results
+ * @returns {Array<{ model: string, latencyMs: number }>} fresh copy of the stored snapshot
+ */
+export function recordLatencySnapshot(entries) {
+    const normalized = (Array.isArray(entries) ? entries : [])
+        .filter((entry) => entry
+            && typeof entry.model === "string" && entry.model.trim() !== ""
+            && typeof entry.latencyMs === "number" && Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0)
+        .map((entry) => ({ model: entry.model.trim(), latencyMs: entry.latencyMs }));
+    latencySnapshot = normalized.slice(-LATENCY_SNAPSHOT_MAX);
+    return failoverLatencySnapshot();
+}
+
+/**
+ * Fresh copy of the bounded latency snapshot (issue #919), so callers (the
+ * export endpoint) can never mutate the live store. Empty until a probe runs.
+ *
+ * @returns {Array<{ model: string, latencyMs: number }>}
+ */
+export function failoverLatencySnapshot() {
+    return latencySnapshot.map((entry) => ({ ...entry }));
 }

@@ -140,6 +140,14 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   servidor responde `400` con `failover-export-too-large`. Todo el contenido ya viene
   saneado por `failover-trail.mjs` y por el historial de routing — en el export nunca
   hay texto de errores del proveedor ni secretos.
+- **Sonda opcional de latencia para failover (issue #919)**: kill-switch opt-in
+  `MODEL_ROUTER_LATENCY_PROBE=1` (por defecto OFF). Activada, el módulo puro
+  `failover-latency.mjs` mide la latencia de cada modelo de la cadena de failover con
+  timeout y registra las medidas en un snapshot acotado del trail store; el orden de
+  failover se reordena por latencia ascendente y los modelos sin medida (timeout o
+  error) conservan su posición estática — la sonda nunca bloquea la respuesta
+  principal. Las medidas se exponen offline en el campo `latencies` de
+  `GET /failover/export` (`{ model, latencyMs }`, sin texto del proveedor).
 - **Panel «Historial» en el canvas (issue #915)**: la pestaña de routers incluye un panel
   «Historial» que lista el registro de cambios duradero de #786/#898 mediante
   `GET /routers/history` (con token, `limit` opcional curado —entero positivo clampado a
