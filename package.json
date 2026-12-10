@@ -29,6 +29,7 @@
     "regen-golden": "node scripts/regen-golden.mjs",
     "goldens:update": "node scripts/update-goldens.mjs",
     "goldens:check": "node scripts/update-goldens.mjs --check",
+    "goldens:guard": "node scripts/check-goldens.mjs",
     "test": "node scripts/run-tests.mjs --test \"model-router/test/**/*.test.mjs\"",
     "test:isolated": "node scripts/run-tests-isolated.mjs",
     "test:coverage": "node scripts/check-coverage-node.mjs && node scripts/run-tests.mjs --test --experimental-test-coverage \"model-router/test/**/*.test.mjs\"",

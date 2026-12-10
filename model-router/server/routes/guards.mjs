@@ -15,7 +15,13 @@ import {
     tokenMatches,
 } from "../http.mjs";
 
-export function createGuards({ entry, requestTimeoutMs, scheduleTimeout, postRateLimiter, routeRateGate }) {
+export function createGuards({ entry, requestTimeoutMs, scheduleTimeout, postRateLimiter, routeRateGate, diagnostics }) {
+    // Issue #918: the diagnostics tally is optional so existing callers keep
+    // working untouched; every denial is recorded here, right where the 429 is
+    // answered, so GET /diagnostics can never drift from the gates.
+    const recordRateLimited = diagnostics
+        ? (pathname, gate) => diagnostics.recordRateLimited(pathname, gate)
+        : () => {};
     return function guards(req, res, url, isSse) {
         // Issue #278: anti slow-client. Arm a per-request idle timer on the
         // socket. req.setTimeout fires when no bytes move for requestTimeoutMs,
@@ -68,6 +74,7 @@ export function createGuards({ entry, requestTimeoutMs, scheduleTimeout, postRat
                 req.socket?.remoteAddress
             );
             if (!routeDecision.allowed) {
+                recordRateLimited(url.pathname, "route");
                 sendJson(
                     res,
                     429,
@@ -100,6 +107,9 @@ export function createGuards({ entry, requestTimeoutMs, scheduleTimeout, postRat
                 rateLimitKey(req.headers, req.socket?.remoteAddress)
             );
             if (!decision.allowed) {
+                // Issue #918: count the denial by the request pathname (not the
+                // hashed bucket key — the tally stays aggregate-only).
+                recordRateLimited(url.pathname, "post");
                 sendJson(
                     res,
                     429,

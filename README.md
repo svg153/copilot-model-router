@@ -484,6 +484,7 @@ scripts reales (issue #589):
 | `npm run audit` | Auditoría de dependencias (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Reintenta `npm run audit` hasta 3 veces con back-off, como en CI; un informe real de vulnerabilidades falla sin reintentar. |
 | `npm run goldens:check` | Comprueba los pines dorados del renderer en modo comprobación. |
+| `npm run goldens:guard` | Guard byte-exacto (issue #922): regenera los goldens en un dir temporal y los compara byte a byte con los commiteados; nunca escribe en el repo. |
 | `npm run goldens:update` | Actualiza los ficheros dorados en modo escritura; exige confirmación explícita con `--yes` o `UPDATE_GOLDENS=1` (issue #261). |
 | `npm run regen-golden` | Regenera los ficheros dorados bajo supervisión. |
 | `npm run profile:startup:gate` | Mide el coste de arranque del servidor y aplica el gate de rendimiento. |
