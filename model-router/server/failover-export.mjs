@@ -69,8 +69,9 @@ export function buildFailoverExport({ limit, routingHistory, maxBytes = FAILOVER
 
     let payload = { exportedAt: now(), lastTrail: last, trails, latencies, history: routing, limit: effectiveLimit };
     let text = JSON.stringify(payload);
-    // Size cap: drop the oldest trail entries until the payload fits.
-    while (Buffer.byteLength(text, "utf8") > maxBytes && trails.length > 0) {
+    // Size cap: drop the oldest trail entries until the payload fits (issue
+    // #919: latencies trim in lockstep so a trail-less payload can still fit).
+    while (Buffer.byteLength(text, "utf8") > maxBytes && (trails.length > 0 || latencies.length > 0)) {
         trails = trails.slice(1);
         latencies = latencies.slice(1);
         payload = { ...payload, trails, latencies };
