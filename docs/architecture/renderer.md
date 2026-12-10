@@ -151,7 +151,7 @@ Restricciones de orden que importan para `coverage.mjs`: corre **después** de
 `gaps.mjs` (issue #559), porque el `/reset` del flow 18 empuja un snapshot de
 undo que podría perturbar las aserciones del stack de undo del dominio gaps si
 corriera antes. La suite completa y sus gates viven en
-[`docs/testing-ci.md`](../testing-ci.md).
+[`docs/e2e.md`](../e2e.md).
 
 ---
 

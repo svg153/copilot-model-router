@@ -21,7 +21,7 @@
 // (a regression). Issue #857 calibrated the budget on CI samples and removed
 // the job-level continue-on-error: the `startup-bench` job in
 // .github/workflows/test.yml is now BLOCKING. Threshold + calibration data:
-// docs/testing-ci.md (section 14).
+// docs/e2e.md (section 3).
 //
 // Issue #880: request-path latency budgets — routing resolution + the
 // save/apply HTTP round-trip. The #840/#857 cold-start gate stops the clock at
@@ -63,7 +63,7 @@
 //   --update-baseline  measure once and rewrite the CURRENT platform's entry in
 //                      scripts/startup-bench.baseline.json (other platforms kept).
 //   --no-gate          measure, report, never fail on the gates.
-// Methodology + calibration numbers: docs/testing-ci.md section 16.
+// Methodology + calibration numbers: docs/e2e.md section 5.
 //
 // Usage:
 //   npm run bench:startup
@@ -97,14 +97,14 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 // The budget keeps a ~20x anti-flakiness headroom over the worst sample and
 // mirrors the #544 gate's 2000 ms convention, so real regressions fail the
 // blocking gate while runner variance stays green. Calibration data and run
-// links: docs/testing-ci.md section 14.
+// links: docs/e2e.md section 3.
 const DEFAULT_BUDGET_MS = 2000;
 const DEFAULT_RUNS = 3;
 // Issue #555 lesson: bound the child probes so a regression that stalls the
 // event loop fails fast instead of hanging until the CI job timeout.
 const CHILD_TIMEOUT_MS = 60000;
 
-// Issue #880 request-path defaults (see header + docs/testing-ci.md §16).
+// Issue #880 request-path defaults (see header + docs/e2e.md §5).
 const DEFAULT_BASELINE_PATH = join(ROOT, "scripts", "startup-bench.baseline.json");
 const DEFAULT_RESOLVE_ITERS = 100;
 const DEFAULT_RT_ITERS = 5;
@@ -612,7 +612,7 @@ async function main() {
     if (verdict === "FAIL") {
         console.error(
             `startup bench: server cold start regressed past the ${budgetMs}ms budget ` +
-                "(threshold and calibration: docs/testing-ci.md section 14)"
+                "(threshold and calibration: docs/e2e.md section 3)"
         );
         process.exit(1);
     }
@@ -682,7 +682,7 @@ async function main() {
         if (breaches) {
             console.error(
                 `startup bench: ${breaches} request-path phase(s) breached their limit vs ${baselinePath} ` +
-                    `after retries — failing (methodology + calibration: docs/testing-ci.md section 16)`
+                    `after retries — failing (methodology + calibration: docs/e2e.md section 5)`
             );
             process.exit(1);
         }

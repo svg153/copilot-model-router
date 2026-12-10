@@ -35,7 +35,7 @@ const translator = topLevelFunction(CLIENT_ACTIONS, "function degradedWarningTex
  * shipped) `new Function()` está PROHIBIDO: es `eval` disfrazado, rompe la
  * CSP, oculta dependencias y bloquea el review estático. Si necesitas ejecutar
  * código dinámico en producción, usa un mapa/dispatch explícito de funciones.
- * Ver docs/testing-ci.md → "Prohibited pattern: new Function()".
+ * Ver docs/testing.md → "Prohibited pattern: new Function()".
  */
 function render(lang, result) {
     // Test-only dynamic evaluation — never copy this pattern to production code (#497).

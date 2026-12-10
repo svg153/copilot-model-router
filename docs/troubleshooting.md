@@ -154,8 +154,8 @@ or cold-start overhead can cause the gate to fail.
 - If disk I/O is slow (cold cache), consider running CI on a machine with a faster
   disk or pinning the Node.js binary in the `actions/cache`.
 - If the budget itself needs adjusting, see the calibration data and policy file
-  in [`testing-ci.md`](testing-ci.md) section 10 (section **10** of the
-  Testing & CI reference) and the gate policy test
+  in [`ci.md`](ci.md), in its Server startup performance gate
+  section of the CI reference, and the gate policy test
   `model-router/test/startup-perf-gate-policy.test.mjs`.
 
 ### ES
@@ -205,8 +205,8 @@ E/S de disco o overhead de arranque en frío puede causar el fallo del gate.
 - Si la E/S de disco es lenta (caché fría), considera ejecutar el CI en una máquina
   con disco más rápido o fija la versión de Node.js en el `actions/cache`.
 - Si el presupuesto necesita ajustarse, consulta los datos de calibración y el fichero
-  de política en [`testing-ci.md`](testing-ci.md) sección 10 (sección 10
-  de la referencia de Testing & CI) y la prueba de política del gate
+  de política en [`ci.md`](ci.md), en su sección de Server startup
+  performance gate de la referencia de CI, y la prueba de política del gate
   `model-router/test/startup-perf-gate-policy.test.mjs`.
 
 ---
@@ -461,6 +461,6 @@ correcta en la siguiente lectura.
 
 ---
 
-*Documented against v1.0.169. See [`testing-ci.md`](testing-ci.md) for CI gate thresholds and calibration data.*
+*Documented against v1.0.169. See [`ci.md`](ci.md) and [`e2e.md`](e2e.md) for CI gate thresholds and calibration data.*
 
-> Documentada para v1.0.169. Consulta [`testing-ci.md`](testing-ci.md) para los umbrales de los gates de CI y los datos de calibración.
+> Documentada para v1.0.169. Consulta [`ci.md`](ci.md) y [`e2e.md`](e2e.md) para los umbrales de los gates de CI y los datos de calibración.

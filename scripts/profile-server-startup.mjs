@@ -15,7 +15,7 @@
 // the WORST (max) launch→listen measurement, and exits non-zero when it
 // exceeds the conservative budget (--budget-ms, default 2000). The .github/
 // workflows/test.yml job `startup-perf-gate` runs exactly this mode; the
-// threshold and its calibration data live in docs/testing-ci.md section 10.
+// threshold and its calibration data live in docs/ci.md section 6.
 // Report-only mode (no --gate) keeps the original #309 diagnostics: the 500 ms
 // reference budget is printed, never enforced, and the loose in-suite ceiling
 // stays in model-router/test/server-startup-profile.test.mjs.
@@ -145,7 +145,7 @@ async function runChild(home) {
  * (exit 1) when it exceeds `--budget-ms` (default GATE_BUDGET_MS). Worst-of-N
  * rather than a mean keeps the gate honest about tail latency; the budget
  * itself carries the anti-flakiness margin over the calibrated baseline
- * (docs/testing-ci.md section 10).
+ * (docs/ci.md section 6).
  */
 const GATE_BUDGET_MS = 2000; // conservative CI ceiling: ~10x the calibrated cold-boot baseline
 const GATE_RUNS = 3;
@@ -177,7 +177,7 @@ async function runGate() {
     if (verdict === "FAIL") {
         console.error(
             `startup perf gate: server boot regressed past the ${budgetMs}ms budget ` +
-                "(threshold and calibration: docs/testing-ci.md section 10)"
+                "(threshold and calibration: docs/ci.md section 6)"
         );
         process.exit(1);
     }
@@ -188,8 +188,8 @@ async function main() {
     if (process.argv.includes("--child")) return runChild(process.argv[2]);
 
     // Issue #544 CI gate mode: worst-of-N cold boots must stay under a
-    // conservative budget. Threshold + calibration data: docs/testing-ci.md
-    // section 10. Report-only mode is everything below this branch.
+    // conservative budget. Threshold + calibration data: docs/ci.md
+    // section 6. Report-only mode is everything below this branch.
     if (process.argv.includes("--gate")) return runGate();
 
     const runs = (() => {

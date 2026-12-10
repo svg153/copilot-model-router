@@ -3,7 +3,7 @@
 //   1. the `profile:startup:gate` script in package.json,
 //   2. the `startup-perf-gate` job in .github/workflows/test.yml (blocking),
 //   3. GATE_BUDGET_MS in scripts/profile-server-startup.mjs,
-//   4. the documented threshold + policy marker in docs/testing-ci.md section 10.
+//   4. the documented threshold + policy marker in docs/ci.md section 6.
 // Plus the acceptance proof: an artificial regression (a budget smaller than
 // any real boot) makes the gate exit non-zero, while the real budget passes.
 
@@ -55,8 +55,8 @@ test("GATE_BUDGET_MS in the script matches the documented 2000 ms threshold", as
     const budget = /const GATE_BUDGET_MS = (\d+);/.exec(script);
     assert.ok(budget, "GATE_BUDGET_MS literal not found in scripts/profile-server-startup.mjs");
 
-    const doc = await read("docs/testing-ci.md");
-    assert.match(doc, /## 10\. Server startup performance gate/, "section 10 missing from docs/testing-ci.md");
+    const doc = await read("docs/ci.md");
+    assert.match(doc, /## 6\. Server startup performance gate/, "section 6 missing from docs/ci.md");
     assert.ok(
         doc.includes(`**Threshold: ${budget[1]} ms**`),
         `documented threshold drifted from GATE_BUDGET_MS (${budget[1]} ms)`

@@ -460,7 +460,7 @@ args: {
 
 All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
-Pruebas, lint, ficheros dorados y las tandas end-to-end se ejecutan en cada PR; están listados en [`docs/testing-ci.md`](docs/testing-ci.md), y el flujo completo de golden files vive en [`docs/golden-files.md`](docs/golden-files.md).
+Pruebas, lint, ficheros dorados y las tandas end-to-end se ejecutan en cada PR; están listados en [`docs/testing.md`](docs/testing.md), [`docs/ci.md`](docs/ci.md) y [`docs/e2e.md`](docs/e2e.md), y el flujo completo de golden files vive en [`docs/golden-files.md`](docs/golden-files.md).
 
 ### Comandos
 
@@ -474,7 +474,7 @@ scripts reales (issue #589):
 | `npm test` | Suite de pruebas unitarias de `model-router/test/`. |
 | `npm run test:isolated` | Mismas pruebas, pero cada fichero en un proceso aislado. |
 | `npm run test:coverage` | Suite completa con cobertura experimental de Node. |
-| `npm run test:coverage:check` | Gate de regresión de cobertura: falla si la cobertura de líneas/ramas/funciones baja de los mínimos documentados en `docs/testing-ci.md` (issue #374). |
+| `npm run test:coverage:check` | Gate de regresión de cobertura: falla si la cobertura de líneas/ramas/funciones baja de los mínimos documentados en `docs/ci.md` (issue #374). |
 | `npm run smoke` | Smoke de sintaxis: `node --check` sobre todos los `.mjs` del repo. |
 | `npm run e2e` | End-to-end real: arranca el servidor loopback y ejercita los flujos. |
 | `npm run e2e:renderer` | Flujos del renderer (mitad cliente) contra el servidor real. |
@@ -1181,7 +1181,9 @@ El README es un resumen de inicio rápido. El detalle vive en documentos modular
 | `docs/server-internals.md` | Interior del servidor: timeout de inactividad por petición (issue #278) y la estructura modular de la ronda 14 (issue #337). |
 | `docs/sdk-contract.md` | Contrato del SDK de Copilot: qué superficies de `@github/copilot-sdk/extension` fijan los contract tests y cómo falla CI ante un drift (issue #501). |
 | `docs/repo-hygiene.md` | Higiene del repositorio: política y scripts de limpieza de ramas (`scripts/prune-branches.mjs` y `scripts/cleanup-task-branches.mjs`) (issues #459 y #531). |
-| `docs/testing-ci.md` | Todos los gates de pruebas, lint, goldens y end-to-end, en local y en CI (issue #337). |
+| `docs/testing.md` | Gates de pruebas locales: comandos, seams de test, cifras del README, política de Node.js y presupuestos de timing (issue #923, partiendo #337).
+| `docs/ci.md` | Qué ejecuta CI y sus políticas: cobertura, disparo de releases, pin de actions, auditoría, gate de arranque y validación YAML (issue #923, partiendo #337).
+| `docs/e2e.md` | Tandas end-to-end y benches de performance: renderer, hot-paths, cold start, reintento acotado y latencia de rutas (issue #923, partiendo #337). |
 | `docs/snapshot-weight-strategy.md` | Decisión de peso de `models-enriched.json`: métricas medidas, campos que más bytes cuestan y disparadores de revisión (issue #468). |
 | `docs/theming.md` | Cómo el panel sigue el tema de VS Code: tokens `--vscode-*` en `styles-theme.mjs` y conmutación en caliente (issue #641). |
 | `docs/troubleshooting.md` | Manual de operaciones: conflictos de lock 412, fallos del startup-perf-gate, reintentos de npm audit en CI y depuración de conexiones SSE (issue #573). |

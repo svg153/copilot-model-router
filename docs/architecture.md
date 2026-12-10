@@ -188,8 +188,8 @@ or `scripts/**` (issue #427 — the operational scripts are part of the product
 surface), or when started manually via `workflow_dispatch`. Docs, workflows,
 READMEs, `CHANGELOG.md` and `.software-factory/**` never trigger a release, and
 the bot's own bump/CHANGELOG commits cannot recurse (they touch neither trigger
-path and carry `[skip ci]`). Full policy: [`testing-ci.md`](testing-ci.md)
-section 7.
+path and carry `[skip ci]`). Full policy: [`ci.md`](ci.md)
+section 3.
 
 ES: solo se publica un release cuando un push a `main` toca `model-router/**` o
 `scripts/**` (issue #427 — los scripts operativos forman parte de la superficie
@@ -197,7 +197,7 @@ del producto), o cuando se arranca manualmente vía `workflow_dispatch`. Los
 docs, los workflows, los README, `CHANGELOG.md` y `.software-factory/**` nunca
 disparan un release, y los commits propios del bot (bump/CHANGELOG) no pueden
 recursar (no tocan ningún path de disparo y llevan `[skip ci]`). Política
-completa: [`testing-ci.md`](testing-ci.md) sección 7.
+completa: [`ci.md`](ci.md) sección 3.
 
 ---
 

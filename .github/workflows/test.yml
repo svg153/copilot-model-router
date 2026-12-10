@@ -51,7 +51,7 @@ jobs:
 
       - name: npm audit supply-chain gate (#542)
         # Supply-chain: fail the PR when the dependency tree gains a high or
-        # critical vulnerability (docs/testing-ci.md section 9). Linux-only,
+        # critical vulnerability (docs/ci.md section 5). Linux-only,
         # like the other gates in this job — the audit result is OS-independent.
         # No secrets: npm audit reads package-lock.json and queries the public
         # advisory database only.
@@ -181,8 +181,8 @@ jobs:
       - name: Verify canonical test-command prose (#768)
         # Fails when any .md file re-introduces the stale bare-directory prose
         # `node --test model-router/test/` (MODULE_NOT_FOUND on Node 22/24, no
-        # NODE_ENV=test). The canonical command is `npm test`; docs/testing-ci.md
-        # is exempt because it describes CI verbatim.
+        # NODE_ENV=test). The canonical command is `npm test`; docs/testing.md,
+        # docs/ci.md and docs/e2e.md are exempt because they describe CI verbatim.
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-docs-commands.mjs
 
@@ -244,14 +244,14 @@ jobs:
         # a gate: scripts/check-coverage.mjs runs the same unit suite with
         # --experimental-test-coverage and fails when the "all files" summary
         # drops below the documented floors (lines 91 / branches 85 /
-        # functions 84 — see docs/testing-ci.md section 4). Still pinned to one
+        # functions 84 — see docs/ci.md section 2). Still pinned to one
         # matrix leg (ubuntu + Node 22, like the other single-leg gates) so the
         # coverage rerun does not quadruple the job cost. Since #469 the script
         # also runs a preflight probe of the pin-validation tests alone first,
         # so the Node 22 hook-ordering anomaly that blocked #458 is diagnosed
         # up front instead of hiding inside a full-suite failure; the #469
-        # mitigations do not relax the floors (current floors: docs/testing-ci.md
-        # section 4).
+        # mitigations do not relax the floors (current floors: docs/ci.md
+        # section 2).
         if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         shell: bash
         run: npm run test:coverage:check
@@ -267,7 +267,7 @@ jobs:
     # loopback server in a child process 3 times, takes the worst process-start
     # -> listening measurement and fails when it exceeds the documented budget
     # (scripts/profile-server-startup.mjs --gate; threshold + calibration data
-    # in docs/testing-ci.md section 10). The script has zero dependencies, so
+    # in docs/ci.md section 6). The script has zero dependencies, so
     # no npm install is needed here — checkout + node is the whole setup.
     # Blocking by design: no continue-on-error (machine-checked by
     # model-router/test/startup-perf-gate-policy.test.mjs).
@@ -292,7 +292,7 @@ jobs:
     # 960-model catalog, renderRouters over 40 routers and
     # computeImportProfileDiff over a 200-item bulk profile — measured with
     # performance.now() on the shipped client code in a vm (headless, no
-    # browser, no server). Budgets (docs/testing-ci.md section 12): SOFT
+    # browser, no server). Budgets (docs/e2e.md section 1): SOFT
     # >1.5x baseline warns and exits 0; HARD >3x baseline exits 1.
     # NON-BLOCKING during the stabilization phase: the job-level
     # continue-on-error keeps a budget breach visible without turning CI red
@@ -320,7 +320,7 @@ jobs:
     # cache miss/hit paths) and bulkUpsert200 on POST /routers/import-bulk —
     # measured with performance.now() on the shipped server code in-process
     # (headless, no sockets, throwaway COPILOT_HOME). Budgets
-    # (docs/testing-ci.md section 13): SOFT >1.5x baseline warns and exits 0;
+    # (docs/e2e.md section 2): SOFT >1.5x baseline warns and exits 0;
     # HARD >3x baseline exits 1. NON-BLOCKING during the stabilization phase,
     # same promotion path as renderer-perf-bench (#789): the job-level
     # continue-on-error keeps a budget breach visible without turning CI red
@@ -352,13 +352,13 @@ jobs:
     # (worst cold starts 59.3 / 91.2 / 84.4 ms) calibrated the budget and the
     # job-level continue-on-error was removed (the #789/#804/#429 promotion
     # path). Machine-checked by model-router/test/startup-bench-policy.test.mjs.
-    # Threshold + calibration data: docs/testing-ci.md — section 14 below.
+    # Threshold + calibration data: docs/e2e.md — section 3 below.
     # Issue #880 adds two request-path phases to the same script:
     # routing-resolution against an absolute p95 budget (STARTUP_RESOLVE_BUDGET_MS,
     # default 10 ms) and the save+apply HTTP round-trip against the per-platform
     # entry in scripts/startup-bench.baseline.json with an asymmetric relative band
     # (±15% strict degradation; improvement only breaches below anchor × 0.4, i.e.
-    # --band-floor 0.6) and retries (docs/testing-ci.md — section 16). Issue #899
+    # --band-floor 0.6) and retries (docs/e2e.md — section 5). Issue #899
     # aligned the linux anchor with THIS job's real runtime: it is derived from 9
     # gated runs of this job (ubuntu-latest, node v22.23.5) measuring httpRoundTrip
     # p95 5.385–9.474 ms (median 6.4 ms); the 10.5 ms anchor keeps ≥20% margin on
@@ -394,7 +394,7 @@ jobs:
     # every metric stably above the documented floors (90/85/84 at the time;
     # 91/85/84 after the #860 ratchet) with zero
     # variance. Per the issue's decision rule a stably above-floor runtime
-    # joins the gate: this job (docs/testing-ci.md section 4, policy marker)
+    # joins the gate: this job (docs/ci.md section 2, policy marker)
     # now runs scripts/check-coverage.mjs on the newest major, renamed from
     # the informational #414 leg, and blocks the build on a regression. The
     # floors and the matrix (["22","24"]) are unchanged (#429); the #425
