@@ -436,6 +436,7 @@ scripts (issue #589):
 | `npm run audit` | Dependency audit (`npm audit --audit-level=high`). |
 | `npm run audit:retry` | Retries `npm run audit` up to 3 times with back-off, as in CI; a real vulnerability report fails without retrying. |
 | `npm run goldens:check` | Checks the renderer golden pins in check mode. |
+| `npm run goldens:guard` | Byte-exact guard (issue #922): regenerates the goldens into a temp dir and compares them byte-for-byte with the committed pins; never writes to the repo. |
 | `npm run goldens:update` | Updates the golden files in write mode; requires explicit confirmation with `--yes` or `UPDATE_GOLDENS=1` (issue #261). |
 | `npm run regen-golden` | Regenerates the golden files under supervision. |
 | `npm run profile:startup:gate` | Measures the server startup cost and applies the performance gate. |

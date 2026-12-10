@@ -195,6 +195,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: npm run goldens:check
 
+      - name: Guard byte-exact golden freshness (#922)
+        # Stricter companion to the #261 gate above: regenerates every pinned
+        # golden into a throwaway temp dir (scripts/check-goldens.mjs) and
+        # compares byte-for-byte with the committed pins, failing on stale,
+        # missing or orphaned goldens. Read-only: it never writes to the repo.
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run goldens:guard
+
       - name: Run test suite
         # Issue #520: run the whole unit tree via scripts/run-tests.mjs
         # (the same command as `npm test`) instead of the two explicit globs,

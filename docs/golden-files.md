@@ -100,6 +100,22 @@ false failures: a PR that did not touch the renderer stays green.
 Como la comprobación es de solo lectura y pasa con el árbol limpio, nunca introduce
 falsos fallos: una PR que no toca el renderer sigue en verde.
 
+Since issue #922 a second, stricter gate runs right after it:
+`npm run goldens:guard` (`scripts/check-goldens.mjs`) regenerates every pinned
+golden into a throwaway temp dir and compares the rendered bytes
+**byte-for-byte** with the committed files, failing on stale, missing or orphaned
+pins. It never writes to the repo and shares the pin registry of
+`scripts/update-goldens.mjs`, so there is a single source of truth for what a
+golden is.
+
+Desde la issue #922 corre justo detrás un segundo gate más estricto:
+`npm run goldens:guard` (`scripts/check-goldens.mjs`) regenera cada golden fijado
+en un directorio temporal desechable y compara los bytes renderizados
+**byte a byte** con los ficheros commiteados, fallando ante pines obsoletos,
+ausentes u huérfanos. Nunca escribe en el repo y comparte el registro de pines de
+`scripts/update-goldens.mjs`, así que hay una única fuente de verdad de lo que es
+un golden.
+
 ---
 
 ## 3. Regenerating the goldens / Regenerar los goldens
@@ -142,6 +158,7 @@ Cuando entra un cambio deliberado en el renderer:
 | Command | What it does | Exit codes |
 | --- | --- | --- |
 | `npm run goldens:check` | Verify only, never writes. This is the CI gate. Fails (`1`) on drift. | `0` in sync · `1` drift |
+| `npm run goldens:guard` | Byte-exact companion gate (#922): regenerates into a temp dir and compares byte-for-byte; fails on stale, missing or orphan pins. Never writes to the repo. | `0` in sync · `1` drift · `2` usage |
 | `npm run goldens:update -- --dry-run` | Show what an update would change, without writing. | `0` |
 | `npm run goldens:update -- --yes` | Regenerate and write the changed pins, then re-verify them against the renderer. | `0` ok · `1` still stale |
 | `npm run goldens:update -- --yes --prune` | Also delete golden files no pinned module writes. | `0` · `1` |
