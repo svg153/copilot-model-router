@@ -10,6 +10,18 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.195] - 2026-12-10
+
+- docs: make commit-msg hook activation visible in CONTRIBUTING and READMEs (#947) ([#947](https://github.com/svg153/copilot-model-router/pull/947))
+- docs: ES/EN heading-parity gate for thematic docs + CI step (#948) ([#948](https://github.com/svg153/copilot-model-router/pull/948))
+- a11y wave 2: focus, ARIA and contrast in Routers, History and Health panels (#944) ([#949](https://github.com/svg153/copilot-model-router/pull/949))
+- ci: exact per-round PR collection and trailing newline in round-summary (#945) ([#950](https://github.com/svg153/copilot-model-router/pull/950))
+- feat(release): SHA256 integrity for release assets (#946 area) ([#951](https://github.com/svg153/copilot-model-router/pull/951))
+- test(a11y): structural role/label/focus sweep for renderer panels (#946) ([#952](https://github.com/svg153/copilot-model-router/pull/952))
+- test(e2e): import routing.json flow (dry-run -> apply -> 412) and Historial restore (#940) ([#953](https://github.com/svg153/copilot-model-router/pull/953))
+- perf(renderer): recorte del bundle eager con guard de presupuesto (issue #942) ([#954](https://github.com/svg153/copilot-model-router/pull/954))
+- feat: model comparator (cost/latency) using the latency probe (issue #943) ([#955](https://github.com/svg153/copilot-model-router/pull/955))
+
 ## [1.0.194] - 2026-12-10
 
 - No pull requests recorded in the release notes.
