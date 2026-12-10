@@ -79,7 +79,14 @@ function renderRouterEditor(router) {
 
   var routesHost = el("div", {});
   draft.routes.forEach(function (route, index) {
-    var row = el("div", { className: "card", style: { marginTop: "8px" } });
+    // Issue #938 (a11y wave 2): cada fila de ruta es un grupo ARIA con
+    // nombre — los campos que contiene (inputs/selects con <label>) quedan
+    // agrupados y anunciados como «Ruta N».
+    var row = el("div", {
+      className: "card",
+      style: { marginTop: "8px" },
+      attrs: { role: "group", "aria-label": L("Ruta " + (index + 1), "Route " + (index + 1)) }
+    });
     row.append(el("label", { className: "meter", style: { gridTemplateColumns: "120px minmax(0, 1fr)" } }, [
       el("span", { className: "tiny muted", textContent: L("Nombre de ruta", "Route name") }),
       el("input", { type: "text", value: route.name, oninput: function (event) { route.name = event.target.value; } })
@@ -126,7 +133,20 @@ function renderRouterEditor(router) {
       row.append(el("button", {
         className: "danger mini",
         textContent: L("Quitar ruta", "Remove route"),
-        onclick: function () { draft.routes.splice(index, 1); renderRouterEditor(router || draft); }
+        onclick: function () {
+          // Issue #938: el repintado debe conservar el draft ya mutado. Pasar
+          // "router || draft" re-clonaba desde el snapshot anterior y el
+          // splice (y cualquier edición tecleada) se perdía en el repintado.
+          draft.routes.splice(index, 1);
+          renderRouterEditor(null);
+          // Issue #938 (a11y wave 2): el repintado destruye el botón pulsado;
+          // sin esto el foco caería al <body> y el usuario de teclado perdería
+          // su sitio. Vuelve al botón «+ Añadir ruta» (id estable, único).
+          var addRoute = document.getElementById("routerAddRoute");
+          if (addRoute && typeof addRoute.focus === "function") {
+            try { addRoute.focus(); } catch (_) { /* nodo no enfocable */ }
+          }
+        }
       }));
     }
     routesHost.append(row);
@@ -156,7 +176,13 @@ function renderRouterEditor(router) {
   host.append(el("div", { style: { marginTop: "8px", display: "flex", gap: "6px" } }, [
     el("button", {
       className: "mini", textContent: L("+ Añadir ruta", "+ Add route"),
-      onclick: function () { draft.routes.push(blankRouterRoute()); renderRouterEditor(router || draft); }
+      attrs: { id: "routerAddRoute" },
+      onclick: function () {
+        draft.routes.push(blankRouterRoute());
+        // Issue #938: igual que en «Quitar ruta» — re-clonar desde el snapshot
+        // anterior perdía el push y cualquier edición tecleada del draft.
+        renderRouterEditor(null);
+      }
     }),
     el("button", {
       className: "primary", textContent: router ? L("Guardar cambios", "Save changes") : L("Guardar router", "Save router"),

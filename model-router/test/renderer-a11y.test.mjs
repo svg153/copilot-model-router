@@ -8,6 +8,10 @@ import { createContext, runInContext } from "node:vm";
 import { CORE_DOM } from "../renderer/core-dom.mjs";
 import { CLIENT_CATALOG } from "../renderer/client-catalog.mjs";
 import { CLIENT_BENCH } from "../renderer/client-bench.mjs";
+import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
+import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
+import { CLIENT_ROUTERS } from "../renderer/client-routers.mjs";
+import { STYLES } from "../renderer/styles.mjs";
 
 const L = (es) => es;
 
@@ -30,7 +34,8 @@ function makeNode(tag) {
         setAttribute(name, value) { node.attrs[name] = String(value); },
         getAttribute(name) { return name in node.attrs ? node.attrs[name] : null; },
         replaceChildren() { for (const c of node.children) c.parentNode = null; node.children = []; },
-        focus() {},
+        get lastChild() { return node.children.length ? node.children[node.children.length - 1] : null; },
+        focus() { node.focuses = (node.focuses || 0) + 1; },
         addEventListener() {},
     };
     return node;
@@ -171,4 +176,224 @@ test("scatter: the svg chart has role=img plus an aria-label (#917)", () => {
     assert.equal(svgs.length, 1, "el render produce un único svg");
     assert.equal(svgs[0].attrs.role, "img");
     assert.ok(svgs[0].attrs["aria-label"], "el svg role=img necesita nombre accesible");
+});
+
+// ---------------------------------------------------------------------------
+// Issue #938: a11y wave 2 — paneles Routers, Historial y Salud.
+// ---------------------------------------------------------------------------
+
+test("historial: la lista de entradas anuncia role/aria-label y su status es live (#938)", () => {
+    const document = makeDocument(["routerHistoryList", "routerHistoryStatus"]);
+    const sandbox = {
+        console,
+        document,
+        L,
+        routerHistory: {
+            entries: [
+                { at: "2026-12-10T10:00:00.000Z", event: "save", router: "default" },
+                { at: "2026-12-09T09:00:00.000Z", event: "apply", router: null },
+            ],
+            undos: 3,
+            persistence: { cap: 50 },
+        },
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_HISTORY, sandbox);
+    sandbox.renderRouterHistory();
+
+    const host = document.nodes.get("routerHistoryList");
+    assert.equal(host.attrs.role, "list", "el <ul> necesita rol de lista explícito (el CSS quita las viñetas)");
+    assert.equal(host.attrs["aria-label"], "Entradas del historial de routers");
+    const items = collect(host, "li");
+    assert.equal(items.length, 2, "una <li> por entrada");
+    assert.ok(items[0].textContent.includes("save"), "la fila nombra el evento");
+    assert.ok(document.nodes.get("routerHistoryStatus").textContent.includes("2"),
+        "el status resume el conteo de entradas");
+});
+
+test("historial: el modal de restaurar nombra ambos botones y enfoca «Restaurar» (#938)", () => {
+    const document = makeDocument([]);
+    const modal = makeNode("div");
+    const sandbox = {
+        console,
+        document,
+        L,
+        routerHistory: null,
+        modalChrome: () => ({ modal, detach: () => {} }),
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_HISTORY, sandbox);
+    sandbox.restoreHistorySnapshot();
+
+    const buttons = collect(modal, "button");
+    assert.equal(buttons.length, 2, "el modal expone Cancelar + Restaurar");
+    for (const button of buttons) {
+        assert.equal(button.type, "button", "todo botón del modal es type=button");
+        assert.ok(button.textContent.length > 0, "cada botón lleva nombre accesible por texto");
+    }
+    const go = buttons.find((b) => b.textContent === "Restaurar");
+    assert.ok(go, "el botón destructivo se llama Restaurar");
+    assert.equal(go.focuses, 1, "el foco viaja al confirm button al abrir el modal");
+    const cancel = buttons.find((b) => b.textContent === "Cancelar");
+    assert.ok(cancel.focuses === undefined, "el foco no queda en Cancelar");
+});
+
+test("salud: el panel es una live region polite y defs conserva pares dt/dd (#938)", () => {
+    const document = makeDocument(["routerHealth"]);
+    let defPairs = null;
+    const sandbox = {
+        console,
+        document,
+        L,
+        state: { roles: { orchestrate: { model: "gpt-6.2-sol" } }, subagents: {} },
+        failoverTrail: null,
+        failoverTrailParts: () => ({ servedBy: "server", fallbackUsed: false, attempts: [] }),
+        defs: (_id, pairs) => { defPairs = pairs; },
+        routerHealthDrift: { checked: true, stale: [] },
+        routerHealthMetrics: null,
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_HEALTH, sandbox);
+    sandbox.renderRouterHealth();
+
+    assert.equal(document.nodes.get("routerHealth").attrs["aria-live"], "polite",
+        "el refresco del panel se anuncia sin interrumpir");
+    assert.ok(Array.isArray(defPairs) && defPairs.length === 4, "defs recibe los cuatro pares");
+    for (const [label, value] of defPairs) {
+        assert.ok(typeof label === "string" && label.length > 0, "cada dt tiene etiqueta");
+        assert.ok(typeof value === "string" && value.length > 0, "cada dd tiene texto (ausente = «n/a»)");
+    }
+    assert.ok(defPairs[1][1].includes("gpt-6.2-sol"), "los pins activos se listan");
+});
+
+function mountRoutersTab(routers) {
+    const document = makeDocument(["routersList", "routerEditor", "routersUndoInfo"]);
+    const sandbox = {
+        console,
+        document,
+        L,
+        routers,
+        routersRevision: 7,
+        routersUndos: 2,
+        state: { activeRouter: routers.length ? { name: routers[0].name } : null },
+        effortLevels: ["low", "high"],
+        modelPolicies: ["preferred", "required"],
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_ROUTERS, sandbox);
+    return { sandbox, document };
+}
+
+const routersFixture = [
+    {
+        name: "default", displayName: "Por defecto", switching: "manual", priority: 0,
+        routes: [{ name: "fast", models: ["gpt-6.2-sol"], effort: "", when: "", guidance: "", enforcement: "preferred" }],
+    },
+    {
+        name: "legacy", switching: "auto", priority: 1,
+        routes: [
+            { name: "a", models: ["m1"], effort: "low", when: "w", guidance: "g", enforcement: "required" },
+            { name: "b", models: ["m2"], effort: "", when: "", guidance: "", enforcement: "preferred" },
+        ],
+    },
+];
+
+test("routers: la pila de tarjetas es una lista ARIA con un listitem por router (#938)", () => {
+    const { sandbox, document } = mountRoutersTab(routersFixture);
+    sandbox.renderRouters();
+
+    const host = document.nodes.get("routersList");
+    assert.equal(host.attrs.role, "list");
+    assert.equal(host.attrs["aria-label"], "Routers guardados");
+    const cards = host.children.filter((child) => child.attrs.role === "listitem");
+    assert.equal(cards.length, routersFixture.length, "una <card> role=listitem por router");
+    assert.ok(collect(cards[0], "strong").some((s) => s.textContent.includes("Por defecto")),
+        "la tarjeta anuncia el displayName");
+
+    // Sin routers el host deja de anunciarse como lista (solo el mensaje).
+    const empty = mountRoutersTab([]);
+    empty.sandbox.renderRouters();
+    assert.equal(empty.document.nodes.get("routersList").attrs.role, "presentation");
+});
+
+test("routers: cada fila de ruta es un grupo ARIA nombrado y sus campos tienen <label> (#938)", () => {
+    const { sandbox, document } = mountRoutersTab(routersFixture);
+    sandbox.renderRouterEditor(routersFixture[1]);
+
+    const host = document.nodes.get("routerEditor");
+    const groups = collect(host, "div").filter((n) => n.attrs.role === "group");
+    assert.equal(groups.length, 2, "una fila por ruta del router editado");
+    assert.equal(groups[0].attrs["aria-label"], "Ruta 1");
+    assert.equal(groups[1].attrs["aria-label"], "Ruta 2");
+
+    // Todo input/select dentro del editor queda envuelto en un <label>
+    // (nombre accesible por ancestro) — wave 1 (#925) ya lo fijaba para el
+    // editor; esto lo exige también para las filas de ruta.
+    for (const field of [...collect(host, "input"), ...collect(host, "select")]) {
+        let labeled = Boolean(field.attrs["aria-label"]);
+        let node = field;
+        while (node && !labeled) {
+            if (node.tag === "label") labeled = true;
+            node = node.parentNode;
+        }
+        assert.ok(labeled, `el campo <${field.tag}> necesita nombre accesible`);
+    }
+
+    // Botones del panel: nombre accesible por texto o aria-label.
+    for (const button of collect(host, "button")) {
+        assert.ok(button.textContent.length > 0 || button.attrs["aria-label"],
+            "todo botón del editor tiene nombre accesible");
+    }
+});
+
+test("routers: quitar una ruta devuelve el foco al botón «+ Añadir ruta» (#938)", () => {
+    // Editor en modo «nuevo router»: el draft se conserva entre repintados,
+    // así que el splice + re-render deja la fila quitada de verdad.
+    const { sandbox, document } = mountRoutersTab([]);
+    sandbox.renderRouterEditor(null);
+    const host = document.nodes.get("routerEditor");
+    const addBtn = collect(host, "button").find((b) => b.textContent === "+ Añadir ruta");
+    assert.ok(addBtn, "el editor expone «+ Añadir ruta»");
+    addBtn.onclick();
+
+    const host2 = document.nodes.get("routerEditor");
+    const removeBtns = collect(host2, "button").filter((b) => b.textContent === "Quitar ruta");
+    assert.equal(removeBtns.length, 2, "tras añadir hay dos filas con «Quitar ruta»");
+
+    // El botón pulsado vive en el árbol; tras el splice+repintado el renderer
+    // busca «routerAddRoute» por id para recuperar el foco de teclado.
+    const addStub = makeNode("button");
+    document.nodes.set("routerAddRoute", addStub);
+    removeBtns[0].onclick();
+
+    assert.equal(addStub.focuses, 1, "tras quitar la fila el foco vuelve a «+ Añadir ruta»");
+    const groupsAfter = collect(document.nodes.get("routerEditor"), "div").filter((n) => n.attrs.role === "group");
+    assert.equal(groupsAfter.length, 1, "queda una sola fila de ruta");
+});
+
+test("paneles: la paleta usada cumple contraste AA (WCAG 2.1) sobre el fondo del panel (#938)", () => {
+    function luminance(hex) {
+        const value = hex.replace("#", "");
+        const [r, g, b] = [0, 2, 4].map((i) => parseInt(value.slice(i, i + 2), 16) / 255)
+            .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    function ratio(fg, bg) {
+        const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+    // Tokens de texto usados por los paneles Routers/Historial/Salud sobre el
+    // fondo claro del panel (#ffffff, fallback del theme fuera de VS Code).
+    const pairs = [
+        ["#1f2328", "texto por defecto"],
+        ["#59636e", "texto muted"],
+        ["#1a7f37", "verde ok/tone"],
+        ["#cf222e", "rojo danger/tone"],
+        ["#9a6700", "ámbar warn/tone"],
+    ];
+    for (const [hex, label] of pairs) {
+        assert.ok(STYLES.includes(hex), `el token ${hex} (${label}) sigue en la paleta; si cambió, recalcula el ratio`);
+        const value = ratio(hex, "#ffffff");
+        assert.ok(value >= 4.5, `${label} ${hex} sobre #ffffff: ratio ${value.toFixed(2)} < 4.5 (AA texto normal)`);
+    }
 });

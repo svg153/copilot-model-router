@@ -26,7 +26,7 @@ verificación de contraste de la paleta en `styles-constants.mjs`.
 
 | Archivo:línea (main) | Hallazgo | Motivo del diferimiento |
 |----------------------|----------|-------------------------|
-| `client-routers.mjs:52,70,85,89,93,106,110,113`; `client-routers-core.mjs:105,132` | Inputs/selects del panel de routers sin nombre accesible | Territorio de la issue #915 (panel en construcción en paralelo); se evita tocar `client-routers*` para no generar conflictos de merge. **Follow-up: «Historial/routers panel a11y» tras #915.** |
+| `client-routers.mjs:52,70,85,89,93,106,110,113`; `client-routers-core.mjs:105,132` | Inputs/selects del panel de routers sin nombre accesible | Territorio de la issue #915 (panel en construcción en paralelo); se evita tocar `client-routers*` para no generar conflictos de merge. **Follow-up: «Historial/routers panel a11y» tras #915.** ✅ Resuelto en wave 2 (issue #938), ver sección inferior. |
 | `client-bench.mjs` (tabla bench, `th` con `role="button"` + `aria-sort` + `tabindex`) | Cabeceras ordenables sin `scope` | Patrón aceptado: el `role="button"` redefine la semántica de cabecera (la celda actúa como control ordenable y se autodescribe con `aria-sort`). Sin acción. |
 
 ## Verificado como conforme (sin cambios)
@@ -54,3 +54,55 @@ juguete del repo):
 
 Goldens regenerados con `node scripts/update-goldens.mjs --yes` (client-catalog.js,
 client-bench.js, client-core.js, renderer.html).
+
+---
+
+# Wave 2 — round 37 (issue #938): foco, ARIA y contraste en paneles Routers, Historial y Salud
+
+Alcance: `model-router/renderer/` sobre `origin/main` (0cf978e). Cierra los hallazgos
+diferidos en la auditoría round 36 (#917) que quedaron como follow-up tras #915, y añade
+las superficies nuevas: panel Routers (`client-routers.mjs`, `client-routers-core.mjs`),
+Historial (`client-history.mjs`) y Salud (`client-health.mjs`).
+
+## Hallazgos corregidos en wave 2
+
+| # | Archivo:línea (main) | Hallazgo | Criterio | Fix |
+|---|----------------------|----------|----------|-----|
+| 1 | `client-history.mjs` (`renderRouterHistory`) | La lista de entradas del historial no declara semántica de lista; un lector de pantalla no anuncia cuántas entradas hay | 1.3.1 | `role="list"` + `aria-label` «Entradas del historial de routers» en el contenedor |
+| 2 | `client-health.mjs` (`renderRouterHealth`) | El panel de salud se repinta sin anuncio: los cambios de estado no se comunican a lectores de pantalla | 4.1.3 | `aria-live="polite"` en el contenedor del panel |
+| 3 | `client-routers-core.mjs` (`renderRouters`) | Las tarjetas de routers guardados son `div` anónimos; el panel vacío no se excluye del árbol de accesibilidad | 1.3.1 / 4.1.2 | `role="list"` + `aria-label` «Routers guardados»; cada tarjeta `role="listitem"`; `role="presentation"` en el estado vacío |
+| 4 | `client-routers.mjs` (`renderRouterEditor`) | Las filas de ruta no agrupan sus controles; los inputs/selects de ruta carecían de contexto accesible | 1.3.1 | Cada fila `role="group"` con `aria-label` «Ruta N» |
+| 5 | `client-routers.mjs` (`renderRouterEditor`) | Pulsar «Quitar ruta» destruye el botón enfocado: el foco caería al `<body>` y el usuario de teclado perdería su sitio | 2.4.3 | El botón «+ Añadir ruta» recibe `id="routerAddRoute"` y el handler de «Quitar ruta» devuelve el foco ahí tras el repintado |
+
+## Bug estrechamente acoplado corregido
+
+Los handlers de «+ Añadir ruta» y «Quitar ruta» repintaban con `renderRouterEditor(router
+|| draft)`: al pasar el parámetro `router` (un snapshot previo del draft) el repintado
+re-clonaba desde ese snapshot y descartaba la mutación acabada de hacer — los cambios de
+rutas (y cualquier edición tecleada) se perdían en cada añadir/quitar, tanto en modo
+«router nuevo» como editando uno existente. Ahora los handlers repintan con
+`renderRouterEditor(null)`, que conserva el draft mutado. Sin este arreglo el foco
+devuelto en el hallazgo 5 señalaría una fila que sigue en pantalla.
+
+## Verificado como conforme (sin cambios)
+
+- Contraste AA de la paleta sobre fondo del panel (1.4.3): texto `#1f2328`, muted
+  `#59636e` ≈ 6.1:1, verde `#1a7f37` ≈ 5.1:1, rojo `#cf222e` ≈ 5.35:1, ámbar
+  `#9a6700` ≈ 4.87:1. Verificado por test contra `styles.mjs` (todos ≥ 4.5:1).
+- Sin `innerHTML` en el renderer; todo el DOM se construye con `el()`.
+- `no-store` y `ClientError` intactos: los cambios son solo de atributos ARIA/foco en el
+  renderer.
+
+## Tests
+
+`model-router/test/renderer-a11y.test.mjs` ampliado (+7 tests, 10 en total):
+
+1. Historial: `role="list"` + `aria-label` + resumen de estado.
+2. Modal de restaurar: botones `type="button"` y foco en «Restaurar».
+3. Salud: `aria-live="polite"` y los 4 pares `dt`/`dd`.
+4. Routers: `role="list"`/`listitem` y `role="presentation"` en vacío.
+5. Editor: filas `role="group"` y todo input/select de ruta con label accesible.
+6. Editor: «Quitar ruta» devuelve el foco a «+ Añadir ruta» y elimina la fila.
+7. Paleta: contraste AA (WCAG 2.1) de los tokens usados en los paneles.
+
+Goldens regenerados con `node scripts/update-goldens.mjs --yes`.
