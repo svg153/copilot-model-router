@@ -14,6 +14,8 @@ import { closeServer, removeTempDir } from "../suite-helpers.mjs";
 // client-*.mjs modules (same constants, smaller import graph).
 import { CLIENT_ROUTERS, CLIENT_ACTIONS } from "../../renderer/routing-view.mjs";
 import { CLIENT_CORE } from "../../renderer/catalog-view.mjs";
+// Issue #920: chunk bajo demanda del «Historial» (antes dentro del entry eager).
+import { CLIENT_HISTORY } from "../../renderer/client-history.mjs";
 
 export const stubCatalog = {
     providers: [
@@ -373,6 +375,12 @@ export function mountCoreClient(boot, { uiLang = "es", withRouters = false } = {
     // invoca tras un restore exitoso o un 412. Se montan después de CORE+ACTIONS
     // (como en la página real, todo concatenado) y pisan los stubs noop.
     if (withRouters) runInContext(CLIENT_ROUTERS, sandbox);
+    // Issue #920: el panel «Historial» vive ahora en un chunk bajo demanda
+    // (/panels/history.js); en el sandbox se simula el estado «chunk cargado»
+    // montando CLIENT_HISTORY tras el resto, para que loadRouterHistory /
+    // restoreHistorySnapshot / doRestoreHistory existan como en la página
+    // después de activar la pestaña Routers.
+    runInContext(CLIENT_HISTORY, sandbox);
     // A partir del boot, cada re-render cuenta (el DOM de juguete no se pinta).
     let renders = 0;
     sandbox.renderAll = () => { renders += 1; };

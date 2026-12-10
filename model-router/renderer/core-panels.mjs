@@ -1,0 +1,39 @@
+// Issue #920: on-demand panel chunk loader. Lives inside CLIENT_CORE so the
+// Routers tab wiring in the actions chunk can call ensurePanelChunk() without
+// the heavy panel code being in the eager entry. The loopback server serves
+// the chunk sources at /panels/health.js and /panels/history.js (Cache-Control:
+// no-store); the CSP script-src is 'self' + hashes, so same-origin external
+// scripts are allowed. No innerHTML — the chunks only declare plain function
+// declarations in the shared script scope.
+export const CORE_PANELS = String.raw`var panelChunks = {
+  health: { src: "/panels/health.js", status: "idle", queue: [] },
+  history: { src: "/panels/history.js", status: "idle", queue: [] }
+};
+
+function ensurePanelChunk(name, ready) {
+  var chunk = panelChunks[name];
+  if (!chunk) return;
+  if (typeof ready === "function") chunk.queue.push(ready);
+  if (chunk.status === "loaded") {
+    chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    return;
+  }
+  if (chunk.status === "loading") return;
+  chunk.status = "loading";
+  try {
+    var script = document.createElement("script");
+    script.src = chunk.src;
+    script.addEventListener("load", function () {
+      chunk.status = "loaded";
+      chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    });
+    script.addEventListener("error", function () {
+      // Keep the queue so a later activation can retry the injection.
+      chunk.status = "failed";
+    });
+    document.head.appendChild(script);
+  } catch (_) {
+    chunk.status = "failed";
+  }
+}
+`;

@@ -28,6 +28,9 @@ import {
 // Issue #889: trail of the last routerDecide decision (workflow.mjs records
 // it); null until the first decide, and the canvas then renders «n/a» rows.
 import { lastFailoverTrail } from "../../failover-trail-store.mjs";
+// Issue #920: on-demand panel chunks («Salud» #890, «Historial» #915) served
+// as same-origin scripts at /panels/<name>.js when the Routers tab activates.
+import { panelChunkSource } from "../panels-lazy.mjs";
 
 /**
  * Issue #770: RFC 9110 §8.8.3.2 If-None-Match match for the /vendor/ route.
@@ -120,6 +123,28 @@ export function createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDeg
                 res.end(cached.body);
             } catch {
                 sendJson(res, 404, { error: `${name} is not bundled`, code: "vendor-not-bundled" });
+            }
+            return true;
+        }
+
+        // Issue #920: on-demand panel chunks. Fixed allowlist of two names —
+        // no path walking. no-store keeps the code consistent with the server
+        // process that serves the page (the eager entry is no-store too).
+        if (url.pathname === "/panels/health.js" || url.pathname === "/panels/history.js") {
+            const name = url.pathname === "/panels/health.js" ? "health" : "history";
+            try {
+                const source = await panelChunkSource(name);
+                if (!source) {
+                    sendJson(res, 404, { error: "not found", code: "not-found" });
+                    return true;
+                }
+                res.writeHead(200, {
+                    "Content-Type": "text/javascript; charset=utf-8",
+                    "Cache-Control": "no-store",
+                });
+                res.end(source);
+            } catch {
+                sendJson(res, 500, { error: GENERIC_INTERNAL_ERROR, code: "internal-error" });
             }
             return true;
         }

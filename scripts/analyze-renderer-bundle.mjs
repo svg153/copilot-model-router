@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// Issue #920: renderer bundle analysis + regression gate.
+//
+// The canvas renderer has no bundler: the "bundle" is the inline <script>
+// built in renderer/index.mjs by concatenating the eager client-*.mjs string
+// modules. This script measures the byte size of that eager entry and of the
+// on-demand panel chunks (renderer/client-health.mjs, renderer/client-history.mjs)
+// so a PR can report the first-paint delta, and gates against regressions:
+// the eager entry must never grow past the recorded baseline.
+//
+//   node scripts/analyze-renderer-bundle.mjs              # human-readable table
+//   node scripts/analyze-renderer-bundle.mjs --json       # machine-readable
+//   node scripts/analyze-renderer-bundle.mjs --gate       # fail if eager > baseline
+//   node scripts/analyze-renderer-bundle.mjs --update-baseline  # record current eager size
+//
+// Exit codes: 0 ok · 1 gate failed · 2 usage/import error.
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BASELINE_FILE = join(REPO_ROOT, "scripts", "renderer-bundle.baseline.json");
+
+// The eager entry, in the exact concatenation order of renderer/index.mjs.
+const EAGER_MODULES = [
+    { spec: "./model-router/renderer/catalog-view.mjs", exports: ["CLIENT_CORE", "CLIENT_CATALOG", "CLIENT_BENCH", "CLIENT_GUIDE"] },
+    { spec: "./model-router/renderer/routing-view.mjs", exports: ["CLIENT_ROUTING", "CLIENT_ROUTERS", "CLIENT_ACTIONS"] },
+    { spec: "./model-router/renderer/scene-view.mjs", exports: ["CLIENT_SCENE"] },
+];
+
+// On-demand panel chunks (issue #920). Optional before the split lands, so a
+// missing module is reported as 0 bytes instead of crashing the analysis.
+const CHUNK_MODULES = [
+    { name: "health", spec: "./model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
+    { name: "history", spec: "./model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
+];
+
+async function measure() {
+    const eager = [];
+    for (const mod of EAGER_MODULES) {
+        const loaded = await import(new URL(mod.spec, `file://${REPO_ROOT.replace(/\\/g, "/")}/`).href);
+        for (const name of mod.exports) {
+            eager.push({ name, bytes: Buffer.byteLength(loaded[name] ?? "", "utf8") });
+        }
+    }
+    const chunks = [];
+    for (const mod of CHUNK_MODULES) {
+        const url = new URL(mod.spec, `file://${REPO_ROOT.replace(/\\/g, "/")}/`).href;
+        let bytes = 0;
+        if (existsSync(new URL(url))) {
+            const loaded = await import(url);
+            bytes = Buffer.byteLength(loaded[mod.export] ?? "", "utf8");
+        }
+        chunks.push({ name: mod.name, bytes });
+    }
+    const eagerBytes = eager.reduce((sum, m) => sum + m.bytes, 0);
+    const chunkBytes = chunks.reduce((sum, m) => sum + m.bytes, 0);
+    return { eager, chunks, eagerBytes, chunkBytes, totalBytes: eagerBytes + chunkBytes };
+}
+
+function readBaseline() {
+    if (!existsSync(BASELINE_FILE)) return null;
+    try {
+        return JSON.parse(readFileSync(BASELINE_FILE, "utf8"));
+    } catch {
+        return null;
+    }
+}
+
+const args = process.argv.slice(2);
+const asJson = args.includes("--json");
+const gate = args.includes("--gate");
+const updateBaseline = args.includes("--update-baseline");
+
+let result;
+try {
+    result = await measure();
+} catch (err) {
+    console.error(`analyze-renderer-bundle: failed to import renderer modules: ${err.message}`);
+    process.exit(2);
+}
+
+if (updateBaseline) {
+    const baseline = {
+        issue: 920,
+        eagerBytes: result.eagerBytes,
+        note: "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number.",
+    };
+    writeFileSync(BASELINE_FILE, JSON.stringify(baseline, null, 2) + "\n", "utf8");
+    console.log(`baseline updated: eagerBytes=${baseline.eagerBytes}`);
+}
+
+if (asJson) {
+    const baseline = readBaseline();
+    console.log(JSON.stringify({ ...result, baseline }, null, 2));
+} else {
+    console.log("renderer bundle (issue #920) — eager inline entry vs on-demand chunks\n");
+    console.log("EAGER entry modules:");
+    for (const m of result.eager) console.log(`  ${m.name.padEnd(18)} ${String(m.bytes).padStart(8)} bytes`);
+    console.log(`  ${"TOTAL eager".padEnd(18)} ${String(result.eagerBytes).padStart(8)} bytes`);
+    console.log("\nOn-demand chunks (loaded when the Routers tab opens):");
+    for (const m of result.chunks) console.log(`  ${m.name.padEnd(18)} ${String(m.bytes).padStart(8)} bytes`);
+    console.log(`  ${"TOTAL chunks".padEnd(18)} ${String(result.chunkBytes).padStart(8)} bytes`);
+    const baseline = readBaseline();
+    if (baseline) {
+        const delta = result.eagerBytes - baseline.eagerBytes;
+        console.log(`\nbaseline eager budget: ${baseline.eagerBytes} bytes (delta ${delta >= 0 ? "+" : ""}${delta})`);
+    } else {
+        console.log("\nno baseline recorded yet (run with --update-baseline)");
+    }
+}
+
+if (gate) {
+    const baseline = readBaseline();
+    if (!baseline) {
+        console.error("gate: no baseline recorded — run --update-baseline first");
+        process.exit(2);
+    }
+    if (result.eagerBytes > baseline.eagerBytes) {
+        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issue #920).`);
+        process.exit(1);
+    }
+    console.log(`gate OK: eager entry ${result.eagerBytes} bytes <= baseline ${baseline.eagerBytes} bytes`);
+}

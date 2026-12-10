@@ -1,0 +1,5 @@
+{
+  "issue": 920,
+  "eagerBytes": 278055,
+  "note": "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number."
+}

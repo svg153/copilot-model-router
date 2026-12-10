@@ -192,6 +192,24 @@ test("GET /vendor rejects traversal and reports unbundled files as 404", async (
     assert.equal(missing.json.code, "vendor-not-bundled");
 });
 
+// Issue #920: the on-demand panel chunks («Salud» #890, «Historial» #915) are
+// served as same-origin scripts at /panels/<name>.js with no-store.
+test("GET /panels/health.js and /panels/history.js serve the on-demand chunk sources", async () => {
+    const { ctx } = baseCtx();
+    const health = await invoke(ctx, { url: "/panels/health.js" });
+    assert.equal(health.statusCode, 200);
+    assert.equal(health.headers["Content-Type"], "text/javascript; charset=utf-8");
+    assert.equal(health.headers["Cache-Control"], "no-store");
+    assert.match(health.body, /function renderRouterHealth/);
+    assert.match(health.body, /\/routers\/drift/);
+    const history = await invoke(ctx, { url: "/panels/history.js" });
+    assert.equal(history.statusCode, 200);
+    assert.equal(history.headers["Content-Type"], "text/javascript; charset=utf-8");
+    assert.equal(history.headers["Cache-Control"], "no-store");
+    assert.match(history.body, /function renderRouterHistory/);
+    assert.match(history.body, /\/routers\/history\/restore/);
+});
+
 // Issue #770: the /vendor/ handler must read each bundle from disk once and
 // serve subsequent requests from the in-memory cache (the files are
 // immutable, so the cache lifetime is one server process).

@@ -60,9 +60,15 @@ function firstLine(src) {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RENDERER_DIR = join(HERE, "..", "renderer");
 
+// Issue #920: client-health.mjs and client-history.mjs are on-demand panel
+// chunks served at /panels/<name>.js when the Routers tab activates — they
+// are deliberately NOT embedded in the inline entry, so the disk-coverage
+// guard below must not expect them here.
+const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history"]);
+
 function diskClientModules() {
     return readdirSync(RENDERER_DIR)
-        .filter((name) => /^client-.+\.mjs$/.test(name))
+        .filter((name) => /^client-.+\.mjs$/.test(name) && !LAZY_CHUNK_MODULES.has(name.replace(/\.mjs$/, "")))
         .sort();
 }
 
