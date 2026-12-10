@@ -93,3 +93,23 @@ npm test                              # sigue verde: ninguna lógica cambió
   evalúan código distribuido real (ver `docs/testing.md` → "Prohibited
   pattern: `new Function()`", issue #497).
 - Respeta `no-store` en respuestas del servidor y la jerarquía de `ClientError`.
+
+## Guard de mensajes de commit (issue #936)
+
+El hook versionado `.githooks/commit-msg` (activado con `npm run hooks`) rechaza
+mensajes de commit que contengan:
+
+- Secretos con forma de token (`ghp_…`, `github_pat_…`, `AKIA…`, `sk-ant-…`,
+  `xox[baprs]-…`, cabeceras de clave privada).
+- Trailers de review ajenos: `review@local` o autores `r<N>-review` (contaminación
+  real de 220 commits en histórico; los agentes nunca deben copiar identidades de
+  `git log`).
+
+La lógica es testeable en `scripts/check-commit-msg.mjs` (cubierta por
+`model-router/test/commit-msg-guard.test.mjs`): extiende ahí, no en el hook.
+
+## Agentes
+
+Los agentes (Copilot CLI/app, subagentes de la Software Factory) deben leer
+[`AGENTS.md`](AGENTS.md): mapa del repo, gates reales, convenciones, reglas duras y
+lecciones verificadas.
