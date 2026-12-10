@@ -106,7 +106,8 @@ test("activePins lists role and subagent pins in the fixed order", () => {
 
 test("the rendered canvas keeps the router health section (issue #890)", () => {
     const html = renderHtml(FIXTURE);
-    assert.ok(html.includes('id="routerHealth"'), "the health panel <dl> must be rendered");
+    assert.ok(html.includes('id="routerHealth"'), "the health panel container must be rendered");
+    assert.ok(html.includes('id="routerHealthDesc"'), "the health panel description paragraph must exist (#964)");
     assert.ok(html.includes(">Salud<") || html.includes("Salud</span>"), "the section title must be present");
 });
 

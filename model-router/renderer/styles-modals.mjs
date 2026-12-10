@@ -157,6 +157,21 @@ dl.defs dt { font-weight: var(--font-weight-semibold, 600); margin-top: 12px; }
 dl.defs dt::before { content: "▸"; color: var(--color-focus-outline, #0969da); margin-right: 6px; font-size: 11px; }
 dl.defs dd { margin: 2px 0 0 14px; color: var(--text-color-muted, #59636e); }
 
+/* Issue #964 (a11y): tabla semántica del panel Salud — el th scope="row"
+   hereda el aspecto de los antiguos dt (etiqueta semibold) y neutraliza el
+   estilo de cabecera de catálogo (sticky/mayúsculas) que no aplica aquí. */
+table.health-table { margin-top: 8px; }
+table.health-table caption {
+    caption-side: top; text-align: left; padding: 0 10px 6px 0;
+    font-weight: var(--font-weight-semibold, 600); color: var(--text-color-default, #1f2328);
+}
+table.health-table th {
+    position: static; background: transparent; text-transform: none; letter-spacing: normal;
+    font-size: inherit; color: var(--text-color-default, #1f2328);
+    width: 36%; vertical-align: top;
+}
+table.health-table td { color: var(--text-color-muted, #59636e); }
+
 .scene {
     position: relative; width: 100%; height: 440px;
     border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 12px; overflow: hidden;
