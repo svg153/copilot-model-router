@@ -131,6 +131,22 @@ per router) and managed from the canvas **Routers** tab.
   answers the usual curated `412` and the canvas adopts the server state; an empty
   stack answers `400` `no-undo-snapshot`. Every confirmed restore is recorded in
   the log as `router-restore`.
+- **routing.json import with preview (issue #916)**: `POST /routing/import` mirrors
+  the export: the body (`{ routingText }` or `{ document }`, plus `dryRun:
+  true/false` + `confirm: true` + optional `baseRevision`) is validated against the
+  live catalog before anything touches disk. The **dry-run is the default mode**: it
+  answers `200 { dryRun: true, preview, revision }` with a field-level diff (values
+  under secret-looking keys —`token`/`secret`/`password`— always redacted to
+  `[redacted]`) and **persists nothing**. Applying requires the double opt-in
+  (`dryRun: false` + `confirm: true`), revalidates inside the cross-process lock and
+  shares the `412` revision-conflict contract with `POST /routing`. A malicious
+  document answers `4xx` with a curated `ClientError` and stable codes
+  (`routing-import-too-large`, `routing-import-bad-json`, `routing-import-invalid`,
+  `routing-import-unknown-fields`); model pins are catalog-confirmed (#388) and the
+  `activeRouter` prompt-safety gate is reused from `profiles.mjs` (#879/#892). The
+  per-route budget is 30/min, consistent with `/failover/export`, and every reply
+  carries `Cache-Control: no-store`. The canvas adds an **Import routing.json**
+  section with «Preview» and «Apply» (enabled only after a valid preview).
 - **Transactional rename and startup reconciliation (issues #167/#178)**: renaming a
   router is a journalled swap. The intent (`from`, `to`, new and previous content) lands
   first in a hidden `.rename-*` sidecar inside `routers/`, then a single atomic `rename`

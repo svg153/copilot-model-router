@@ -15,6 +15,7 @@ import { renderHtmlLater, computeInlineHashesLater } from "./renderer-lazy.mjs";
 import { createGuards } from "./routes/guards.mjs";
 import { createEventsHandler } from "./routes/events.mjs";
 import { createRoutingRoutes } from "./routes/routing.mjs";
+import { createRoutingImportRoutes } from "./routes/routing-import.mjs";
 import { createCatalogRoutes } from "./routes/catalog.mjs";
 import { createRoutersRoutes } from "./routes/routers.mjs";
 import { createRoutersReadRoutes } from "./routes/routers-read.mjs";
@@ -111,6 +112,8 @@ export function createRequestHandler(ctx) {
     // behavior; guards and SSE run first, the 404 catch-all last.
     const routes = [
         createRoutingRoutes({ notifyAfterPersist, routingHistory, reportUnexpected }),
+        // Issue #916: POST /routing/import (dry-run preview + validated apply).
+        createRoutingImportRoutes({ notifyAfterPersist, routingHistory, reportUnexpected }),
         createCatalogRoutes({ fetchCatalog, fetchBenchmarks, withDegraded }),
         createRoutersRoutes({ fetchCatalog, notifyAfterPersist, broadcastRoutersDepth, routingHistory, reportUnexpected }),
         createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, reportUnexpected }),

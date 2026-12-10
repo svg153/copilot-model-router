@@ -620,4 +620,143 @@ function renderRoutingDefs() {
     ["maxConcurrency", L("Cuántos subagentes pueden ejecutarse a la vez. Más alto termina antes y dispara el gasto; más bajo es más barato y más lento.", "How many subagents can run at once. Higher finishes sooner and spikes spend; lower is cheaper and slower.")]
   ]);
 }
+
+// --- issue #916: routing.json import with dry-run preview --------------------
+
+var routingImportRevision = "";
+
+function setRoutingImportStatus(text, tone) {
+  var status = document.getElementById("routingImportStatus");
+  if (!status) return;
+  status.textContent = text;
+  status.dataset.tone = tone || "";
+}
+
+function setRoutingImportApplyEnabled(enabled) {
+  var apply = document.getElementById("routingImportApply");
+  if (apply) apply.disabled = !enabled;
+}
+
+function renderRoutingImportDiff(preview) {
+  var host = document.getElementById("routingImportDiff");
+  if (!host) return;
+  while (host.firstChild) host.removeChild(host.firstChild);
+  if (!preview || !preview.changes || !preview.changes.length) {
+    var same = document.createElement("p");
+    same.className = "sub";
+    same.textContent = L("El documento importado no cambia ningún ajuste respecto al enrutado actual.", "The imported document does not change any setting versus the current routing.");
+    host.append(same);
+    return;
+  }
+  var list = document.createElement("ul");
+  preview.changes.forEach(function (change) {
+    var item = document.createElement("li");
+    item.textContent = change.path + ": " +
+      JSON.stringify(change.before === undefined ? null : change.before) + " → " +
+      JSON.stringify(change.after === undefined ? null : change.after);
+    list.append(item);
+  });
+  host.append(list);
+}
+
+async function doRoutingImportPreview() {
+  var text = document.getElementById("routingImportText");
+  var raw = text ? text.value : "";
+  if (!raw.trim()) {
+    setRoutingImportApplyEnabled(false);
+    renderRoutingImportDiff(null);
+    setRoutingImportStatus(L("Pega o carga un routing.json antes de previsualizar.", "Paste or load a routing.json before previewing."), "err");
+    return;
+  }
+  setRoutingImportStatus(L("Validando y calculando la vista previa…", "Validating and computing the preview…"), "");
+  try {
+    var payload = await post("/routing/import", { routingText: raw, dryRun: true });
+    routingImportRevision = typeof payload.revision === "string" ? payload.revision : "";
+    renderRoutingImportDiff(payload.preview);
+    setRoutingImportApplyEnabled(true);
+    var count = payload.preview ? payload.preview.changeCount : 0;
+    setRoutingImportStatus(
+      L("Vista previa válida: ", "Valid preview: ") + count +
+      L(count === 1 ? " cambio detectado. Nada se ha guardado." : " cambios detectados. Nothing has been saved.", " changes detected. Nothing has been saved."),
+      "ok"
+    );
+  } catch (error) {
+    setRoutingImportApplyEnabled(false);
+    renderRoutingImportDiff(null);
+    setRoutingImportStatus(L("Vista previa fallida: ", "Preview failed: ") + friendlyError(error), "err");
+  }
+}
+
+async function doRoutingImportApply() {
+  var text = document.getElementById("routingImportText");
+  var raw = text ? text.value : "";
+  var confirmed = window.confirm(L("¿Reemplazar el enrutado actual con el routing.json importado? Esta acción se puede deshacer con «Deshacer».", "Replace the current routing with the imported routing.json? This can be undone with «Undo»."));
+  if (!confirmed) return;
+  setRoutingImportApplyEnabled(false);
+  setRoutingImportStatus(L("Aplicando la importación…", "Applying the import…"), "");
+  try {
+    var body = { routingText: raw, dryRun: false, confirm: true };
+    if (routingImportRevision) body.baseRevision = routingImportRevision;
+    await post("/routing/import", body);
+    setRoutingImportStatus(L("Importación aplicada. El enrutado se ha reemplazado.", "Import applied. The routing was replaced."), "ok");
+    renderRoutingImportDiff(null);
+    await refreshData();
+  } catch (error) {
+    if (error.status === 412) {
+      setRoutingImportStatus(L("Otra escritura cambió el enrutado antes que tú; vuelve a previsualizar.", "Another write changed the routing before you; preview again."), "err");
+    } else {
+      setRoutingImportStatus(L("No se pudo aplicar la importación: ", "Could not apply the import: ") + friendlyError(error), "err");
+    }
+    renderRoutingImportDiff(null);
+  }
+}
+
+function wireRoutingImport() {
+  var preview = document.getElementById("routingImportPreview");
+  if (preview && !preview.dataset.wired) {
+    preview.dataset.wired = "1";
+    preview.addEventListener("click", function () { doRoutingImportPreview(); });
+  }
+  var apply = document.getElementById("routingImportApply");
+  if (apply && !apply.dataset.wired) {
+    apply.dataset.wired = "1";
+    apply.addEventListener("click", function () { doRoutingImportApply(); });
+  }
+  var file = document.getElementById("routingImportFile");
+  if (file && !file.dataset.wired) {
+    file.dataset.wired = "1";
+    file.addEventListener("click", function () {
+      var input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = function () {
+        var picked = input.files && input.files[0];
+        if (!picked) return;
+        picked.text().then(function (raw) {
+          var box = document.getElementById("routingImportText");
+          if (box) box.value = raw;
+          setRoutingImportApplyEnabled(false);
+          renderRoutingImportDiff(null);
+          setRoutingImportStatus(L("Fichero cargado; pulsa «Vista previa» para validarlo.", "File loaded; press «Preview» to validate it."), "");
+        }).catch(function () {
+          setRoutingImportStatus(L("No se pudo leer el fichero.", "Could not read the file."), "err");
+        });
+      };
+      input.click();
+    });
+  }
+  var box = document.getElementById("routingImportText");
+  if (box && !box.dataset.wired) {
+    box.dataset.wired = "1";
+    // Editing the text invalidates the previous preview (stale diff).
+    box.addEventListener("input", function () {
+      setRoutingImportApplyEnabled(false);
+    });
+  }
+}
+
+// Issue #916: self-wire inside this chunk — the renderer-flows harness mounts
+// CLIENT_CORE + CLIENT_ACTIONS without CLIENT_ROUTING, so the wiring call must
+// not live in client-actions (where wireRoutersTab has a noop stub).
+wireRoutingImport();
 `;

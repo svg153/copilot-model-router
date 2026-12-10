@@ -49,6 +49,20 @@
   </div>
 
   <div class="section">
+    <h2><span class="ie">Importar routing.json</span><span class="ien">Import routing.json</span></h2>
+    <p class="sub"><span class="ie">Pega o carga un routing.json completo. «Vista previa» valida el documento contra el catálogo y muestra el diff sin guardar nada (dry-run); «Aplicar» reemplaza el enrutado actual solo si la vista previa fue válida y confirmas. Si otra escritura cambió el enrutado mientras tanto, el servidor responde un conflicto (412) y nada se sobrescribe.</span><span class="ien">Paste or load a complete routing.json. «Preview» validates the document against the catalog and shows the diff without saving anything (dry-run); «Apply» replaces the current routing only if the preview was valid and you confirm. If another write changed the routing meanwhile, the server answers a conflict (412) and nothing is overwritten.</span></p>
+    <label class="sub" for="routingImportText"><span class="ie">Contenido de routing.json</span><span class="ien">routing.json content</span></label>
+    <textarea id="routingImportText" rows="8" aria-label="Contenido de routing.json a importar / routing.json content to import" spellcheck="false"></textarea>
+    <div style="display:flex; gap:6px; margin-top:6px">
+      <button id="routingImportFile" title="Carga un fichero .json en el cuadro de texto. / Loads a .json file into the text box."><span class="ie">Cargar fichero</span><span class="ien">Load file</span></button>
+      <button id="routingImportPreview" title="Valida el documento y muestra el diff sin guardar nada. / Validates the document and shows the diff without saving anything."><span class="ie">Vista previa</span><span class="ien">Preview</span></button>
+      <button id="routingImportApply" disabled title="Reemplaza el enrutado actual con el documento importado. Se habilita tras una vista previa válida. / Replaces the current routing with the imported document. Enabled after a valid preview."><span class="ie">Aplicar importación</span><span class="ien">Apply import</span></button>
+    </div>
+    <p class="sub" id="routingImportStatus" role="status"></p>
+    <div id="routingImportDiff"></div>
+  </div>
+
+  <div class="section">
     <h2><span class="ie">Qué significa cada ajuste</span><span class="ien">What each setting means</span></h2>
     <dl class="defs" id="routingDefs"></dl>
   </div>
