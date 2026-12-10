@@ -1,11 +1,18 @@
 name: Round summary
 
 # Issue #921 (DevEx): automate the per-round changelog / release notes /
-# summary. Manual trigger that collects the merged PRs since the last release
-# tag, runs the unit suite and the e2e suite best-effort, renders a round
-# section with scripts/update-changelog.mjs (round mode), and posts the result
-# as a comment on the tracking issue. No secrets beyond the automatic
-# GITHUB_TOKEN; least-privilege permissions (contents:read + issues:write).
+# summary. Manual trigger that collects the round's merged PRs, runs the unit
+# suite and the e2e suite best-effort, renders a round section with
+# scripts/update-changelog.mjs (round mode), and posts the result as a comment
+# on the tracking issue. No secrets beyond the automatic GITHUB_TOKEN;
+# least-privilege permissions (contents:read + issues:write).
+#
+# Issue #940: with the optional state_json input the PR set is collected
+# exactly from the `prs` array of .software-factory/state.json (filtered by
+# the round field). Without it (or with an unparseable state file) the
+# workflow falls back to the previous heuristic: all PRs merged since the
+# date of the newest reachable tag, or all merged PRs when the repo has no
+# tags. The fallback emits a workflow warning so the degradation is visible.
 #
 # Injection safety: workflow inputs reach `run:` scripts only through `env:`
 # variables, never through ${{ }} interpolation, and the issue number is
@@ -21,6 +28,10 @@ on:
       tracking_issue:
         description: "Issue number that receives the summary comment"
         required: true
+        type: string
+      state_json:
+        description: "Raw JSON content of .software-factory/state.json (optional; enables exact per-round PR collection)"
+        required: false
         type: string
 
 permissions:
@@ -40,9 +51,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Full history + tags: the "since" cutoff is derived from the most
-          # recent release tag (git describe), same convention as
-          # check-release-integrity.mjs.
+          # Full history + tags: only the documented fallback path derives the
+          # "since" cutoff from the most recent release tag (git describe),
+          # same convention as check-release-integrity.mjs (issue #940).
           fetch-depth: 0
           fetch-tags: true
 
@@ -54,12 +65,14 @@ jobs:
       - name: Install devDependencies
         run: npm ci
 
-      - name: Collect merged PRs since the last tag
+      - name: Collect round PRs (exact state, tag heuristic fallback)
+        id: collect
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ROUND: ${{ inputs.round }}
           TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+          STATE_JSON: ${{ inputs.state_json }}
         run: |
           set -euo pipefail
           # Guard the untrusted dispatch input before it reaches gh (issue #921).
@@ -71,16 +84,62 @@ jobs:
             echo "::error::round must be a positive integer or empty, got: $ROUND"
             exit 1
           fi
-          # Cutoff = date of the newest reachable tag; without tags, list all
-          # merged PRs (early-repo case).
-          if tag="$(git describe --tags --abbrev=0 2>/dev/null)"; then
-            since="$(git log -1 --format=%cs "$tag")"
-          else
-            since="1970-01-01"
+          exact=false
+          if [ -n "$ROUND" ] && [ -n "$STATE_JSON" ]; then
+            # Exact collection (issue #940): PRs are filtered by the round field
+            # of .software-factory/state.json instead of the "since the last
+            # tag" date heuristic. The content reaches the script via env, so
+            # no ${{ }} interpolation happens inside this bash block.
+            printf '%s' "$STATE_JSON" > state.json
+            if node -e '
+              const state = JSON.parse(require("fs").readFileSync("state.json", "utf8"));
+              if (!Array.isArray(state.prs)) process.exit(1);
+            ' 2>/dev/null; then
+              exact=true
+              echo "Exact mode: selecting round $ROUND PRs from factory state.json"
+              node -e '
+                const fs = require("fs");
+                const state = JSON.parse(fs.readFileSync("state.json", "utf8"));
+                const round = Number(process.env.ROUND);
+                const nums = state.prs
+                  .filter((pr) => Number(pr.round) === round && pr.status === "merged")
+                  .map((pr) => Number(pr.number))
+                  .filter((n) => Number.isFinite(n));
+                fs.writeFileSync("round-numbers.txt", nums.map((n) => n + "\n").join(""));
+              '
+              : > prs.ndjson
+              while read -r n; do
+                [ -n "$n" ] || continue
+                # Best-effort title enrichment; state.json stays the exact base.
+                gh pr view "$n" --json number,title,url --jq '@json' >> prs.ndjson 2>/dev/null || true
+              done < round-numbers.txt
+              node -e '
+                const fs = require("fs");
+                const prs = fs.readFileSync("prs.ndjson", "utf8").split("\n")
+                  .filter(Boolean).map((line) => JSON.parse(line));
+                fs.writeFileSync("prs.json", JSON.stringify(prs, null, 2) + "\n");
+                console.log(prs.length + " round PR(s) enriched from gh");
+              '
+            else
+              rm -f state.json
+              echo "::warning::state_json did not parse as factory state with a prs array; falling back to the tag heuristic"
+            fi
+          elif [ -n "$ROUND" ]; then
+            echo "::warning::state_json input omitted; round $ROUND falls back to the tag heuristic"
           fi
-          echo "Collecting PRs merged since $since"
-          gh pr list --state merged --search "merged:>=$since" --limit 200 \
-            --json number,title,url > prs.json
+          if [ "$exact" != "true" ]; then
+            # Documented fallback (issue #940): cutoff = date of the newest
+            # reachable tag; without tags, list all merged PRs (early-repo case).
+            if tag="$(git describe --tags --abbrev=0 2>/dev/null)"; then
+              since="$(git log -1 --format=%cs "$tag")"
+            else
+              since="1970-01-01"
+            fi
+            echo "Collecting PRs merged since $since (tag heuristic fallback)"
+            gh pr list --state merged --search "merged:>=$since" --limit 200 \
+              --json number,title,url > prs.json
+          fi
+          echo "exact=$exact" >> "$GITHUB_OUTPUT"
           node -e 'const a=JSON.parse(require("fs").readFileSync("prs.json","utf8"));console.log(a.length+" merged PRs collected")'
 
       - name: Run unit suite (best-effort)
@@ -97,11 +156,17 @@ jobs:
         shell: bash
         env:
           ROUND: ${{ inputs.round }}
+          EXACT: ${{ steps.collect.outputs.exact }}
         run: |
           set -euo pipefail
           args=(--prs-json prs.json --output summary.md --date "$(date -u +%F)")
           if [ -n "$ROUND" ]; then
             args+=(--round "$ROUND")
+          fi
+          if [ "$EXACT" = "true" ]; then
+            # Issue #940: state.json is the exact base; prs.json only enriches
+            # titles for the same PR numbers.
+            args+=(--state-file state.json)
           fi
           node scripts/update-changelog.mjs "${args[@]}"
 
