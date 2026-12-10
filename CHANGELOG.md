@@ -56,7 +56,3 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 
 - No pull requests recorded in the release notes.
 
-## [1.0.190] - 2026-12-09
-
-- No pull requests recorded in the release notes.
-
