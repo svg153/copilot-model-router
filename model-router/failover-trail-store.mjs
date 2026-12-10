@@ -71,6 +71,16 @@ export function failoverTrailHistory() {
     }));
 }
 
+/**
+ * Issue #918: number of bounded history entries currently held (observability
+ * for GET /diagnostics); no copies, just the live size.
+ *
+ * @returns {number}
+ */
+export function failoverTrailSize() {
+    return trailHistory.length;
+}
+
 /** Test-only: drop the stored trail and history so cases start from the «n/a» state. */
 export function resetFailoverTrailStore() {
     lastTrail = null;

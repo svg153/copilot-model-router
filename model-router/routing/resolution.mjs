@@ -18,7 +18,7 @@ const NORMALIZE_CACHE_MAX_ENTRIES = 32;
 
 let normalizeCacheTtlMs = NORMALIZE_CACHE_TTL_MS_DEFAULT;
 const normalizeCache = new Map();
-const normalizeCacheStats = { hits: 0, misses: 0, entries: 0 };
+const normalizeCacheStats = { hits: 0, misses: 0, evictions: 0, entries: 0 };
 
 /** Whether the normalization cache is active; env kill switch for #894. */
 export function isNormalizationCacheEnabled() {
@@ -36,10 +36,11 @@ export function clearNormalizationCache() {
     normalizeCache.clear();
     normalizeCacheStats.hits = 0;
     normalizeCacheStats.misses = 0;
+    normalizeCacheStats.evictions = 0;
     normalizeCacheStats.entries = 0;
 }
 
-/** Observability for the #894 cache: hits, misses and live entry count. */
+/** Observability for the #894 cache: hits, misses, cap evictions and live entry count. */
 export function normalizationCacheStats() {
     return { ...normalizeCacheStats, entries: normalizeCache.size, ttlMs: normalizeCacheTtlMs };
 }
@@ -177,7 +178,9 @@ export function normalizeRoutingModels(routing, models) {
     if (isNormalizationCacheEnabled()) {
         if (normalizeCache.size >= NORMALIZE_CACHE_MAX_ENTRIES) {
             // Insertion-order eviction: the oldest stored pair goes first.
+            // Issue #918: counted so GET /diagnostics can report evictions.
             normalizeCache.delete(normalizeCache.keys().next().value);
+            normalizeCacheStats.evictions += 1;
         }
         // Store a private deep copy: the returned `next` may be mutated by the
         // caller (persist paths embed it), and a mutation must never corrupt
