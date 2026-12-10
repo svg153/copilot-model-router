@@ -51,8 +51,8 @@ Part of [`docs/architecture.md`](../architecture.md).
   `formatErrorForLog`.
 - Issue #801 per-route rate limiting: `DEFAULT_ROUTE_RATE_LIMITS` freezes
   per-path budgets for the token-free GET surface (120/min state reads, 60/min
-  `/catalog` + `/data`, 30/min exports + `/failover/export` + `/routers/apply-preview` +
-  `/routers/playground`); paths absent
+  `/catalog` + `/data`, 30/min exports + `/failover/export` + `/routing/import` +
+  `/routers/apply-preview` + `/routers/playground`); paths absent
   from the map (SSE `/events`, `/vendor/*`, 404s) stay ungated.
   `resolveRouteRateLimit(pathname)` does an own-property lookup (never an
   inherited key) and returns 0 — "ungated" — for missing/non-positive values.
@@ -93,7 +93,7 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Rate limiting por ruta (issue #801): `DEFAULT_ROUTE_RATE_LIMITS` fija
   presupuestos por ruta para la superficie GET sin token (120/min en lecturas de
   estado, 60/min en `/catalog` + `/data`, 30/min en exports +
-  `/failover/export` + `/routers/apply-preview` + `/routers/playground`); las rutas ausentes del mapa (SSE `/events`,
+  `/failover/export` + `/routing/import` + `/routers/apply-preview` + `/routers/playground`); las rutas ausentes del mapa (SSE `/events`,
   `/vendor/*`, 404) quedan sin gate. `resolveRouteRateLimit(pathname)` busca solo
   propiedades propias (nunca claves heredadas) y devuelve 0 — «sin gate» — para
   valores ausentes/no positivos. `createRouteRateLimiter({ limits, windowMs,
@@ -253,6 +253,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers/playground` | `200 { router, route, model, effort, reason }` — dry-run determinista de la decisión de un router, sin tocar providers ni disco (issue #896) | `404` `router-not-found`, `400` `playground-empty-prompt` / `playground-prompt-unsafe` / `playground-router-ambiguous` / `playground-no-routers`, `500` generic |
 | GET | `/events` | `200 text/event-stream` | `403` bad token, `503` slot cap |
 | GET | `/vendor/<name>.js` | `200` (cacheable) | `404` not bundled / invalid name |
+| POST | `/routing/import` | `200 { dryRun, preview, revision }` (dry-run por defecto; persiste nada) o `200 { routing, revision, applied, dryRun: false }` con `dryRun: false` + `confirm: true` (issue #916) | `412` revision conflict, `400` `ClientError` (`routing-import-too-large` / `routing-import-bad-json` / `routing-import-invalid` / `routing-import-unknown-fields` / `pins-unconfirmed` / `profile-prompt-unsafe`), `500` generic |
 | POST | `/routing`, `/reset`, `/undo` | `200 { routing, revision, applied }` | `412` revision conflict (see below), `400` `ClientError`, `500` generic |
 | POST | `/routers/save`, `/routers/delete`, `/routers/undo`, `/routers/apply` | `200` result | `412` revision conflict (see below), `400` `ClientError`, `500` generic; unknown `/routers/*` → `404` |
 | POST | `/routers/history/restore` | `200 { routers, revision, undos }` — pops the newest undo snapshot through a guarded `baseRevision` check; same reply shape as `/routers/undo` (issue #915) | `412` revision conflict, `400` `no-undo-snapshot` / `ClientError`, `500` generic |

@@ -172,6 +172,8 @@ export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
     "/routers/playground": 30,
     "/routers/drift": 30,
     "/failover/export": 30,
+    // Issue #916: routing.json import — same budget as the export surface.
+    "/routing/import": 30,
 });
 
 /**

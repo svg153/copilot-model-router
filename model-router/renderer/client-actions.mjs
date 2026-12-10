@@ -92,6 +92,11 @@ function errorCodeDetail(code) {
     case "failover-export-too-large": return L("El export del failover trail supera el tamaño máximo permitido.", "The failover trail export exceeds the maximum allowed size.");
     // Issue #915: panel «Historial» — límite de listado inválido.
     case "routers-history-bad-limit": return L("El parámetro limit del historial debe ser un entero positivo.", "The history limit parameter must be a positive integer.");
+    // Issue #916: import de routing.json — validación curada antes de previsualizar/aplicar.
+    case "routing-import-too-large": return L("El routing.json supera el tamaño máximo permitido; la importación quedó cancelada.", "The routing.json exceeds the maximum allowed size; the import was cancelled.");
+    case "routing-import-bad-json": return L("El routing.json no es JSON válido.", "The routing.json is not valid JSON.");
+    case "routing-import-invalid": return L("El routing.json no pasó la validación de esquema o contenido; revisa el documento.", "The routing.json failed schema or content validation; review the document.");
+    case "routing-import-unknown-fields": return L("El routing.json incluye campos desconocidos; la importación quedó cancelada.", "The routing.json includes unknown fields; the import was cancelled.");
     case "internal-error": return L("Error interno del servidor; revisa el registro de la extensión.", "Internal server error; check the extension log.");
     // Issue #745: transporte/enrutado — cada respuesta de error del servidor
     // lleva un código estable que el canvas traduce.

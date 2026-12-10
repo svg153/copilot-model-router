@@ -409,7 +409,9 @@ function assertPromptSafeFields(fields, label) {
  *
  * @param {any} routing - profile.routing of the imported profile
  */
-function assertActiveRouterNoPromptUnsafe(routing) {
+// Issue #916: exported so the routing.json import gate (server/routing-import.mjs)
+// reuses this exact check instead of duplicating the field list.
+export function assertActiveRouterNoPromptUnsafe(routing) {
     const active = routing.activeRouter;
     if (active === undefined || active === null) return;
     const label = "El enrutador activo del perfil";
