@@ -8,6 +8,7 @@ import { createContext, runInContext } from "node:vm";
 import { CORE_DOM } from "../renderer/core-dom.mjs";
 import { CLIENT_CATALOG } from "../renderer/client-catalog.mjs";
 import { CLIENT_BENCH } from "../renderer/client-bench.mjs";
+import { CLIENT_COMPARE } from "../renderer/client-compare.mjs";
 import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
 import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
 import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
@@ -35,7 +36,11 @@ function makeNode(tag) {
         },
         setAttribute(name, value) { node.attrs[name] = String(value); },
         getAttribute(name) { return name in node.attrs ? node.attrs[name] : null; },
-        replaceChildren() { for (const c of node.children) c.parentNode = null; node.children = []; },
+        replaceChildren(...items) {
+            for (const c of node.children) c.parentNode = null;
+            node.children = [];
+            node.append(...items);
+        },
         get lastChild() { return node.children.length ? node.children[node.children.length - 1] : null; },
         focus() { node.focuses = (node.focuses || 0) + 1; },
         addEventListener() {},
@@ -639,4 +644,161 @@ test("modal de revisión: el diálogo anuncia role/aria-modal y el foco inicial 
     assert.equal(confirm.focuses, 1, "el foco inicial aterriza en la acción primaria «Aplicar»");
     assert.equal(cancel.focuses, undefined, "el foco no queda en «Cancelar»");
     assert.equal(close.focuses, undefined, "el foco no queda en el botón de cerrar");
+});
+
+// ---------------------------------------------------------------------------
+// Issue #962: a11y + i18n del panel comparador (/compare/models, #943). Mismo
+// patrón vm que el resto del archivo: CORE_DOM aporta el()/clear() reales y
+// el chunk CLIENT_COMPARE se evalúa sobre stubs (L, money, num, vendorColor).
+// ---------------------------------------------------------------------------
+
+const compareFixture = [
+    {
+        id: "provider-a/one", label: "One", vendor: "Alpha",
+        cost: { input: 3, output: 15 }, latencyMs: 812,
+        trend: { samples: 2, avg: 200, min: 100, max: 300 },
+    },
+    {
+        id: "provider-a/two", label: "Two", vendor: "Alpha",
+        cost: { input: null, output: null }, latencyMs: null, trend: null,
+    },
+];
+
+function mountCompare({ L: localeL = L } = {}) {
+    const document = makeDocument(["compareWrap", "compareTable", "compareMeta"]);
+    // El chunk re-enfoca la cabecera pulsada tras cada reordenación buscando
+    // «#compareTable th.sortable»; el stub devuelve las th realmente renderizadas.
+    document.querySelectorAll = () =>
+        collect(document.nodes.get("compareTable"), "th")
+            .filter((th) => String(th.className || "").includes("sortable"));
+    const sandbox = {
+        console,
+        document,
+        L: localeL,
+        money: (n) => (n === null || n === undefined ? "—" : `$${n}`),
+        num: (n) => String(n),
+        vendorColor: () => "#1f2328",
+        ROUTER_TOKEN: "test-token",
+        fetch: async () => { throw new Error("sin red en el sandbox"); },
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_COMPARE, sandbox);
+    sandbox.compareRows = compareFixture;
+    return { sandbox, document };
+}
+
+function compareHeaders(document) {
+    return collect(document.nodes.get("compareTable"), "th");
+}
+
+test("compare: las cabeceras ordenables announces role=button, tabindex y aria-sort (#962)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+
+    const headers = compareHeaders(document);
+    assert.equal(headers.length, 6, "una th por columna (label/vendor/costes/latencia/tendencia)");
+    for (const th of headers) {
+        assert.equal(th.attrs.role, "button", "cada th ordenable es un role=button (no th nativo con click)");
+        assert.equal(th.attrs.tabindex, "0", "cada th ordenable alcanza el foco por teclado");
+        assert.ok(["none", "ascending", "descending"].includes(th.attrs["aria-sort"]),
+            `aria-sort válido en «${th.textContent}»`);
+        assert.ok(th.textContent.trim().length > 0, "cada th anuncia su columna por texto");
+    }
+    // Orden inicial: label ascendente, el resto sin orden.
+    const label = headers.find((th) => th.textContent.startsWith("Modelo"));
+    assert.equal(label.attrs["aria-sort"], "ascending");
+    assert.equal(headers.filter((th) => th.attrs["aria-sort"] === "none").length, 5);
+});
+
+test("compare: Enter invierte el orden y devuelve el foco a la cabecera pulsada (#962)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+
+    const latency = compareHeaders(document).find((th) => th.textContent.startsWith("Latencia"));
+    assert.ok(latency, "la columna Latencia existe");
+    latency.onkeydown({ key: "Enter", preventDefault() {} });
+
+    // Tras el re-render el foco viaja a la NUEVA th (la anterior quedó fuera del árbol).
+    const after = compareHeaders(document).find((th) => th.textContent.startsWith("Latencia"));
+    assert.ok(after !== latency, "el repintado reconstruye la cabecera");
+    assert.equal(sandbox.compareSort.key, "latencyMs");
+    assert.equal(sandbox.compareSort.dir, -1, "las columnas numéricas ordenan desc por defecto");
+    assert.equal(after.attrs["aria-sort"], "descending", "la columna activa anuncia aria-sort=descending");
+    assert.equal(after.focuses, 1, "el foco vuelve a la cabecera pulsada (orden de foco estable)");
+
+    // Segundo Enter sobre la misma columna: invierte a ascendente.
+    after.onkeydown({ key: " ", preventDefault() {} });
+    const third = compareHeaders(document).find((th) => th.textContent.startsWith("Latencia"));
+    assert.equal(sandbox.compareSort.dir, 1, "la barra espaciadora también activa y revierte");
+    assert.equal(third.attrs["aria-sort"], "ascending");
+});
+
+test("compare: con medidas mixtas el meta explica «n/d» y el estado de la sonda (#962)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+
+    const wrap = document.nodes.get("compareWrap");
+    const meta = document.nodes.get("compareMeta");
+    assert.equal(wrap.hidden, false, "con datos la tabla se muestra");
+    assert.ok(meta.textContent.includes("2 modelos comparados."), "el meta resume el conteo");
+    assert.ok(meta.textContent.includes("«n/d» = sin medidas"),
+        "con una fila medida el meta explica el «n/d» de las sin medidas");
+    assert.ok(meta.textContent.includes("Tendencia calculada sobre el histórico persistido de latencia."),
+        "con muestras persistidas el meta anuncia la tendencia");
+
+    const cells = collect(document.nodes.get("compareTable"), "td").map((td) => td.textContent);
+    assert.ok(cells.includes("n/d"), "la latencia sin medida se anuncia «n/d», nunca un NaN vacío");
+    assert.ok(cells.some((text) => text.includes("2 muestras · media 200 ms (100–300)")),
+        "la fila con histórico muestra muestras · media · min–max");
+    assert.ok(cells.some((text) => text.includes("812 ms")), "la fila medida muestra su latencia");
+    // Filas sólo por textContent: ni asignaciones de innerHTML ni sinks de HTML crudo
+    // (la palabra aparece en los comentarios del chunk, por eso se busca la asignación).
+    assert.ok(!/\.\s*innerHTML\s*=/.test(CLIENT_COMPARE), "el chunk del comparador no asigna innerHTML");
+});
+
+test("compare: sin datos el panel oculta la tabla y muestra la nota de reintento (#962)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.compareRows = null;
+    sandbox.renderCompareTable();
+
+    assert.equal(document.nodes.get("compareWrap").hidden, true, "la tabla queda oculta");
+    const meta = document.nodes.get("compareMeta");
+    assert.equal(meta.hidden, false);
+    assert.ok(meta.textContent.includes("no está disponible ahora mismo"),
+        "el meta ofrece la nota de degradación con reintento");
+});
+
+test("compare i18n: la variante EN anuncia las columnas y notas en inglés (#962)", () => {
+    const { sandbox, document } = mountCompare({ L: (es, en) => en });
+    sandbox.renderCompareTable();
+
+    const headers = compareHeaders(document).map((th) => th.textContent);
+    for (const expected of ["Model", "Vendor", "Input cost", "Output cost", "Latency", "Trend"]) {
+        assert.ok(headers.some((text) => text.startsWith(expected)),
+            `la cabecera «${expected}» se anuncia en inglés`);
+    }
+    const meta = document.nodes.get("compareMeta").textContent;
+    assert.ok(meta.includes("2 models compared."), "el meta traducido cuenta los modelos");
+    assert.ok(meta.includes("«n/d» = no measurements"), "el meta traducido explica el «n/a» de sin medidas");
+    assert.ok(meta.includes("Trend computed from the persisted latency history."),
+        "el meta traducido anuncia la tendencia");
+    const cells = collect(document.nodes.get("compareTable"), "td").map((td) => td.textContent);
+    assert.ok(cells.includes("n/a"), "el dato ausente se traduce «n/a»");
+    assert.ok(cells.some((text) => text.includes("2 samples")), "el histórico se traduce «samples»");
+});
+
+test("sweep wave 3 (comparador): cabeceras ordenables y panel cumplen los roles genéricos (#962)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+
+    const root = document.nodes.get("compareTable");
+    assertSweep(root, "comparador/compareTable");
+    assertRoleSweep(root, "comparador/compareTable");
+    // La columna vendor pinta el chip de color vía replaceChildren (nunca HTML):
+    // el punto decorativo no debe quedar sin nombre ni romper el orden de foco.
+    const vendorDots = collect(root, "span").filter((span) => String(span.className || "") === "dot");
+    assert.ok(vendorDots.length > 0, "las filas vendor llevan su chip de color");
+    for (const dot of vendorDots) {
+        assert.equal(dot.textContent, "", "el chip es decorativo: el nombre lo aporta la celda");
+    }
 });
