@@ -10,6 +10,10 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.194] - 2026-12-10
+
+- No pull requests recorded in the release notes.
+
 ## [1.0.193] - 2026-12-09
 
 - chore: deuda cosmética r34 (JSDoc + indentación) ([#901](https://github.com/svg153/copilot-model-router/pull/901))
@@ -41,10 +45,6 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - No pull requests recorded in the release notes.
 
 ## [1.0.190] - 2026-12-09
-
-- No pull requests recorded in the release notes.
-
-## [1.0.189] - 2026-12-09
 
 - No pull requests recorded in the release notes.
 

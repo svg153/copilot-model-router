@@ -130,7 +130,15 @@ jobs:
             # version-validation failure from set -e; a bare assignment
             # propagates the helper's exit code, so an invalid manifest version
             # stops the release before main is touched.
-            NEXT=$(node scripts/release-version.mjs "$(node -p "require('./package.json').version")")
+            # Issue #934: semantic bumps — the bump kind is derived from the
+            # conventional commits merged since the last v* tag (feat: -> minor,
+            # BREAKING CHANGE / feat!: -> major, otherwise patch). The helper
+            # falls back to patch when the tag or the range is unreadable.
+            git fetch --tags origin
+            LAST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -1)
+            RANGE_ARGS=""
+            if [ -n "$LAST_TAG" ]; then RANGE_ARGS="--commits-from $LAST_TAG"; fi
+            NEXT=$(node scripts/release-version.mjs "$(node -p "require('./package.json').version")" $RANGE_ARGS)
             export NEXT
             node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.NEXT;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
             # Issue #515: the bump commit must carry package-lock.json too. The
