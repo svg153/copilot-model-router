@@ -173,7 +173,7 @@ sigue dirigiendo reviewers pero deja de ser gate duro; los controles
 compensatorios son `enforce_admins` y los status checks. Si se quiere el gate de
 reviews, se aplica con el fragmento manual y el dry-run lo reportará como gap.
 
-## Refresh-data PRs and the test suite (issue #311)
+## Refresh-data PRs and the test suite / PRs de refresh-data y la suite de tests (issue #311)
 
 The `Refresh model data` workflow opens its PR with the default `GITHUB_TOKEN`,
 and a PR authored with that token never auto-triggers other workflows (GitHub's

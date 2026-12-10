@@ -5,7 +5,7 @@
 
 ---
 
-## How the panel follows the VS Code theme
+## How the panel follows the VS Code theme / Cómo el panel sigue el tema de VS Code
 
 EN: the panel never hardcodes its palette. `model-router/renderer/styles-theme.mjs`
 exports `STYLES_THEME`, a `:root` block that defines every panel variable
