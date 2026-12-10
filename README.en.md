@@ -341,8 +341,14 @@ releases (workflow `release.yml`): it bumps the version in `package.json`, tags 
 and attaches a zip with `model-router/`, `install.ps1` and `package.json`. Since issue
 #636 releases are batched per merge window: at most one release per 24 h window
 (`RELEASE_WINDOW_HOURS`); the first push after the window publishes everything merged since
-the last tag, and manual `workflow_dispatch` runs always release immediately. To install that
-exact version:
+the last tag, and manual `workflow_dispatch` runs always release immediately. Since issue
+#934 the bump follows semantic versioning driven by the commits merged since the last tag:
+any commit with a `feat:` subject bumps the minor component (`1.0.194` → `1.1.0`); a
+`BREAKING CHANGE` in the message or a bang type (`feat!:`) bumps major; the rest (`fix:`,
+`docs:`, `chore:`, …) bumps patch. The classification lives in
+`scripts/release-version.mjs` (`classifyBump`) and is applied by `release.yml` with
+`--commits-from` over the last `v*` tag; without a readable tag it degrades to patch.
+To install that exact version:
 
 ```powershell
 $tag = "v1.0.1"  # replace with the version you want to install

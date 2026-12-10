@@ -358,7 +358,13 @@ y adjunta un zip con `model-router/`, `install.ps1` y `package.json`. Desde la i
 #636 las releases se agrupan por ventana de merge: máximo una release cada 24 h
 (`RELEASE_WINDOW_HOURS`); el primer push posterior a la ventana publica todo lo mergeado
 desde la última etiqueta, y los runs manuales (`workflow_dispatch`) publican siempre
-de inmediato. Para instalar esa versión exacta:
+de inmediato. Desde la issue #934 el bump sigue versionado semántico dirigido por los
+commits mergeados desde la última etiqueta: cualquier commit con subject `feat:` sube el
+componente minor (`1.0.194` → `1.1.0`); un `BREAKING CHANGE` en el mensaje o un tipo con
+bang (`feat!:`) sube major; el resto (`fix:`, `docs:`, `chore:`, …) sube patch. La
+clasificación vive en `scripts/release-version.mjs` (`classifyBump`) y la aplica
+`release.yml` con `--commits-from` sobre la última etiqueta `v*`; sin etiqueta legible
+degrada a patch. Para instalar esa versión exacta:
 
 ```powershell
 $tag = "v1.0.1"  # sustitúyelo por la versión que quieras instalar
