@@ -186,6 +186,15 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-docs-commands.mjs
 
+      - name: Verify docs ES/EN heading parity (#939)
+        # Read-only gate: every level-1/2 heading of the bilingual docs under
+        # docs/ must carry both languages ("English / Español"), so an ES/EN
+        # drift fails the PR instead of reaching readers. README parity stays
+        # with check-readme-i18n.mjs (#231); ES-only docs (repo-hygiene,
+        # a11y-audit-r36) are out of the manifest.
+        if: matrix.os == 'ubuntu-latest'
+        run: node scripts/check-docs-parity.mjs
+
       - name: Verify golden pins match the renderer (#261)
         # The __golden__ pins are only rewritten by a human running
         # `npm run goldens:update -- --yes`; CI never writes them. This is the

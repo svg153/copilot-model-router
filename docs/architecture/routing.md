@@ -7,7 +7,7 @@ Part of [`docs/architecture.md`](../architecture.md).
 
 ---
 
-## `model-router/routing-core.mjs` + `model-router/routing/` — routing core (issue #445)
+## `model-router/routing-core.mjs` + `model-router/routing/` — routing core / núcleo de enrutado (issue #445)
 
 - `routing-core.mjs` es una fachada que re-exporta todos los módulos de dominio
   bajo `routing/`, manteniendo los mismos 49 nombres públicos y la función

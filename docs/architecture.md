@@ -173,11 +173,12 @@ From the repository root (`package.json` scripts):
 | `npm run lint` | `eslint . --max-warnings 0` |
 | `npm run check:readme` | `node scripts/check-readme.mjs` — README figures vs `meta.counts` |
 | `npm run check:readme:i18n` | `node scripts/check-readme-i18n.mjs` — ES/EN README parity |
+| `npm run docs:parity` | `node scripts/check-docs-parity.mjs` — ES/EN heading parity of the bilingual docs (issue #939) |
 
 Desde la raíz del repositorio (scripts de `package.json`): la tabla anterior es
 idéntica en ambos idiomas: `npm test`, `npm run smoke`, `npm run e2e`,
-`npm run e2e:renderer`, `npm run lint`, `npm run check:readme` y
-`npm run check:readme:i18n`.
+`npm run e2e:renderer`, `npm run lint`, `npm run check:readme`,
+`npm run check:readme:i18n` y `npm run docs:parity`.
 
 ---
 

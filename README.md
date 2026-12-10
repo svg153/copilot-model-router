@@ -508,6 +508,7 @@ scripts reales (issue #589):
 | `npm run hooks` | Instalador opt-in de los git hooks (`core.hooksPath=.githooks`); nada se instala automáticamente (issue #788). |
 | `npm run check:release` | Comprueba la integridad de los releases. |
 | `npm run check:docs:commands` | Gate de docs: prosa obsoleta de tests y paridad de las tablas de comandos con `package.json` (issues #768/#818). |
+| `npm run docs:parity` | Gate de paridad ES/EN de los docs temáticos: todo encabezado de nivel 1-2 de los docs bilingües debe llevar ambos idiomas (issue #939). |
 | `npm run check:arch-sync` | Verifica que los docs de arquitectura sigan sincronizados con el código (issues #691/#708). |
 | `npm run validate:workflows` | Valida el YAML estricto de los workflows de GitHub Actions (issue #660). |
 | `npm run bench:server` | Benchmark del servidor loopback (`scripts/bench-server.mjs`). |
