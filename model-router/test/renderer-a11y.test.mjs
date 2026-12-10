@@ -372,6 +372,54 @@ test("routers: quitar una ruta devuelve el foco al botón «+ Añadir ruta» (#9
     assert.equal(groupsAfter.length, 1, "queda una sola fila de ruta");
 });
 
+test("routers: quitar/añadir ruta conserva el modo edición y el originalName (#956)", () => {
+    // Regresión de la review del round 37: «Quitar ruta»/«+ Añadir ruta»
+    // repintaban con renderRouterEditor(null), que reseteaba a «Nuevo router»
+    // y guardaba sin originalName — renombrar tras quitar una ruta dejaba el
+    // fichero anterior huérfano (#146). El draft marca el modo edición.
+    const { sandbox, document } = mountRoutersTab(routersFixture);
+    const posts = [];
+    sandbox.post = async (path, body) => { posts.push({ path, body }); return { revision: "rev-956" }; };
+    sandbox.fetch = async () => { throw new Error("sin red en el sandbox"); };
+    sandbox.renderAll = () => {};
+
+    sandbox.renderRouterEditor(routersFixture[1]);
+    let host = document.nodes.get("routerEditor");
+    assert.ok(collect(host, "h3").some((n) => n.textContent === "Editar router"), "arranca en modo edición");
+    assert.equal(collect(host, "input")[0].disabled, true, "el nombre está fijo en modo edición");
+
+    // Quitar una ruta: el repintado debe seguir en modo edición.
+    const removeBtns = collect(host, "button").filter((b) => b.textContent === "Quitar ruta");
+    removeBtns[0].onclick();
+    host = document.nodes.get("routerEditor");
+    assert.ok(collect(host, "h3").some((n) => n.textContent === "Editar router"),
+        "quitar ruta no resetea a «Nuevo router»");
+    assert.equal(collect(host, "input")[0].disabled, true, "el nombre sigue fijo tras quitar ruta");
+    assert.equal(collect(host, "div").filter((n) => n.attrs.role === "group").length, 1,
+        "queda una sola ruta tras quitar");
+
+    // Añadir otra ruta: mismo requisito.
+    collect(host, "button").find((b) => b.textContent === "+ Añadir ruta").onclick();
+    host = document.nodes.get("routerEditor");
+    assert.ok(collect(host, "h3").some((n) => n.textContent === "Editar router"),
+        "añadir ruta no resetea a «Nuevo router»");
+
+    // Escenario #146: renombrar tras quitar/añadir y guardar. El draft
+    // recuerda el nombre original, así que el POST informa de originalName y
+    // el servidor retira el fichero previo en vez de dejarlo huérfano.
+    sandbox.routerEditorDraft.name = "legacy-v2";
+    const saveBtn = collect(host, "button").find((b) => b.textContent === "Guardar cambios");
+    assert.ok(saveBtn, "el botón primario sigue siendo «Guardar cambios»");
+    saveBtn.onclick();
+    assert.equal(posts.length, 1, "el guardado emite un único POST");
+    assert.equal(posts[0].path, "/routers/save");
+    assert.equal(posts[0].body.name, "legacy-v2");
+    assert.equal(posts[0].body.originalName, "legacy",
+        "originalName sobrevive a los repintados de quitar/añadir ruta");
+    assert.deepEqual(posts[0].body.routes.map((r) => r.name), ["b"],
+        "el splice y el push del draft se conservan en el guardado");
+});
+
 test("paneles: la paleta usada cumple contraste AA (WCAG 2.1) sobre el fondo del panel (#938)", () => {
     function luminance(hex) {
         const value = hex.replace("#", "");

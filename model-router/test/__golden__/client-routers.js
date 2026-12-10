@@ -606,6 +606,12 @@ function cloneRouterForEditor(router) {
   // Issue #858: sin esto, abrir «Editar» y guardar perdería la cadena de
   // fallback del documento (fallbackOrder, #838) al re-clonar para el editor.
   copy.fallbackOrder = Array.isArray(router.fallbackOrder) ? router.fallbackOrder.slice() : [];
+  // Issue #956: el draft recuerda el nombre del router original. Los repintados
+  // de «Quitar ruta»/«+ Añadir ruta» re-entrar en renderRouterEditor sin
+  // argumentos; con este marcador el editor sigue en modo edición y
+  // doSaveRouter conserva originalName (#146: sin él, renombrar tras quitar
+  // una ruta creaba un fichero huérfano en routers/).
+  copy.originalName = router.name;
   return copy;
 }
 
@@ -614,6 +620,12 @@ function renderRouterEditor(router) {
     name: "", displayName: "", description: "", switching: "manual", routes: [blankRouterRoute()], fallbackOrder: []
   });
   var draft = routerEditorDraft;
+  // Issue #956: modo edición = draft clonado de un router existente (lleva
+  // originalName). Se deriva del draft, no del argumento: «Quitar ruta» y
+  // «+ Añadir ruta» repintan con renderRouterEditor(null) y antes eso
+  // reseteaba el editor a «Nuevo router» (nombre re-habilitado y
+  // doSaveRouter(null), perdiendo originalName).
+  var editing = Boolean(draft.originalName);
   var host = clear("routerEditor");
   if (!host) return;
 
@@ -627,10 +639,10 @@ function renderRouterEditor(router) {
   }
 
   var head = el("div", {}, [
-    el("h3", { textContent: router ? L("Editar router", "Edit router") : L("Nuevo router", "New router") }),
+    el("h3", { textContent: editing ? L("Editar router", "Edit router") : L("Nuevo router", "New router") }),
     textField("Nombre", "Name", "name")
   ]);
-  if (router) {
+  if (editing) {
     // Renombrar dejaría el fichero anterior huérfano; el nombre se fija al editar.
     head.lastChild.lastChild.disabled = true;
   }
@@ -756,8 +768,10 @@ function renderRouterEditor(router) {
       }
     }),
     el("button", {
-      className: "primary", textContent: router ? L("Guardar cambios", "Save changes") : L("Guardar router", "Save router"),
-      onclick: function () { doSaveRouter(router ? router.name : null); }
+      // Issue #956: originalName se deriva del draft (sobrevive a los
+      // repintados de quitar/añadir ruta), no del argumento del render.
+      className: "primary", textContent: editing ? L("Guardar cambios", "Save changes") : L("Guardar router", "Save router"),
+      onclick: function () { doSaveRouter(editing ? draft.originalName : null); }
     })
   ]));
 }
