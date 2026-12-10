@@ -127,11 +127,12 @@ export function createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDeg
             return true;
         }
 
-        // Issue #920: on-demand panel chunks. Fixed allowlist of two names —
-        // no path walking. no-store keeps the code consistent with the server
-        // process that serves the page (the eager entry is no-store too).
-        if (url.pathname === "/panels/health.js" || url.pathname === "/panels/history.js") {
-            const name = url.pathname === "/panels/health.js" ? "health" : "history";
+        // Issue #920: on-demand panel chunks. Issue #942 adds the guide
+        // chunk. Fixed allowlist of names — no path walking. no-store keeps
+        // the code consistent with the server process that serves the page
+        // (the eager entry is no-store too).
+        if (url.pathname === "/panels/health.js" || url.pathname === "/panels/history.js" || url.pathname === "/panels/guide.js") {
+            const name = url.pathname === "/panels/health.js" ? "health" : url.pathname === "/panels/history.js" ? "history" : "guide";
             try {
                 const source = await panelChunkSource(name);
                 if (!source) {

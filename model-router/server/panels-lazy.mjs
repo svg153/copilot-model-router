@@ -10,15 +10,32 @@
 // is paid at most once per process, and a rejected import resets so the next
 // request retries (#323 pattern).
 
-const chunkModules = { health: null, history: null };
+const chunkModules = { health: null, history: null, guide: null };
+
+const CHUNK_PATHS = {
+    health: "../renderer/client-health.mjs",
+    history: "../renderer/client-history.mjs",
+    guide: "../renderer/client-guide.mjs",
+};
+
+const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE" };
+
+/** Names of the on-demand panel chunks (the /panels/<name>.js allowlist). */
+export function panelChunkNames() {
+    return Object.keys(CHUNK_PATHS);
+}
+
+/** Renderer file served by a panel chunk name, e.g. "client-guide.mjs". */
+export function panelChunkFile(name) {
+    const path = CHUNK_PATHS[name];
+    return path ? path.split("/").pop() : null;
+}
 
 /** Await a panel chunk module, importing it on first use. */
 async function loadChunk(name) {
     if (!chunkModules[name]) {
         try {
-            chunkModules[name] = name === "health"
-                ? await import("../renderer/client-health.mjs")
-                : await import("../renderer/client-history.mjs");
+            chunkModules[name] = await import(CHUNK_PATHS[name]);
         } catch (err) {
             // Issue #323 pattern: reset on rejection so the next call retries.
             chunkModules[name] = null;
@@ -30,17 +47,11 @@ async function loadChunk(name) {
 
 /**
  * Source of a panel chunk for the /panels/<name>.js route, or null when the
- * name is unknown (the route only maps the two fixed names). Async because
+ * name is unknown (the route only maps the fixed allowlist). Async because
  * the first call pays the module load.
  */
 export async function panelChunkSource(name) {
-    if (name === "health") {
-        const { CLIENT_HEALTH } = await loadChunk("health");
-        return CLIENT_HEALTH;
-    }
-    if (name === "history") {
-        const { CLIENT_HISTORY } = await loadChunk("history");
-        return CLIENT_HISTORY;
-    }
-    return null;
+    if (!CHUNK_PATHS[name]) return null;
+    const mod = await loadChunk(name);
+    return mod[CHUNK_EXPORTS[name]];
 }

@@ -940,7 +940,8 @@ langRefreshers.push(renderCostEstimate);
 renderCostEstimate();
 var panelChunks = {
   health: { src: "/panels/health.js", status: "idle", queue: [] },
-  history: { src: "/panels/history.js", status: "idle", queue: [] }
+  history: { src: "/panels/history.js", status: "idle", queue: [] },
+  guide: { src: "/panels/guide.js", status: "idle", queue: [] }
 };
 
 function ensurePanelChunk(name, ready) {

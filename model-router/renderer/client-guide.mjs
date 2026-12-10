@@ -1,4 +1,8 @@
 // Client section "guide tab" (split from renderer.mjs, issue #13).
+// Issue #942: this bucket moved out of the eager inline entry into the
+// on-demand guide chunk; the loopback server serves this string at
+// /panels/guide.js and the eager loader injects it the first time the Guide
+// tab activates (same pattern as #920 for health/history).
 export const CLIENT_GUIDE = String.raw`// --- guide tab --------------------------------------------------------------
 
 function renderGuide() {

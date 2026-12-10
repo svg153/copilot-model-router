@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Issue #920: renderer bundle analysis + regression gate.
+// Issue #920 (extended by #942): renderer bundle analysis + regression gate.
 //
 // The canvas renderer has no bundler: the "bundle" is the inline <script>
 // built in renderer/index.mjs by concatenating the eager client-*.mjs string
 // modules. This script measures the byte size of that eager entry and of the
-// on-demand panel chunks (renderer/client-health.mjs, renderer/client-history.mjs)
-// so a PR can report the first-paint delta, and gates against regressions:
-// the eager entry must never grow past the recorded baseline.
+// on-demand panel chunks (renderer/client-health.mjs, renderer/client-history.mjs,
+// renderer/client-guide.mjs since #942) so a PR can report the first-paint
+// delta, and gates against regressions: the eager entry must never grow past
+// the recorded baseline.
 //
 //   node scripts/analyze-renderer-bundle.mjs              # human-readable table
 //   node scripts/analyze-renderer-bundle.mjs --json       # machine-readable
@@ -23,17 +24,21 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_FILE = join(REPO_ROOT, "scripts", "renderer-bundle.baseline.json");
 
 // The eager entry, in the exact concatenation order of renderer/index.mjs.
+// Issue #942: CLIENT_GUIDE left this list when the guide bucket moved to the
+// on-demand /panels/guide.js chunk.
 const EAGER_MODULES = [
-    { spec: "./model-router/renderer/catalog-view.mjs", exports: ["CLIENT_CORE", "CLIENT_CATALOG", "CLIENT_BENCH", "CLIENT_GUIDE"] },
+    { spec: "./model-router/renderer/catalog-view.mjs", exports: ["CLIENT_CORE", "CLIENT_CATALOG", "CLIENT_BENCH"] },
     { spec: "./model-router/renderer/routing-view.mjs", exports: ["CLIENT_ROUTING", "CLIENT_ROUTERS", "CLIENT_ACTIONS"] },
     { spec: "./model-router/renderer/scene-view.mjs", exports: ["CLIENT_SCENE"] },
 ];
 
-// On-demand panel chunks (issue #920). Optional before the split lands, so a
-// missing module is reported as 0 bytes instead of crashing the analysis.
+// On-demand panel chunks (issue #920, guide added by #942). Optional before
+// the split lands, so a missing module is reported as 0 bytes instead of
+// crashing the analysis.
 const CHUNK_MODULES = [
     { name: "health", spec: "./model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
     { name: "history", spec: "./model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
+    { name: "guide", spec: "./model-router/renderer/client-guide.mjs", export: "CLIENT_GUIDE" },
 ];
 
 async function measure() {
@@ -83,7 +88,7 @@ try {
 
 if (updateBaseline) {
     const baseline = {
-        issue: 920,
+        issue: 942,
         eagerBytes: result.eagerBytes,
         note: "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number.",
     };
@@ -95,11 +100,11 @@ if (asJson) {
     const baseline = readBaseline();
     console.log(JSON.stringify({ ...result, baseline }, null, 2));
 } else {
-    console.log("renderer bundle (issue #920) — eager inline entry vs on-demand chunks\n");
+    console.log("renderer bundle (issue #920/#942) — eager inline entry vs on-demand chunks\n");
     console.log("EAGER entry modules:");
     for (const m of result.eager) console.log(`  ${m.name.padEnd(18)} ${String(m.bytes).padStart(8)} bytes`);
     console.log(`  ${"TOTAL eager".padEnd(18)} ${String(result.eagerBytes).padStart(8)} bytes`);
-    console.log("\nOn-demand chunks (loaded when the Routers tab opens):");
+    console.log("\nOn-demand chunks (loaded on Routers/Guide tab activation):");
     for (const m of result.chunks) console.log(`  ${m.name.padEnd(18)} ${String(m.bytes).padStart(8)} bytes`);
     console.log(`  ${"TOTAL chunks".padEnd(18)} ${String(result.chunkBytes).padStart(8)} bytes`);
     const baseline = readBaseline();
@@ -118,7 +123,7 @@ if (gate) {
         process.exit(2);
     }
     if (result.eagerBytes > baseline.eagerBytes) {
-        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issue #920).`);
+        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issues #920/#942).`);
         process.exit(1);
     }
     console.log(`gate OK: eager entry ${result.eagerBytes} bytes <= baseline ${baseline.eagerBytes} bytes`);

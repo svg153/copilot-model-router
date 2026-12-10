@@ -1,13 +1,15 @@
 // Issue #920: on-demand panel chunk loader. Lives inside CLIENT_CORE so the
 // Routers tab wiring in the actions chunk can call ensurePanelChunk() without
 // the heavy panel code being in the eager entry. The loopback server serves
-// the chunk sources at /panels/health.js and /panels/history.js (Cache-Control:
+// the chunk sources at /panels/health.js, /panels/history.js and
+// /panels/guide.js (issue #942) (Cache-Control:
 // no-store); the CSP script-src is 'self' + hashes, so same-origin external
 // scripts are allowed. No innerHTML — the chunks only declare plain function
 // declarations in the shared script scope.
 export const CORE_PANELS = String.raw`var panelChunks = {
   health: { src: "/panels/health.js", status: "idle", queue: [] },
-  history: { src: "/panels/history.js", status: "idle", queue: [] }
+  history: { src: "/panels/history.js", status: "idle", queue: [] },
+  guide: { src: "/panels/guide.js", status: "idle", queue: [] }
 };
 
 function ensurePanelChunk(name, ready) {
