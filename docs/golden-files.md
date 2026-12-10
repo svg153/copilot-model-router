@@ -54,6 +54,7 @@ pinned module:
 | `client-health.js` | `model-router/renderer/client-health.mjs` | `CLIENT_HEALTH` |
 | `client-history.js` | `model-router/renderer/client-history.mjs` | `CLIENT_HISTORY` |
 | `client-compare.js` | `model-router/renderer/client-compare.mjs` | `CLIENT_COMPARE` |
+| `client-bench-panel.js` | `model-router/renderer/client-bench-panel.mjs` | `CLIENT_BENCH_PANEL` |
 
 Four pieces must stay aligned, and the suite fails if they diverge:
 

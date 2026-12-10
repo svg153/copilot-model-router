@@ -11,7 +11,7 @@ export async function run(ctx) {
     const { base, token } = ctx;
 
     // ---- flow 7: canvas HTML embeds BOOT.routerToken + eager client modules;
-    // on-demand chunks (#920/#942) serve their own marker at /panels/<name>.js
+    // on-demand chunks (#920/#942/#963) serve their own marker at /panels/<name>.js
     report(
         "7/15 GET / embeds BOOT.routerToken and eager client modules; lazy chunks serve their marker",
         await check("flow 7", async () => {
@@ -31,6 +31,17 @@ export async function run(ctx) {
                 pathToFileURL(join(repoRoot, "model-router", "server", "panels-lazy.mjs")).href
             );
             const lazyFiles = new Set(panelChunkNames().map(panelChunkFile).filter(Boolean));
+            // Issue #963: a chunk may also bundle helper modules (e.g.
+            // client-scene-render.mjs rides inside /panels/scene.js), so fetch
+            // every chunk source once and attribute modules by content.
+            const routeOf = (file) => `panels/${file.replace(/^client-/, "").replace(/\.mjs$/, "")}.js`;
+            const chunkSources = new Map();
+            for (const file of lazyFiles) {
+                const route = routeOf(file);
+                const chunk = await fetch(`${base}${route}`);
+                assert.equal(chunk.status, 200, `${file} is served by its /panels/ chunk route`);
+                chunkSources.set(route, await chunk.text());
+            }
 
             // The String.raw section of each client-*.mjs starts with a unique
             // first line, which doubles as the marker.
@@ -46,16 +57,20 @@ export async function run(ctx) {
                 assert.ok(typeof exported === "string" && exported.length, `${file} exports its CLIENT_* string`);
                 const marker = exported.split("\n").map((line) => line.trim()).find((line) => line && line !== "/**");
                 assert.ok(marker, `${file} has a non-empty first line`);
-                if (lazyFiles.has(file)) {
+                // A module is lazy when it is a chunk file itself, or when its
+                // body was bundled into one of the served chunks (helper
+                // modules like client-scene-render.mjs, issue #963 round 2).
+                let carrier = lazyFiles.has(file) ? routeOf(file) : null;
+                if (!carrier) {
+                    carrier = [...chunkSources.keys()].find((route) => chunkSources.get(route).includes(exported)) ?? null;
+                }
+                if (carrier) {
                     // Lazy chunks must stay OUT of the eager HTML: the whole
                     // module body must be absent, and served on demand at its
                     // own endpoint with its own marker. The trivial "/**"
                     // comment opener is skipped since it is not a unique marker.
                     assert.ok(!html.includes(exported), `${file} module body stays out of the eager HTML`);
-                    const chunk = await fetch(`${base}panels/${file.replace(/^client-/, "").replace(/\.mjs$/, "")}.js`);
-                    assert.equal(chunk.status, 200, `${file} is served by its /panels/ chunk route`);
-                    const chunkSrc = await chunk.text();
-                    assert.ok(chunkSrc.includes(marker), `${file} marker served by its lazy chunk`);
+                    assert.ok(chunkSources.get(carrier).includes(marker), `${file} marker served by its lazy chunk ${carrier}`);
                     lazyCount++;
                 } else {
                     assert.ok(html.includes(marker), `${file} marker embedded in the HTML: ${marker.slice(0, 60)}`);

@@ -100,6 +100,10 @@ function makeSandbox(opts = {}) {
     sceneShowUnpriced: true,
     sceneShowEstimated: true,
 
+    // Chunk registry (issue #963): scene chunk starts idle like in the browser
+    panelChunks: { scene: { src: "/panels/scene.js", status: "idle", queue: [] } },
+    primeSceneChunk() {},
+
     // Filters — caller can override
     filters: filtersOverride || { provider: "all", picked: null },
 

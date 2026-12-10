@@ -414,8 +414,12 @@ async function refreshData() {
     if (data.rows) benchRows = data.rows;
     if (data.meta) benchMeta = data.meta;
     if (data.source) benchSource = data.source;
-    sceneSignature = null;
-    if (three) disposeScene();
+    // Issue #963: scene state lives in the on-demand scene chunk; only reset
+    // it once the chunk has landed (the globals do not exist before that).
+    if (panelChunks.scene.status === "loaded") {
+      sceneSignature = null;
+      if (three) disposeScene();
+    }
     // Issue #920: the health chunk loads on Routers-tab activation; only
     // re-pull the data when it has already landed.
     if (panelChunks.health.status === "loaded") await loadRouterHealth();
@@ -465,12 +469,13 @@ function renderAll() {
   renderFilterBar();
   renderFilterBanner();
   renderRecommendations();
-  renderProfile();
   renderCostEstimate();
-  renderScatter();
-  renderBenchTable();
-  renderBenchMeta();
-  renderSceneLegend();
+  // Issue #963 (round 2): the Bench panel renderers (profile card, scatter,
+  // leaderboard) and the scene legend live in the on-demand bench-panel and
+  // scene chunks. The primers no-op until each chunk has defined its
+  // functions; the queued primers re-render right after a chunk lands.
+  primeBenchPanelChunk();
+  primeSceneChunk();
   // Issue #942: the guide/sources/playground bucket lives in the on-demand
   // guide chunk (/panels/guide.js); primeGuideChunk() noops until it lands.
   primeGuideChunk();
@@ -489,6 +494,30 @@ function primeGuideChunk() {
   if (typeof renderPlaygroundRouters === "function") renderPlaygroundRouters();
 }
 
+// Issue #963 (round 2): fills the Bench panel (profile card, scatter plot,
+// leaderboard, meta line) once the bench-panel chunk has loaded. Safe to call
+// at any time — each renderer is only invoked when the chunk has defined it.
+function primeBenchPanelChunk() {
+  if (typeof renderProfile === "function") renderProfile();
+  if (typeof renderScatter === "function") renderScatter();
+  if (typeof renderBenchTable === "function") renderBenchTable();
+  if (typeof renderBenchMeta === "function") renderBenchMeta();
+}
+
+// Issue #963 (round 2): refreshes the scene legend once the scene chunk has
+// loaded (same safe-to-call-anytime contract as primeGuideChunk).
+function primeSceneChunk() {
+  if (typeof renderSceneLegend === "function") renderSceneLegend();
+}
+
+// Issue #963 (round 2): starts the 3D scene only when the scene chunk has
+// landed AND the Scene panel is the visible one.
+function primeSceneTab() {
+  var panel = document.querySelector('[data-panel="scene"]');
+  if (!panel || panel.dataset.active !== "true") return;
+  if (typeof ensureScene === "function") ensureScene();
+}
+
 function activateTab(name) {
   document.querySelectorAll("#tabs button").forEach(function (button) {
     var selected = button.dataset.tab === name;
@@ -498,7 +527,13 @@ function activateTab(name) {
   document.querySelectorAll(".panel").forEach(function (panel) {
     panel.dataset.active = String(panel.dataset.panel === name);
   });
-  if (name === "scene") ensureScene();
+  // Issue #963: Scene tab owns the scene chunk — the 3D view only starts once
+  // the chunk has landed AND the panel is visible (primeSceneTab noops
+  // otherwise, so priming never spins up three.js for a hidden tab).
+  if (name === "scene") {
+    if (panelChunks.scene.status === "loaded") primeSceneTab();
+    else ensurePanelChunk("scene", primeSceneTab);
+  }
   if (name === "catalog") renderProviderLabelsEditor();
   // Issue #920: Routers tab owns the on-demand panel chunks — the health
   // chunk also pulls its data on first activation only.
@@ -518,6 +553,9 @@ function activateTab(name) {
   if (name === "bench") {
     if (panelChunks.compare.status === "idle") ensurePanelChunk("compare", loadModelCompare);
     else ensurePanelChunk("compare");
+    // Issue #963: the Bench panel renderers are an on-demand chunk too; the
+    // primer fills profile/scatter/table as soon as it lands.
+    ensurePanelChunk("benchPanel", primeBenchPanelChunk);
   }
 }
 
