@@ -75,12 +75,20 @@ function renderRouters() {
   if (!host) return;
   var active = activeRouterName();
   if (!routers.length) {
+    // Issue #938 (a11y wave 2): sin tarjetas la lista deja de anunciarse
+    // como lista (solo queda el mensaje de estado).
+    host.setAttribute("role", "presentation");
     host.append(el("p", {
       className: "sub",
       textContent: L("No hay routers guardados en extensions/model-router/routers/. Crea uno con el editor de abajo.",
         "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
     }));
   } else {
+    // Issue #938 (a11y wave 2): la pila de tarjetas es una lista ARIA con
+    // nombre, y cada router un listitem — los lectores de pantalla anuncian
+    // el conteo y el nombre de cada elemento al navegar la lista.
+    host.setAttribute("role", "list");
+    host.setAttribute("aria-label", L("Routers guardados", "Saved routers"));
     // Issue #750: la selección en lote sobrevive entre repintados, pero un
     // router borrado o renombrado deja de contar.
     Object.keys(bulkSelection).forEach(function (name) {
@@ -116,7 +124,7 @@ function renderRouters() {
       })
     ]));
     routers.forEach(function (router, index) {
-      var card = el("div", { className: "card" });
+      var card = el("div", { className: "card", attrs: { role: "listitem" } });
       // Issue #750: casilla de selección por router para el export en lote.
       card.append(el("label", { style: { display: "flex", gap: "4px", alignItems: "center", marginBottom: "6px" } }, [
         el("input", {

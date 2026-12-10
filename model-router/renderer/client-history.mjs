@@ -55,6 +55,11 @@ function renderRouterHistory() {
   var rows = routerHistoryRows(routerHistory);
   var host = clear("routerHistoryList");
   if (host) {
+    // Issue #938 (a11y wave 2): rol y nombre accesibles explícitos. El CSS
+    // quita las viñetas y algunos lectores entonces dejan de anunciar el <ul>
+    // como lista; el aria-label describe qué se está listando.
+    host.setAttribute("role", "list");
+    host.setAttribute("aria-label", L("Entradas del historial de routers", "Router history entries"));
     if (!rows.length) {
       host.append(el("li", {
         className: "sub",

@@ -81,6 +81,11 @@ function routerHealthTrailText(raw) {
 }
 
 function renderRouterHealth() {
+  // Issue #938 (a11y wave 2): el refresco del panel se anuncia en una región
+  // polite (no interrumpe al lector de pantalla); el <dl> conserva la
+  // semántica dt/dd que construye defs().
+  var host = document.getElementById("routerHealth");
+  if (host) host.setAttribute("aria-live", "polite");
   var pins = routerHealthPins();
   defs("routerHealth", [
     [L("Drift de routers", "Router drift"), routerHealthDriftText(routerHealthDrift)],
