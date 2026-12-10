@@ -65,6 +65,7 @@ test("empty export: no decision recorded → null lastTrail, empty trails and hi
         exportedAt: FIXED_NOW,
         lastTrail: null,
         trails: [],
+        latencies: [],
         history: [],
         limit: FAILOVER_EXPORT_DEFAULT_LIMIT,
     });

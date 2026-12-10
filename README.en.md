@@ -121,6 +121,14 @@ per router) and managed from the canvas **Routers** tab.
   the server answers `400` with `failover-export-too-large`. Everything in the export is
   already sanitized by `failover-trail.mjs` and by the routing history — no provider
   error text and no secrets ever leave in it.
+- **Optional latency probe for failover (issue #919)**: opt-in kill-switch
+  `MODEL_ROUTER_LATENCY_PROBE=1` (default OFF). When enabled, the pure module
+  `failover-latency.mjs` measures each failover-chain model's latency with a timeout
+  and records the measurements in a bounded snapshot of the trail store; the failover
+  order is reordered by ascending latency and unmeasured models (timeout or error)
+  keep their static position — the probe never blocks the main response. The
+  measurements are exposed offline in the `latencies` field of
+  `GET /failover/export` (`{ model, latencyMs }`, no provider text).
 - **Canvas «Historial» panel (issue #915)**: the routers tab gains a «Historial»
   panel that lists the durable change log of #786/#898 via `GET /routers/history`
   (token-guarded, optional curated `limit` —positive integer clamped to 200; an

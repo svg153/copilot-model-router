@@ -25,6 +25,11 @@ export const ENV_SCHEMA = {
     // call, so flipping it takes effect on the next catalog fetch without a
     // redeploy — the graceful-degradation path.
     MODEL_ROUTER_DISABLED_PROVIDERS: { default: () => "" },
+    // Issue #919: opt-in latency probe kill-switch for failover ordering
+    // (LiteLLM-router style). Default OFF ("0"/unset): the failover chain
+    // keeps its static fallbackOrder. Read per call by failover-latency.mjs
+    // via readFlag, so flipping it takes effect without a redeploy.
+    MODEL_ROUTER_LATENCY_PROBE: { default: () => "0" },
     MODEL_ROUTER_DEBUG_STACK: { default: () => "0" },
     COPILOT_ROUTER_PROFILE_STARTUP: { default: () => "0" },
     COPILOT_ROUTER_FSYNC: { default: () => "0" },
