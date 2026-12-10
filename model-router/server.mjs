@@ -34,6 +34,10 @@ import { createPersistence } from "./server/persistence.mjs";
 // Issue #898: disk-backed decision history — the same bounded tracker as
 // #786 plus atomic persistence (routing-history.json) that survives restarts.
 import { createPersistentRoutingHistory } from "./persistence/history-store.mjs";
+// Issue #961: disk-backed latency-probe sample history — feeds the trend
+// column of GET /compare/models and survives restarts via latency-history.json.
+import { createLatencyHistoryStore } from "./persistence/latency-history-store.mjs";
+import { setLatencyHistorySink } from "./failover-trail-store.mjs";
 import { createRequestHandler } from "./server/routes.mjs";
 import { computeInlineHashesLater } from "./server/renderer-lazy.mjs";
 import { createStartupProfiler } from "./server/profile.mjs";
@@ -157,6 +161,16 @@ export async function startServer(deps) {
     // it survives restarts; a corrupt file degrades to an empty log.
     const routingHistory = createPersistentRoutingHistory();
     await routingHistory.restore();
+    // Issue #961: latency-probe sample ring persisted to latency-history.json
+    // (capped, atomic) — restored here so the samples survive restarts and the
+    // comparator can show a real trend; a corrupt file degrades to an empty
+    // ring. recordLatencySnapshot() feeds the store through the sink seam, so
+    // the probe module itself stays pure in-memory (#919 contract).
+    const latencyHistory = createLatencyHistoryStore();
+    await latencyHistory.restore();
+    setLatencyHistorySink((entries) => {
+        latencyHistory.record(entries);
+    });
     const handle = createRequestHandler({
         entry,
         fetchCatalog,
@@ -166,6 +180,7 @@ export async function startServer(deps) {
         withDegraded: persistence.withDegraded,
         broadcastRoutersDepth: persistence.broadcastRoutersDepth,
         routingHistory,
+        latencyHistory,
         requestTimeoutMs,
         // Issue #751: sliding-window budget for token-guarded POSTs.
         rateLimitPerMin: resolveRateLimitPerMin(deps.rateLimitPerMin),

@@ -60,6 +60,9 @@ import { createCompareRoutes } from "./routes/compare.mjs";
  *   Per-route burst limiter for GET routes; built when omitted.
  * @param {object} [ctx.routingHistory]
  *   Routing change history (history.mjs store); created when omitted.
+ * @param {{ record: (sample: object) => void, snapshot: () => object[], size: () => number, restore: () => Promise<number>, flush: () => Promise<void> }} [ctx.latencyHistory]
+ *   Issue #961: persisted latency-probe sample ring backing the /compare/models
+ *   trend column; tests can inject their own, unwired ctxs keep an empty ring.
  * @param {(depth: number) => void} [ctx.broadcastRoutersDepth]
  *   Broadcast hook for the routers undo depth (issue #786).
  * @param {(idleReq: { setTimeout: (ms: number, cb: () => void) => void }, ms: number, onTimeout: () => void) => void} [ctx.scheduleTimeout]
@@ -107,6 +110,11 @@ export function createRequestHandler(ctx) {
         // recording contract. The default keeps a private instance so an
         // unwired ctx still works.
         routingHistory: routingHistoryArg,
+        // Issue #961: the persisted latency-probe sample ring backing the
+        // /compare/models trend column. server.mjs wires the production
+        // instance; tests can inject their own. Unwired ctxs keep an empty
+        // ring (trend stays null) — same pattern as diagnostics above.
+        latencyHistory,
         // Issue #918: observability tally; a private instance keeps an
         // unwired ctx working (same pattern as routingHistory above).
         diagnostics: diagnosticsArg,
@@ -136,7 +144,7 @@ export function createRequestHandler(ctx) {
         // Issue #943: token-guarded GET /compare/models (cost/latency
         // comparator over the catalog + the #919 latency-probe snapshot).
         // Disjoint path, so its slot never affects other routes.
-        createCompareRoutes({ entry, fetchCatalog, reportUnexpected }),
+        createCompareRoutes({ entry, fetchCatalog, reportUnexpected, latencyHistory }),
         createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDegraded, reportUnexpected, vendorDir, renderHtml: renderHtmlFn, computeInlineHashes: computeInlineHashesFn }),
     ];
 

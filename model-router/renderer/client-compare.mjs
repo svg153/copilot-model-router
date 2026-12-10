@@ -25,6 +25,9 @@ function compareValue(row, key) {
   if (key === "costInput") return row.cost && typeof row.cost.input === "number" ? row.cost.input : null;
   if (key === "costOutput") return row.cost && typeof row.cost.output === "number" ? row.cost.output : null;
   if (key === "latencyMs") return typeof row.latencyMs === "number" && isFinite(row.latencyMs) ? row.latencyMs : null;
+  // Issue #961: trend column sorts by the mean latency of the persisted
+  // probe ring (compare.mjs buildLatencyTrend); null = no samples («n/d»).
+  if (key === "trend") return row.trend && typeof row.trend.avg === "number" && isFinite(row.trend.avg) ? row.trend.avg : null;
   return null;
 }
 
@@ -57,21 +60,32 @@ function renderCompareTable() {
   }
   wrap.hidden = false;
   var measured = compareRows.some(function (row) { return typeof row.latencyMs === "number" && isFinite(row.latencyMs); });
+  // Issue #961: whether the persisted probe ring has any trend data yet.
+  var trended = compareRows.some(function (row) { return row.trend && typeof row.trend.avg === "number"; });
   meta.hidden = false;
   meta.textContent = L(
     compareRows.length + " modelos comparados." + (measured
       ? " Latencia medida por la sonda opcional (#919); «n/d» = sin medidas."
-      : " La sonda de latencia está desactivada: la columna de latencia muestra «n/d»."),
+      : " La sonda de latencia está desactivada: la columna de latencia muestra «n/d».")
+    + (trended
+      ? " Tendencia calculada sobre el histórico persistido de latencia."
+      : ""),
     compareRows.length + " models compared." + (measured
       ? " Latency measured by the optional probe (#919); «n/d» = no measurements."
-      : " The latency probe is disabled: the latency column shows «n/d»."));
+      : " The latency probe is disabled: the latency column shows «n/d».")
+    + (trended
+      ? " Trend computed from the persisted latency history."
+      : ""));
 
   var columns = [
     ["label", L("Modelo", "Model"), "text"],
     ["vendor", L("Fabricante", "Vendor"), "text"],
     ["costInput", L("Coste entrada", "Input cost"), "num"],
     ["costOutput", L("Coste salida", "Output cost"), "num"],
-    ["latencyMs", L("Latencia", "Latency"), "num"]
+    ["latencyMs", L("Latencia", "Latency"), "num"],
+    // Issue #961: trend column — sample count plus mean/min/max of the
+    // persisted probe ring, sorted by the mean.
+    ["trend", L("Tendencia", "Trend"), "num"]
   ];
   var head = el("thead");
   var headRow = el("tr");
@@ -109,6 +123,10 @@ function renderCompareTable() {
       var value = compareValue(row, column[0]);
       var text = column[0] === "costInput" || column[0] === "costOutput" ? money(value)
         : column[0] === "latencyMs" ? (value === null ? L("n/d", "n/a") : num(value, 0) + " ms")
+        : column[0] === "trend" ? (value === null ? L("n/d", "n/a")
+          : row.trend.samples + (row.trend.samples === 1 ? L(" muestra", " sample") : L(" muestras", " samples"))
+            + " · " + L("media", "mean") + " " + num(row.trend.avg, 0) + " ms ("
+            + num(row.trend.min, 0) + "–" + num(row.trend.max, 0) + ")")
         : (value || "—");
       var cell = el("td", { className: column[2] === "num" ? "num small" : "small", textContent: text });
       if (column[0] === "vendor" && row.vendor && typeof vendorColor === "function") {
