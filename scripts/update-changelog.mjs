@@ -20,6 +20,14 @@
 //     the history file.
 //   - Idempotent: if the tag already has a section, in either file, nothing is
 //     written and the script prints "unchanged".
+//
+// Round mode (issue #921): generate a Software Factory round summary section
+// instead of a release section, from the factory state.json and/or the merged
+// PRs JSON (`gh pr list --json number,title,url`):
+//   node scripts/update-changelog.mjs --round 35 --state-file state.json \
+//     [--prs-json prs.json] [--output section.md|-] [--date YYYY-MM-DD]
+// `--prs-json` alone also works (no state file needed, e.g. in CI where the
+// factory state lives outside the repo). Round mode never touches CHANGELOG.md.
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -176,24 +184,142 @@ export function ensureChangelog(path) {
     return HEADER;
 }
 
+// ── Round mode (issue #921) ─────────────────────────────────────────────────
+// Pure functions: the CLI layer reads the files, everything here is testable
+// without `gh` or the factory state (same split as generate-release-notes.mjs).
+
+/**
+ * Selects the merged PRs of one round from the factory state.json shape
+ * ({ prs: [{ number, url, round, status, closes }] }). Ignores entries that
+ * are not merged or belong to another round; sorts by PR number ascending.
+ */
+export function selectRoundPrs(state, round) {
+    const prs = Array.isArray(state?.prs) ? state.prs : [];
+    return prs
+        .filter((pr) => pr && Number(pr.round) === round && pr.status === "merged")
+        .map((pr) => ({
+            number: Number(pr.number),
+            url: typeof pr.url === "string" ? pr.url : "",
+            title: "",
+            closes: Array.isArray(pr.closes)
+                ? pr.closes.map(Number).filter((n) => Number.isFinite(n))
+                : [],
+        }))
+        .filter((pr) => Number.isFinite(pr.number))
+        .sort((a, b) => a.number - b.number);
+}
+
+/**
+ * Parses the JSON array produced by `gh pr list --json number,title,url`.
+ * Returns entries { number, url, title } sorted by number; entries without a
+ * numeric `number` are skipped. Throws on invalid JSON or a non-array root.
+ */
+export function parsePrJsonList(text) {
+    let data;
+    try {
+        data = JSON.parse(normalizeEol(String(text ?? "")));
+    } catch {
+        throw new Error("prs-json is not valid JSON (expected `gh pr list --json number,title,url` output)");
+    }
+    if (!Array.isArray(data)) {
+        throw new Error("prs-json must be a JSON array of { number, title, url } objects");
+    }
+    return data
+        .filter((pr) => pr && typeof pr === "object" && Number.isFinite(Number(pr.number)))
+        .map((pr) => ({
+            number: Number(pr.number),
+            url: typeof pr.url === "string" ? pr.url : "",
+            title: typeof pr.title === "string" ? pr.title.trim() : "",
+            closes: [],
+        }))
+        .sort((a, b) => a.number - b.number);
+}
+
+/**
+ * Merges the two round PR sources: state.json entries are the base; a prs-json
+ * entry with the same number enriches the title, and a new number is appended.
+ * Returns the union sorted by PR number ascending.
+ */
+export function mergeRoundPrs(statePrs, prList) {
+    const byNumber = new Map(statePrs.map((pr) => [pr.number, { ...pr }]));
+    for (const pr of prList) {
+        const existing = byNumber.get(pr.number);
+        if (existing) {
+            if (pr.title) existing.title = pr.title;
+            if (!existing.url && pr.url) existing.url = pr.url;
+        } else {
+            byNumber.set(pr.number, { ...pr });
+        }
+    }
+    return [...byNumber.values()].sort((a, b) => a.number - b.number);
+}
+
+/** Renders one markdown bullet for a round PR (brackets in titles escaped). */
+function roundPrBullet(pr) {
+    const title = pr.title ? pr.title.replace(/\[/g, "(").replace(/\]/g, ")") : `PR #${pr.number}`;
+    const link = pr.url ? `([#${pr.number}](${pr.url}))` : `(#${pr.number})`;
+    const closes = pr.closes?.length
+        ? ` — closes ${pr.closes.map((n) => `#${n}`).join(", ")}`
+        : "";
+    return `- ${title} ${link}${closes}`;
+}
+
+/**
+ * Builds the markdown section summarizing one round: heading with the round
+ * number and date, a count line, and one bullet per merged PR. `round` may be
+ * null (summary without a round label, e.g. CI mode). No secrets are emitted:
+ * only PR numbers, titles and URLs.
+ */
+export function buildRoundSection({ round, prs, date }) {
+    const isoDate = date ?? new Date().toISOString().slice(0, 10);
+    const label = round === null || round === undefined ? "Round summary" : `Round ${round}`;
+    const lines = [`## ${label} — ${isoDate}`, ""];
+    if (!Array.isArray(prs) || prs.length === 0) {
+        lines.push(round === null || round === undefined
+            ? "No merged PRs recorded."
+            : `No merged PRs recorded for round ${round}.`, "");
+        return lines.join("\n") + "\n";
+    }
+    lines.push(`${prs.length} merged PR${prs.length === 1 ? "" : "s"}.`, "");
+    lines.push(...prs.map(roundPrBullet), "");
+    return lines.join("\n") + "\n";
+}
+
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
 const isCli = process.argv[1] &&
     import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
+const VALUE_ARGS = new Set([
+    "--body-file", "--tag", "--date", "--changelog", "--history",
+    "--round", "--state-file", "--prs-json", "--output",
+]);
+
 function parseArgs(argv) {
     const opts = {};
     for (let i = 0; i < argv.length; i++) {
         const key = argv[i];
-        if (key === "--body-file" || key === "--tag" || key === "--date" || key === "--changelog" || key === "--history") {
+        if (VALUE_ARGS.has(key)) {
             const name = key.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase());
             opts[name] = argv[++i];
         } else {
             throw new Error(`unknown argument: ${key}`);
         }
     }
+    // Round mode (issue #921): --round and/or --prs-json. Never touches
+    // CHANGELOG.md; needs at least one PR source.
+    if (opts.round !== undefined || opts.prsJson !== undefined) {
+        if (opts.round !== undefined && !/^\d+$/.test(opts.round)) {
+            throw new Error(`--round must be a positive integer: ${opts.round}`);
+        }
+        if (opts.stateFile === undefined && opts.prsJson === undefined) {
+            throw new Error("round mode needs --state-file and/or --prs-json");
+        }
+        return opts;
+    }
     if (!opts.tag || !opts.bodyFile) {
-        throw new Error("usage: node scripts/update-changelog.mjs --tag vX.Y.Z --body-file <path|-> [--date YYYY-MM-DD] [--changelog <path>] [--history <path>]");
+        throw new Error("usage: node scripts/update-changelog.mjs --tag vX.Y.Z --body-file <path|-> [--date YYYY-MM-DD] [--changelog <path>] [--history <path>]\n" +
+            "       node scripts/update-changelog.mjs --round <N> [--state-file <path|->] [--prs-json <path|->] [--output <path|->] [--date YYYY-MM-DD]");
     }
     if (!/^v?\d+\.\d+\.\d+$/.test(opts.tag)) {
         throw new Error(`not a release version (expected x.y.z or vx.y.z): ${opts.tag}`);
@@ -201,26 +327,61 @@ function parseArgs(argv) {
     return opts;
 }
 
+/** Reads a file argument, or stdin when it is "-". */
+function readSourceArg(value) {
+    return value === "-" ? readFileSync(0, "utf8") : readFileSync(value, "utf8");
+}
+
+function runRoundMode(opts) {
+    let statePrs = [];
+    if (opts.stateFile !== undefined) {
+        let state;
+        try {
+            state = JSON.parse(readSourceArg(opts.stateFile));
+        } catch {
+            throw new Error("state-file is not valid JSON (expected the factory state.json shape)");
+        }
+        statePrs = selectRoundPrs(state, Number(opts.round ?? Number.NaN));
+    }
+    const prList = opts.prsJson !== undefined
+        ? parsePrJsonList(readSourceArg(opts.prsJson))
+        : [];
+    const prs = mergeRoundPrs(statePrs, prList);
+    const section = buildRoundSection({
+        round: opts.round !== undefined ? Number(opts.round) : null,
+        prs,
+        date: opts.date,
+    });
+    if (opts.output !== undefined && opts.output !== "-") {
+        writeFileSync(resolve(opts.output), section, "utf8");
+        console.log(`wrote round section to ${opts.output}`);
+    } else {
+        process.stdout.write(section);
+    }
+}
+
 if (isCli) {
     try {
         const opts = parseArgs(process.argv.slice(2));
-        const body = opts.bodyFile === "-"
-            ? readFileSync(0, "utf8")
-            : readFileSync(opts.bodyFile, "utf8");
-        const changelogPath = opts.changelog ? resolve(opts.changelog) : DEFAULT_CHANGELOG;
-        const historyPath = opts.history ? resolve(opts.history) : resolve(dirname(changelogPath), HISTORY_FILE);
-        const current = ensureChangelog(changelogPath);
-        const past = existsSync(historyPath) ? normalizeEol(readFileSync(historyPath, "utf8")) : "";
-        if (hasVersion(current, opts.tag) || hasVersion(past, opts.tag)) {
-            console.log(`unchanged — ${opts.tag} already documented in ${changelogPath}`);
-            process.exit(0);
+        if (opts.round !== undefined || opts.prsJson !== undefined) {
+            runRoundMode(opts);
+        } else {
+            const body = readSourceArg(opts.bodyFile);
+            const changelogPath = opts.changelog ? resolve(opts.changelog) : DEFAULT_CHANGELOG;
+            const historyPath = opts.history ? resolve(opts.history) : resolve(dirname(changelogPath), HISTORY_FILE);
+            const current = ensureChangelog(changelogPath);
+            const past = existsSync(historyPath) ? normalizeEol(readFileSync(historyPath, "utf8")) : "";
+            if (hasVersion(current, opts.tag) || hasVersion(past, opts.tag)) {
+                console.log(`unchanged — ${opts.tag} already documented in ${changelogPath}`);
+                process.exit(0);
+            }
+            const section = buildSection(opts.tag, body, opts.date);
+            const rotated = rotateSections(prependSection(current, section, opts.tag), past);
+            writeFileSync(changelogPath, rotated.changelog, "utf8");
+            if (rotated.moved > 0) writeFileSync(historyPath, rotated.history, "utf8");
+            console.log(`updated ${changelogPath} with ${opts.tag}` +
+                (rotated.moved > 0 ? ` (${rotated.moved} older release(s) moved to ${historyPath})` : ""));
         }
-        const section = buildSection(opts.tag, body, opts.date);
-        const rotated = rotateSections(prependSection(current, section, opts.tag), past);
-        writeFileSync(changelogPath, rotated.changelog, "utf8");
-        if (rotated.moved > 0) writeFileSync(historyPath, rotated.history, "utf8");
-        console.log(`updated ${changelogPath} with ${opts.tag}` +
-            (rotated.moved > 0 ? ` (${rotated.moved} older release(s) moved to ${historyPath})` : ""));
     } catch (error) {
         console.error(error.message);
         process.exit(1);

@@ -1,0 +1,124 @@
+name: Round summary
+
+# Issue #921 (DevEx): automate the per-round changelog / release notes /
+# summary. Manual trigger that collects the merged PRs since the last release
+# tag, runs the unit suite and the e2e suite best-effort, renders a round
+# section with scripts/update-changelog.mjs (round mode), and posts the result
+# as a comment on the tracking issue. No secrets beyond the automatic
+# GITHUB_TOKEN; least-privilege permissions (contents:read + issues:write).
+#
+# Injection safety: workflow inputs reach `run:` scripts only through `env:`
+# variables, never through ${{ }} interpolation, and the issue number is
+# re-validated as a positive integer inside bash before use.
+
+on:
+  workflow_dispatch:
+    inputs:
+      round:
+        description: "Round number to label the summary (optional; omit for an unlabeled summary)"
+        required: false
+        type: string
+      tracking_issue:
+        description: "Issue number that receives the summary comment"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Two dispatches must not race to post the same summary; let one finish.
+  group: round-summary
+  cancel-in-progress: false
+
+jobs:
+  summarize:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history + tags: the "since" cutoff is derived from the most
+          # recent release tag (git describe), same convention as
+          # check-release-integrity.mjs.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install devDependencies
+        run: npm ci
+
+      - name: Collect merged PRs since the last tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUND: ${{ inputs.round }}
+          TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+        run: |
+          set -euo pipefail
+          # Guard the untrusted dispatch input before it reaches gh (issue #921).
+          if ! [[ "$TRACKING_ISSUE" =~ ^[0-9]+$ ]]; then
+            echo "::error::tracking_issue must be a positive integer, got: $TRACKING_ISSUE"
+            exit 1
+          fi
+          if [ -n "$ROUND" ] && ! [[ "$ROUND" =~ ^[0-9]+$ ]]; then
+            echo "::error::round must be a positive integer or empty, got: $ROUND"
+            exit 1
+          fi
+          # Cutoff = date of the newest reachable tag; without tags, list all
+          # merged PRs (early-repo case).
+          if tag="$(git describe --tags --abbrev=0 2>/dev/null)"; then
+            since="$(git log -1 --format=%cs "$tag")"
+          else
+            since="1970-01-01"
+          fi
+          echo "Collecting PRs merged since $since"
+          gh pr list --state merged --search "merged:>=$since" --limit 200 \
+            --json number,title,url > prs.json
+          node -e 'const a=JSON.parse(require("fs").readFileSync("prs.json","utf8"));console.log(a.length+" merged PRs collected")'
+
+      - name: Run unit suite (best-effort)
+        id: unit
+        continue-on-error: true
+        run: npm test
+
+      - name: Run e2e suite (best-effort)
+        id: e2e
+        continue-on-error: true
+        run: npm run e2e
+
+      - name: Render round section
+        shell: bash
+        env:
+          ROUND: ${{ inputs.round }}
+        run: |
+          set -euo pipefail
+          args=(--prs-json prs.json --output summary.md --date "$(date -u +%F)")
+          if [ -n "$ROUND" ]; then
+            args+=(--round "$ROUND")
+          fi
+          node scripts/update-changelog.mjs "${args[@]}"
+
+      - name: Post summary to the tracking issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACKING_ISSUE: ${{ inputs.tracking_issue }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          E2E_OUTCOME: ${{ steps.e2e.outcome }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Gates"
+            echo "- \`npm test\`: $UNIT_OUTCOME"
+            echo "- \`npm run e2e\`: $E2E_OUTCOME"
+            echo "- Commit: ${COMMIT_SHA:0:7}"
+          } >> summary.md
+          gh issue comment "$TRACKING_ISSUE" --body-file summary.md
