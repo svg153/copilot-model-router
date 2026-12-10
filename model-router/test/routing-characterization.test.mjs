@@ -136,7 +136,9 @@ const EXPECTED_PROSE = [
     "Do not switch the session to Auto for bulk work; Auto escalates to premium models.",
     'Active router: "My lane" (switching: auto).',
     "Routes of the active router — pick the route whose `when` criterion matches the task; if none matches, keep the role defaults above:",
-    "- planning: models prov/plan (effort: max) (required)",
+    // Issue #914: PROSE_CATALOG does not contain "prov/plan", so the planning
+    // route's model pin is dropped from the prose (console warning, not prompt).
+    "- planning: models (none) (effort: max) (required)",
     "- cheap: models prov/exec",
     "  - planning when: planificar el trabajo",
     "  - cheap when: ediciones mecánicas",
