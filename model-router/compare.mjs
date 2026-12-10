@@ -17,7 +17,12 @@
 //     numbers (missing price data becomes null, never NaN), and never leak
 //     provider error text: only ids, labels, vendors and numbers leave here.
 //
-// Returns `{ models: Array<{ id, label, vendor, cost: { input, output }, latencyMs }> }`.
+// Issue #961: optional persisted latency-probe history feeds a per-model
+// trend column. Shape: `[{ at, model, latencyMs }]` (the ring re-seeded from
+// latency-history.json at boot). Empty while nothing was ever probed, so
+// every row's `trend` stays null (the «n/d» trend cell).
+//
+// Returns `{ models: Array<{ id, label, vendor, cost: { input, output }, latencyMs, trend: { samples, avg, min, max } | null }> }`.
 
 function catalogGroups(value) {
     if (Array.isArray(value)) return value;
@@ -34,12 +39,43 @@ function nonEmptyString(value) {
 }
 
 /**
+ * Issue #961: aggregate one model's persisted probe samples into the trend
+ * cell: how many samples the ring holds for that model plus the mean/min/max
+ * of their latencies. Returns null when the model has no valid samples (the
+ * renderer then shows «n/d»). Only numbers leave here — never `at` strings or
+ * provider text — and the output is rounded to a readable integer.
+ *
+ * @param {unknown} history `[{ model, latencyMs }]` persisted samples (empty = no trend data)
+ * @param {string} model catalog model id to aggregate
+ * @returns {{ samples: number, avg: number, min: number, max: number } | null}
+ */
+export function buildLatencyTrend(history, model) {
+    let count = 0;
+    let sum = 0;
+    let min = Number.POSITIVE_INFINITY;
+    let max = 0;
+    (Array.isArray(history) ? history : []).forEach((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+        if (nonEmptyString(entry.model) !== model) return;
+        const ms = finiteNumber(entry.latencyMs);
+        if (ms === null || ms < 0) return;
+        count += 1;
+        sum += ms;
+        if (ms < min) min = ms;
+        if (ms > max) max = ms;
+    });
+    if (count === 0) return null;
+    return { samples: count, avg: Math.round(sum / count), min: Math.round(min), max: Math.round(max) };
+}
+
+/**
  * Build the comparator rows from a catalog snapshot + latency-probe snapshot.
  * @param {unknown} catalog catalog snapshot (array of groups or `{ providers }`)
  * @param {unknown} latencySnapshot `[{ model, latencyMs }]` from #919 (empty = probe off)
- * @returns {{ models: Array<{ id: string, label: string, vendor: string | null, cost: { input: number | null, output: number | null }, latencyMs: number | null }> }}
+ * @param {unknown} [latencyHistory] issue #961: `[{ at, model, latencyMs }]` persisted samples (empty = no trend)
+ * @returns {{ models: Array<{ id: string, label: string, vendor: string | null, cost: { input: number | null, output: number | null }, latencyMs: number | null, trend: { samples: number, avg: number, min: number, max: number } | null }> }}
  */
-export function buildModelComparison(catalog, latencySnapshot) {
+export function buildModelComparison(catalog, latencySnapshot, latencyHistory) {
     // First probe entry per model wins (the store is append-only per probe run).
     const latencies = new Map();
     (Array.isArray(latencySnapshot) ? latencySnapshot : []).forEach((entry) => {
@@ -69,6 +105,9 @@ export function buildModelComparison(catalog, latencySnapshot) {
                     output: cost ? finiteNumber(cost.output) : null,
                 },
                 latencyMs: latencies.has(id) ? latencies.get(id) : null,
+                // Issue #961: trend from the persisted probe ring; null when
+                // the model was never probed (the renderer shows «n/d»).
+                trend: buildLatencyTrend(latencyHistory, id),
             });
         });
     });

@@ -38,6 +38,12 @@ let lastTrail = null;
 let trailHistory = [];
 /** @type {Array<{ model: string, latencyMs: number }>} */
 let latencySnapshot = [];
+// Issue #961: optional persistence sink. server.mjs registers a
+// createLatencyHistoryStore().record so every probe run also lands on disk;
+// the store itself stays pure in-memory (tests and library users never touch
+// the file system unless they opt in).
+/** @type {((entries: Array<{ model: string, latencyMs: number }>) => void) | null} */
+let latencyHistorySink = null;
 
 /**
  * Record the trail of the latest routerDecide decision. Malformed input
@@ -95,6 +101,10 @@ export function resetFailoverTrailStore() {
     lastTrail = null;
     trailHistory = [];
     latencySnapshot = [];
+    // Issue #961: the sink is process-wide wiring, so a test reset must clear
+    // it too — otherwise a store registered by a previous case keeps recording
+    // into the next one.
+    latencyHistorySink = null;
 }
 
 // --- Issue #919: latency snapshot (opt-in probe measurements) ----------------
@@ -115,7 +125,29 @@ export function recordLatencySnapshot(entries) {
             && typeof entry.latencyMs === "number" && Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0)
         .map((entry) => ({ model: entry.model.trim(), latencyMs: entry.latencyMs }));
     latencySnapshot = normalized.slice(-LATENCY_SNAPSHOT_MAX);
+    // Issue #961: hand the sanitized entries to the persistence sink (when one
+    // is registered) so the capped on-disk ring survives restarts. A throwing
+    // sink must never break the probe recording: durability is best effort.
+    if (latencyHistorySink) {
+        try {
+            latencyHistorySink(normalized.map((entry) => ({ ...entry })));
+        } catch {
+            // Best effort: the in-memory snapshot already holds the run.
+        }
+    }
     return failoverLatencySnapshot();
+}
+
+/**
+ * Issue #961: register (or clear, with null) the persistence sink that
+ * recordLatencySnapshot feeds after sanitization. server.mjs wires the
+ * production createLatencyHistoryStore(); tests keep the default (no sink) so
+ * nothing touches the file system unless they opt in.
+ *
+ * @param {((entries: Array<{ model: string, latencyMs: number }>) => void) | null} fn
+ */
+export function setLatencyHistorySink(fn) {
+    latencyHistorySink = typeof fn === "function" ? fn : null;
 }
 
 /**

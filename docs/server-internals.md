@@ -353,42 +353,59 @@ La lógica de conteo vive en un módulo puro (`server/diagnostics.mjs`:
 EN: `GET /compare/models` (token-guarded like `/diagnostics`, `no-store`,
 30/min budget) answers one flat row per catalog model — cost + latency:
 
-- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs }`.
+- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs, trend }`.
   Cost comes from the same kill-switched catalog fetch as `GET /catalog`;
   `latencyMs` comes from the opt-in #919 latency-probe snapshot
   (`failoverLatencySnapshot()` in `failover-trail-store.mjs`), so no new
   network call is ever made. While the probe is off the snapshot is empty and
   every `latencyMs` stays `null` — the renderer's «Comparar» section shows
   «n/d» in that column.
+- `trend` (issue #961) — `{ samples, avg, min, max } | null`, aggregated per
+  model (`compare.mjs` `buildLatencyTrend`) from the persisted probe ring in
+  `latency-history.json`: every probe recording feeds the capped store
+  (`persistence/latency-history-store.mjs`, default cap 500 samples,
+  `MODEL_ROUTER_LATENCY_HISTORY_MAX` override) through the
+  `setLatencyHistorySink` seam, and `server.mjs` restores it at boot, so the
+  samples survive restarts. `null` while the model was never probed — the
+  renderer shows «n/d».
 - Rows dedupe by model id (first occurrence wins); non-finite prices become
   `null` instead of NaN; malformed probe entries are dropped. Only ids,
   labels, vendors and numbers leave the server — never provider error text.
 
 The merge logic lives in the pure module `compare.mjs`
-(`buildModelComparison(catalog, latencySnapshot)`); the route factory is
+(`buildModelComparison(catalog, latencySnapshot, latencyHistory)`); the route factory is
 `server/routes/compare.mjs`. The renderer chunk is
 `renderer/client-compare.mjs`, served on demand at `/panels/compare.js` when
-the Bench tab first activates. Tests: `test/compare.test.mjs`.
+the Bench tab first activates. Tests: `test/compare.test.mjs`,
+`test/latency-history-store.test.mjs`.
 
 ES: `GET /compare/models` (con token, igual que `/diagnostics`, `no-store`,
 presupuesto 30/min) responde una fila plana por modelo del catálogo — coste +
 latencia:
 
-- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs }`.
+- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs, trend }`.
   El coste sale del mismo fetch de catálogo con kill-switch que `GET
   /catalog`; `latencyMs` sale del snapshot de la sonda de latencia opt-in de
   la #919 (`failoverLatencySnapshot()` en `failover-trail-store.mjs`), así que
   nunca se hace una llamada de red nueva. Mientras la sonda esté desactivada
   el snapshot está vacío y todos los `latencyMs` quedan en `null` — la sección
   «Comparar» del renderer muestra «n/d» en esa columna.
+- `trend` (issue #961) — `{ samples, avg, min, max } | null`, agregado por
+  modelo (`buildLatencyTrend` en `compare.mjs`) desde el anillo persistido de
+  la sonda en `latency-history.json`: cada grabación de la sonda alimenta el
+  store acotado (`persistence/latency-history-store.mjs`, cap por defecto 500
+  muestras, override `MODEL_ROUTER_LATENCY_HISTORY_MAX`) vía el seam
+  `setLatencyHistorySink`, y `server.mjs` lo restaura al arrancar, así que las
+  muestras sobreviven a los reinicios. `null` mientras el modelo nunca haya
+  sido sondeado — el renderer muestra «n/d».
 - Las filas se deduplican por id de modelo (gana la primera aparición); los
   precios no finitos se vuelven `null` en vez de NaN; las entradas malformadas
   de la sonda se descartan. Del servidor solo salen ids, etiquetas, vendors y
   números — nunca texto de error de proveedores.
 
 La lógica de merge vive en el módulo puro `compare.mjs`
-(`buildModelComparison(catalog, latencySnapshot)`); la factory de la ruta es
+(`buildModelComparison(catalog, latencySnapshot, latencyHistory)`); la factory de la ruta es
 `server/routes/compare.mjs`. El chunk del renderer es
 `renderer/client-compare.mjs`, servido a demanda en `/panels/compare.js` cuando
 la pestaña Comparativa se activa por primera vez. Tests:
-`test/compare.test.mjs`.
+`test/compare.test.mjs`, `test/latency-history-store.test.mjs`.

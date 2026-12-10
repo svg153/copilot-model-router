@@ -34,6 +34,22 @@ export const ROUTING_HISTORY_FILE = join(ARTIFACT_DIR, "routing-history.json");
  */
 export const ROUTING_HISTORY_CORRUPT_FILE = `${ROUTING_HISTORY_FILE}.corrupt`;
 
+/**
+ * Issue #961: the persisted latency-probe sample history — a capped ring of
+ * every recorded probe measurement ({ at, model, latencyMs }).
+ * persistence/latency-history-store.mjs rewrites it atomically after each
+ * recorded probe run and restores it at server boot, so the samples survive
+ * restarts and the comparator can show a real trend.
+ */
+export const LATENCY_HISTORY_FILE = join(ARTIFACT_DIR, "latency-history.json");
+/**
+ * Issue #961: quarantine for a latency-history.json that fails to parse,
+ * following the #843 pattern: the corrupt bytes are copied here before the
+ * next rewrite overwrites them, so nothing is destroyed without an
+ * inspectable copy.
+ */
+export const LATENCY_HISTORY_CORRUPT_FILE = `${LATENCY_HISTORY_FILE}.corrupt`;
+
 export const ROUTERS_DIR = join(COPILOT_HOME, "extensions", "model-router", "routers");
 export const ROUTERS_BAK_DIR = `${ROUTERS_DIR}.bak`;
 

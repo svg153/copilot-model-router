@@ -57,6 +57,13 @@ export const ENV_SCHEMA = {
     // FIFO rotation drops the oldest entries past the cap. Read per call so
     // tests can flip it between boots.
     ROUTING_HISTORY_MAX_ENTRIES: { default: () => "500" },
+    // Issue #961: cap on the persisted latency-probe sample history
+    // (persistence/latency-history-store.mjs), which feeds the trend column of
+    // GET /compare/models. Resolved by resolveLatencyHistoryMaxSamples; an
+    // invalid or non-positive value falls back to the default (500) with a
+    // warning, matching the #898 pattern. FIFO rotation drops the oldest
+    // samples past the cap.
+    MODEL_ROUTER_LATENCY_HISTORY_MAX: { default: () => "500" },
     // Issue #764: DoS caps for the bulk routers import (POST /routers/import-bulk).
     // Max items per request and max payload size in bytes; resolved per call by
     // server/profiles.mjs resolveBulkImportCaps, which falls back to the default

@@ -27,7 +27,7 @@ const {
     orderFailoverByLatency,
     probeProviderLatencies,
 } = await import("../failover-latency.mjs");
-const { recordLatencySnapshot, failoverLatencySnapshot, resetFailoverTrailStore } = await import("../failover-trail-store.mjs");
+const { recordLatencySnapshot, failoverLatencySnapshot, resetFailoverTrailStore, setLatencyHistorySink } = await import("../failover-trail-store.mjs");
 const { buildFailoverExport } = await import("../server/failover-export.mjs");
 
 const savedFlag = process.env[LATENCY_PROBE_ENV];
@@ -164,4 +164,37 @@ test("recordLatencySnapshot drops malformed entries and is bounded", () => {
     assert.equal(stored.length, 50);
     assert.equal(stored[0].model, "m10");
     assert.equal(stored[49].model, "m59");
+});
+
+// --- 5. Issue #961: persistence sink seam ---------------------------------------
+
+test("recordLatencySnapshot feeds the registered persistence sink with sanitized entries", () => {
+    resetFailoverTrailStore();
+    const received = [];
+    setLatencyHistorySink((entries) => received.push(entries));
+    recordLatencySnapshot([
+        { model: "a/one", latencyMs: 12 },
+        { model: "", latencyMs: 5 },
+        { model: "b/two", latencyMs: -1 },
+        null,
+    ]);
+    assert.equal(received.length, 1, "the sink runs once per probe recording");
+    assert.deepEqual(received[0], [{ model: "a/one", latencyMs: 12 }], "only sanitized entries reach the sink");
+    assert.notEqual(received[0], failoverLatencySnapshot(), "the sink receives fresh copies, not the live array");
+});
+
+test("a throwing persistence sink never breaks the in-memory recording", () => {
+    resetFailoverTrailStore();
+    setLatencyHistorySink(() => { throw new Error("disk on fire"); });
+    const stored = recordLatencySnapshot([{ model: "a/one", latencyMs: 12 }]);
+    assert.deepEqual(stored, [{ model: "a/one", latencyMs: 12 }], "the snapshot survives the sink failure");
+});
+
+test("resetFailoverTrailStore clears the persistence sink so tests never leak it", () => {
+    resetFailoverTrailStore();
+    let calls = 0;
+    setLatencyHistorySink(() => { calls += 1; });
+    resetFailoverTrailStore();
+    recordLatencySnapshot([{ model: "a/one", latencyMs: 12 }]);
+    assert.equal(calls, 0, "the sink must be gone after a reset");
 });

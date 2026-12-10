@@ -12,7 +12,7 @@ import { buildModelComparison } from "../../compare.mjs";
 import { sendJson, tokenMatches } from "../http.mjs";
 import { sendCuratedError } from "./reply.mjs";
 
-export function createCompareRoutes({ entry, fetchCatalog, reportUnexpected }) {
+export function createCompareRoutes({ entry, fetchCatalog, reportUnexpected, latencyHistory }) {
     return async function compareRoutes(req, res, url) {
         if (req.method !== "GET" || url.pathname !== "/compare/models") return false;
 
@@ -26,7 +26,11 @@ export function createCompareRoutes({ entry, fetchCatalog, reportUnexpected }) {
         try {
             const routing = await loadRouting();
             const catalog = applyProviderKillSwitch(await fetchCatalog({ providerLabels: routing.providerLabels }));
-            sendJson(res, 200, buildModelComparison(catalog, failoverLatencySnapshot()));
+            // Issue #961: the persisted probe ring (re-seeded from
+            // latency-history.json at boot) feeds the per-model trend column;
+            // unwired ctxs fall back to an empty ring (trend stays null).
+            const historySamples = latencyHistory && typeof latencyHistory.snapshot === "function" ? latencyHistory.snapshot() : [];
+            sendJson(res, 200, buildModelComparison(catalog, failoverLatencySnapshot(), historySamples));
         } catch (error) {
             sendCuratedError(res, error, reportUnexpected);
         }

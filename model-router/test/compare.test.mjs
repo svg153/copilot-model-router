@@ -27,7 +27,7 @@ if (typeof module.registerHooks === "function") {
     module.register(new URL("./workflow-hooks.mjs", import.meta.url));
 }
 
-const { buildModelComparison } = await import("../compare.mjs");
+const { buildModelComparison, buildLatencyTrend } = await import("../compare.mjs");
 const {
     recordLatencySnapshot,
     resetFailoverTrailStore,
@@ -61,6 +61,7 @@ test("buildModelComparison: merges catalog rows with the latency snapshot", () =
         vendor: "Alpha",
         cost: { input: 3, output: 15 },
         latencyMs: 812,
+        trend: null,
     });
     assert.equal(models[2].latencyMs, null, "a model without probe data stays null (renderer: «n/d»)");
 });
@@ -96,6 +97,31 @@ test("buildModelComparison: junk inputs are dropped, never NaN or a throw", () =
     assert.equal(models[0].label, "ok/one", "an empty label falls back to the id");
     assert.deepEqual(models[0].cost, { input: null, output: null }, "non-finite prices become null");
     assert.equal(models[0].latencyMs, 42, "the only valid probe entry wins");
+});
+
+// --- 1b. Issue #961: persisted-history trend (pure merge) -----------------------
+
+test("buildModelComparison: trend aggregates the persisted probe ring per model", () => {
+    const { models } = buildModelComparison(CATALOG, [], [
+        { at: "2026-01-01T00:00:00.000Z", model: "provider-a/model-one", latencyMs: 100 },
+        { at: "2026-01-01T00:01:00.000Z", model: "provider-a/model-one", latencyMs: 300 },
+        { at: "2026-01-01T00:02:00.000Z", model: "provider-a/model-one", latencyMs: 200 },
+        { at: "2026-01-01T00:03:00.000Z", model: "provider-a/model-nope", latencyMs: 9 },
+    ]);
+    assert.deepEqual(models[0].trend, { samples: 3, avg: 200, min: 100, max: 300 });
+    assert.equal(models[1].trend, null, "a model without persisted samples stays null (renderer: «n/d»)");
+});
+
+test("buildLatencyTrend: empty/junk history yields null, never NaN or a throw", () => {
+    assert.equal(buildLatencyTrend([], "ok/one"), null);
+    assert.equal(buildLatencyTrend(null, "ok/one"), null);
+    assert.equal(buildLatencyTrend(undefined, "ok/one"), null);
+    assert.equal(buildLatencyTrend([null, "junk", { model: "other/one", latencyMs: 5 }], "ok/one"), null);
+    assert.deepEqual(
+        buildLatencyTrend([null, { model: "", latencyMs: 1 }, { model: "ok/one", latencyMs: -5 }, { model: "ok/one", latencyMs: NaN }, { model: "ok/one", latencyMs: 42 }], "ok/one"),
+        { samples: 1, avg: 42, min: 42, max: 42 },
+        "invalid entries are dropped, the valid one survives",
+    );
 });
 
 // --- 2. GET /compare/models endpoint ---------------------------------------------
@@ -198,4 +224,27 @@ test("GET /compare/models: probe OFF end to end leaves every latencyMs null", as
 test("POST /compare/models is not a route: falls through to the 404 catch-all", async () => {
     const res = await call({}, { method: "POST", token: "testtoken" });
     assert.equal(res.statusCode, 404);
+});
+
+// --- 3. Issue #961: trend through the endpoint (injected persisted ring) ---------
+
+test("GET /compare/models with the token: injected persisted ring feeds the trend column", async () => {
+    resetFailoverTrailStore();
+    try {
+        const latencyHistory = {
+            snapshot: () => [
+                { at: "2026-01-01T00:00:00.000Z", model: "provider-a/model-one", latencyMs: 100 },
+                { at: "2026-01-01T00:01:00.000Z", model: "provider-a/model-one", latencyMs: 300 },
+            ],
+        };
+        const res = await call({ latencyHistory }, { token: "testtoken" });
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.headers["Cache-Control"], "no-store");
+        const body = JSON.parse(res.body);
+        assert.deepEqual(body.models[0].trend, { samples: 2, avg: 200, min: 100, max: 300 });
+        assert.equal(body.models[1].trend, null, "a model without persisted samples stays null");
+        assert.equal(body.models[0].latencyMs, null, "the live probe snapshot is untouched by history");
+    } finally {
+        resetFailoverTrailStore();
+    }
 });
