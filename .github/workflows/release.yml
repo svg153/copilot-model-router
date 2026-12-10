@@ -12,7 +12,7 @@
 # CHANGELOG.md and CHANGELOG-history.md — none of them is under a trigger path,
 # so no push can retrigger a release. The [skip ci]
 # marker in those messages is belt and braces for pathless workflows (test.yml).
-# The release-trigger policy is documented in docs/testing-ci.md section 7.
+# The release-trigger policy is documented in docs/ci.md section 3.
 #
 # Release window (issue #636): automatic releases are batched per merge window.
 # A push to main only publishes a release when the previous release is at least

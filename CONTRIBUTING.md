@@ -90,6 +90,6 @@ npm test                              # sigue verde: ninguna lógica cambió
 - Cero credenciales/secretos en código, logs, PRs o issues.
 - Nada de `innerHTML` en el renderer; usa las helpers de DOM existentes.
 - Nada de `new Function()` en código de producción: solo se permite en tests que
-  evalúan código distribuido real (ver `docs/testing-ci.md` → "Prohibited
+  evalúan código distribuido real (ver `docs/testing.md` → "Prohibited
   pattern: `new Function()`", issue #497).
 - Respeta `no-store` en respuestas del servidor y la jerarquía de `ClientError`.

@@ -136,7 +136,7 @@ test('fixture: a comment citing section 99 fails with a clear file:line message'
     '## 5. Node.js support policy',
     '## 6. Timing-sensitive tests (budget policy)',
   ].join('\n');
-  const text = '// See docs/testing-ci.md section 99 for the budget policy.';
+  const text = '// See docs/ci.md section 99 for the budget policy.';
   const errors = validateDocSectionRefs({
     filePath: 'model-router/test/fake-fixture.test.mjs',
     text,
@@ -160,7 +160,7 @@ test('fixture: keyword mapping rejects a timing comment citing the Node.js secti
   ].join('\n');
   const text = [
     '// Timing-budget policy: budgets >= 2x the interval.',
-    '// See docs/testing-ci.md section 5 before changing margins.',
+    '// See docs/ci.md section 5 before changing margins.',
   ].join('\n');
   const errors = validateDocSectionRefs({
     filePath: 'model-router/test/fake-keyword.test.mjs',
@@ -182,7 +182,7 @@ test('fixture: bare runtime versions ("Node 22") do not trigger the node keyword
   ].join('\n');
   const text = [
     '# Coverage still pinned to one matrix leg (ubuntu + Node 22,',
-    '# like the other single-leg gates) (docs/testing-ci.md section 4).',
+    '# like the other single-leg gates) (docs/ci.md section 4).',
   ].join('\n');
   const errors = validateDocSectionRefs({
     filePath: 'model-router/test/fake-version.test.mjs',
@@ -196,7 +196,7 @@ test('fixture: valid references and missing documents are handled', () => {
   const docText = '## 1. Commands\n## 2. README figure gates\n';
   const ok = validateDocSectionRefs({
     filePath: 'x.test.mjs',
-    text: '// see docs/testing-ci.md section 2',
+    text: '// see docs/ci.md section 2',
     readDoc: () => docText,
   });
   assert.deepEqual(ok, []);

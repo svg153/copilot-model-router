@@ -2,7 +2,7 @@
 // three artifacts:
 //   1. the `audit` script in package.json (npm audit --audit-level=high),
 //   2. the audit step in the `lint` job of .github/workflows/test.yml,
-//   3. the documented policy in docs/testing-ci.md section 9.
+//   3. the documented policy in docs/ci.md section 5.
 // The gate is blocking: no continue-on-error, no `|| true`, threshold high.
 
 import test from "node:test";
@@ -91,12 +91,12 @@ test("#558: continue-on-error guard is scoped to the audit step, not the job", (
     );
 });
 
-test("docs/testing-ci.md section 9 documents the audit policy", async () => {
-    const doc = await read("docs/testing-ci.md");
+test("docs/ci.md section 5 documents the audit policy", async () => {
+    const doc = await read("docs/ci.md");
     assert.match(
         doc,
-        /## 9\. Dependency audit policy/,
-        "section 9 (dependency audit policy) missing from docs/testing-ci.md"
+        /## 5\. Dependency audit policy/,
+        "section 5 (dependency audit policy) missing from docs/ci.md"
     );
     assert.match(
         doc,

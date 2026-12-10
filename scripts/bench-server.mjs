@@ -30,7 +30,7 @@
 // changes the routers revision, which would invalidate the cached GET /
 // fingerprint mid-measurement.
 //
-// Budgets (docs/testing-ci.md section 13):
+// Budgets (docs/e2e.md section 2):
 //   SOFT  median > SOFT_FACTOR x baseline  -> prints a warning, exit 0
 //   HARD  median > HARD_FACTOR x baseline  -> exit 1
 // HARD_FACTOR defaults to 3 (the issue's "fallar si >3x baseline"); the soft
@@ -449,7 +449,7 @@ async function main() {
 
         if (hardBreaches) {
             console.error(`bench-server: ${hardBreaches} flow(s) breached the HARD budget ` +
-                `(>${hardFactor}x baseline) — failing. Thresholds and calibration: docs/testing-ci.md section 13.`);
+                `(>${hardFactor}x baseline) — failing. Thresholds and calibration: docs/e2e.md section 2.`);
             return 1;
         }
         if (softBreaches) {

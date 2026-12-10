@@ -412,7 +412,7 @@ args: {
 
 All model overrides are optional and default to the saved routing configuration.
 Without `targets`, Orchestrate's decomposition targets become the Execute units.
-Tests, lint, golden files and the end-to-end suites run on every PR; they are listed in [`docs/testing-ci.md`](docs/testing-ci.md), and the golden-file workflow itself lives in [`docs/golden-files.md`](docs/golden-files.md).
+Tests, lint, golden files and the end-to-end suites run on every PR; they are listed in [`docs/testing.md`](docs/testing.md), [`docs/ci.md`](docs/ci.md) and [`docs/e2e.md`](docs/e2e.md), and the golden-file workflow itself lives in [`docs/golden-files.md`](docs/golden-files.md).
 
 ### Commands
 
@@ -426,7 +426,7 @@ scripts (issue #589):
 | `npm test` | Unit test suite for `model-router/test/`. |
 | `npm run test:isolated` | The same tests, but each file in an isolated process. |
 | `npm run test:coverage` | Full suite with Node's experimental coverage. |
-| `npm run test:coverage:check` | Coverage regression gate: fails when line/branch/function coverage drops below the floors documented in `docs/testing-ci.md` (issue #374). |
+| `npm run test:coverage:check` | Coverage regression gate: fails when line/branch/function coverage drops below the floors documented in `docs/ci.md` (issue #374). |
 | `npm run smoke` | Syntax smoke test: `node --check` over every `.mjs` in the repo. |
 | `npm run e2e` | Real end-to-end: boots the loopback server and drives the flows. |
 | `npm run e2e:renderer` | Renderer flows (client half) against the real server. |
@@ -713,7 +713,9 @@ The README is a quickstart overview. The detail lives in modular documents under
 | `docs/server-internals.md` | Server internals: per-request idle timeout (issue #278) and the round-14 module layout (issue #337). |
 | `docs/sdk-contract.md` | Copilot SDK contract: which surfaces of `@github/copilot-sdk/extension` the contract tests pin and how CI fails on drift (issue #501). |
 | `docs/repo-hygiene.md` | Repository hygiene: the branch cleanup policy and scripts (`scripts/prune-branches.mjs` and `scripts/cleanup-task-branches.mjs`) (issues #459 and #531). |
-| `docs/testing-ci.md` | Every test, lint, golden and end-to-end gate, locally and in CI (issue #337). |
+| `docs/testing.md` | Local test gates: commands, test seams, README figure checks, Node.js policy and timing budgets (issue #923, split from #337).
+| `docs/ci.md` | What CI runs and its policies: coverage, release triggers, action pinning, audit, startup gate and YAML validation (issue #923, split from #337).
+| `docs/e2e.md` | End-to-end suites and performance benches: renderer, hot-paths, cold start, bounded retry and request-path latency (issue #923, split from #337). |
 | `docs/snapshot-weight-strategy.md` | The `models-enriched.json` weight decision: measured metrics, the heaviest fields and revisit triggers (issue #468). |
 | `docs/theming.md` | How the canvas panel follows the VS Code theme: `--vscode-*` tokens in `styles-theme.mjs` and hot switching (issue #641). |
 | `docs/troubleshooting.md` | Operations runbook: 412 lock conflicts, startup-perf-gate failures, npm audit retry in CI and SSE connection debugging (issue #573). |

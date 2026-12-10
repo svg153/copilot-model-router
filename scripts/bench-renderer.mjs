@@ -17,7 +17,7 @@
 //   computeImportProfileDiff  — computeImportProfileDiff() over a 200-item
 //                               bulk profile (half update, half add)
 //
-// Budgets (docs/testing-ci.md section 12):
+// Budgets (docs/e2e.md section 1):
 //   SOFT  median > SOFT_FACTOR x baseline  -> prints a warning, exit 0
 //   HARD  median > HARD_FACTOR x baseline  -> exit 1
 // HARD_FACTOR defaults to 3 (the issue's "fail si >3x baseline"); the soft
@@ -430,7 +430,7 @@ function main() {
 
     if (hardBreaches) {
         console.error(`bench-renderer: ${hardBreaches} flow(s) breached the HARD budget ` +
-            `(>${hardFactor}x baseline) — failing. Thresholds and calibration: docs/testing-ci.md section 12.`);
+            `(>${hardFactor}x baseline) — failing. Thresholds and calibration: docs/e2e.md section 1.`);
         return 1;
     }
     if (softBreaches) {

@@ -1,10 +1,10 @@
 // Guard #429: the Node 26 coverage policy is data-driven and must stay in
 // sync across three artifacts:
-//   1. the documented floors in docs/testing-ci.md (section 4),
+//   1. the documented floors in docs/ci.md (section 2),
 //   2. THRESHOLDS in scripts/check-coverage.mjs,
 //   3. the coverage job in .github/workflows/test.yml, including whether the
 //      policy marker documents it as blocking or informational.
-// The 3-run Node 26 measurement data behind the decision lives in section 4;
+// The 3-run Node 26 measurement data behind the decision lives in section 2;
 // this test checks the artifacts never drift apart (floors mismatch, a job
 // silently re-added with continue-on-error, a matrix/engine change sneaking
 // in "alongside" the promotion, or the decision data being removed).
@@ -53,21 +53,21 @@ test("documented floors match THRESHOLDS in scripts/check-coverage.mjs", async (
     const scriptFloors = /const THRESHOLDS = \{ lines: (\d+), branches: (\d+), functions: (\d+) \}/.exec(script);
     assert.ok(scriptFloors, "THRESHOLDS literal not found in scripts/check-coverage.mjs");
 
-    const doc = await read("docs/testing-ci.md");
+    const doc = await read("docs/ci.md");
     const docFloors = /The floors are \*\*lines (\d+)%, branches (\d+)%, functions (\d+)%\*\*/.exec(doc);
-    assert.ok(docFloors, "floors sentence not found in docs/testing-ci.md section 4");
+    assert.ok(docFloors, "floors sentence not found in docs/ci.md section 2");
     const groups = docFloors.slice(1).map(Number);
     assert.deepEqual(
         [Number(scriptFloors[1]), Number(scriptFloors[2]), Number(scriptFloors[3])],
         groups,
-        "docs/testing-ci.md floors drifted from THRESHOLDS in scripts/check-coverage.mjs",
+        "docs/ci.md floors drifted from THRESHOLDS in scripts/check-coverage.mjs",
     );
 });
 
 test("Node 26 policy marker in docs matches the coverage job in test.yml", async () => {
-    const doc = await read("docs/testing-ci.md");
+    const doc = await read("docs/ci.md");
     const markerLine = doc.split(/\r?\n/).find((line) => line.includes("Policy marker (#429)"));
-    assert.ok(markerLine, "policy marker line (#429) missing from docs/testing-ci.md");
+    assert.ok(markerLine, "policy marker line (#429) missing from docs/ci.md");
     let documented;
     if (/\*\*blocking\*\*/.test(markerLine)) documented = "blocking";
     else if (/\*\*informational\*\*/.test(markerLine)) documented = "informational";
@@ -85,10 +85,10 @@ test("Node 26 policy marker in docs matches the coverage job in test.yml", async
 });
 
 test("the #429 decision keeps its 3-run measurement data (#429)", async () => {
-    const doc = await read("docs/testing-ci.md");
+    const doc = await read("docs/ci.md");
     const runIds = new Set(doc.match(/actions\/runs\/(\d+)/g) ?? []);
     assert.ok(runIds.size >= 3,
-        `section 4 must link at least 3 measurement runs, found ${runIds.size}`);
+        `section 2 must link at least 3 measurement runs, found ${runIds.size}`);
     // The measured Node 26 numbers from the 3 CI runs must stay documented.
     assert.match(doc, /90\.52/, "Node 26 CI measurement (lines 90.52) missing from docs");
     assert.match(doc, /86\.14/, "Node 26 CI measurement (branches 86.14) missing from docs");

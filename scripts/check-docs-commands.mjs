@@ -7,8 +7,9 @@
 // NODE_ENV=test env var that scripts/run-tests.mjs injects for the fs/fsync
 // seams. The canonical command is `npm test`.
 //
-// docs/testing-ci.md is exempt: its CI-description prose legitimately quotes
-// historical workflow commands. Non-markdown files (workflows, tests) are out
+// The thematic docs split out of docs/testing-ci.md by issue #923
+// (docs/testing.md, docs/ci.md, docs/e2e.md) are exempt: their
+// CI-description prose legitimately quotes historical workflow commands. Non-markdown files (workflows, tests) are out
 // of scope — they may invoke `node --test` with explicit file/glob arguments.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -20,7 +21,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const BANNED_PROSE = 'node --test model-router/test/';
 
 // Files whose prose describes CI and may quote workflow commands verbatim.
-const EXEMPT_FILES = new Set(['docs/testing-ci.md']);
+const EXEMPT_FILES = new Set(['docs/testing.md', 'docs/ci.md', 'docs/e2e.md']);
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.venv']);
 

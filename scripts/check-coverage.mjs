@@ -4,7 +4,7 @@
 // suite with --experimental-test-coverage, parses the "all files" summary and
 // exits non-zero when line / branch / function coverage drops below the
 // documented floors. The floors live in THRESHOLDS below and are documented in
-// docs/testing-ci.md (section 4); override them per-run with
+// docs/ci.md (section 2); override them per-run with
 // `--lines <n> --branches <n> --functions <n>` when a deliberate change needs a
 // temporary lower bar.
 //
@@ -43,7 +43,7 @@ import { appendFileSync } from "node:fs";
  *  Issue #429 re-measured the newest runtime in 3 CI runs
  *  (90.52 / 86.14 / 85.71, zero variance) plus 3 local runs; every metric
  *  stayed above the floors, so that leg became a blocking gate — see
- *  docs/testing-ci.md section 4 (policy marker guard).
+ *  docs/ci.md section 2 (policy marker guard).
  *
  *  Issue #590 re-measured after the round-18 tests (d5-d7) landed:
  *  92.26 / 86.78 / 86.86 on Node 26 (2026-12). Lines and functions were
@@ -72,7 +72,7 @@ import { appendFileSync } from "node:fs";
  *  whose measured coverage cannot hold the 2pt cushion keeps its current
  *  floor and stays visible via the #633 low-margin warning until tests
  *  restore the margin. Same process as #590/#619: update THRESHOLDS, this
- *  header, docs/testing-ci.md section 4 (EN+ES) and
+ *  header, docs/ci.md section 2 (EN+ES) and
  *  model-router/test/coverage-policy.test.mjs together. */
 export const THRESHOLDS = { lines: 91, branches: 85, functions: 84 };
 
@@ -290,7 +290,7 @@ async function main() {
     }
     const violations = evaluateCoverageFloors(measured, floors);
     console.log(`check-coverage: lines ${measured.lines}% / branches ${measured.branches}% / functions ${measured.functions}%`);
-    console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/testing-ci.md section 4)`);
+    console.log(`check-coverage: floors ${floors.lines}% / ${floors.branches}% / ${floors.functions}% (docs/ci.md section 2)`);
     // #414: print the margin over the floors per metric so drift on a different
     // Node major (e.g. the informational Node 26 leg) is visible in the log.
     // #633: the same margins are computed by computeMargins (pure, tested) and
@@ -324,7 +324,7 @@ async function main() {
     }
     if (violations.length > 0) {
       console.error(`check-coverage: COVERAGE REGRESSION: ${violations.join("; ")}.`);
-      console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/testing-ci.md.");
+      console.error("Add tests for the uncovered paths, or document the new floor and update THRESHOLDS + docs/ci.md.");
       process.exit(1);
     }
     console.log("check-coverage: all metrics at or above the documented floors.");
