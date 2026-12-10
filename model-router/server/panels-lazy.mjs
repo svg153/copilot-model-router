@@ -20,6 +20,17 @@ const CHUNK_PATHS = {
 
 const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE" };
 
+/** Names of the on-demand panel chunks (the /panels/<name>.js allowlist). */
+export function panelChunkNames() {
+    return Object.keys(CHUNK_PATHS);
+}
+
+/** Renderer file served by a panel chunk name, e.g. "client-guide.mjs". */
+export function panelChunkFile(name) {
+    const path = CHUNK_PATHS[name];
+    return path ? path.split("/").pop() : null;
+}
+
 /** Await a panel chunk module, importing it on first use. */
 async function loadChunk(name) {
     if (!chunkModules[name]) {
