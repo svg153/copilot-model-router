@@ -401,111 +401,6 @@ function resetRouting() {
   doReset();
 }
 
-/**
- * Issue #890: pulls the health panel data from the existing endpoints —
- * GET /routers/drift (token-free, TTL-cached server-side) and
- * GET /routers/metrics (token-guarded with the BOOT router token). On-demand
- * only (page load + «Refresh data»); never from the routerDecide hot path.
- * Any failure degrades to the «n/a» empty state instead of breaking the
- * canvas.
- */
-async function loadRouterHealth() {
-  try {
-    var driftResponse = await fetch("/routers/drift");
-    routerHealthDrift = driftResponse.ok ? await driftResponse.json() : null;
-  } catch (_) {
-    routerHealthDrift = null;
-  }
-  try {
-    var metricsResponse = await fetch("/routers/metrics", { headers: { "X-Router-Token": ROUTER_TOKEN } });
-    routerHealthMetrics = metricsResponse.ok ? await metricsResponse.json() : null;
-  } catch (_) {
-    routerHealthMetrics = null;
-  }
-  renderRouterHealth();
-}
-
-/**
- * Issue #915: pulls the «Historial» panel data from GET /routers/history
- * (token-guarded with the BOOT router token). On-demand only («Actualizar
- * historial» + after every restore); never from the routerDecide hot path.
- * Any failure degrades to the panel's empty state instead of breaking the
- * canvas.
- */
-async function loadRouterHistory() {
-  try {
-    var response = await fetch("/routers/history", { headers: { "X-Router-Token": ROUTER_TOKEN } });
-    routerHistory = response.ok ? await response.json() : null;
-  } catch (_) {
-    routerHistory = null;
-  }
-  renderRouterHistory();
-}
-
-/**
- * Issue #915: confirmation modal for the restore button — same chrome as the
- * bulk-import confirmation (#765): nothing is written until «Restaurar» is
- * pressed. The restore itself posts the rendered baseRevision; a 412 means
- * another window saved in between, so the server's listing is adopted and the
- * conflict is shown instead of clobbering the newer state.
- */
-function restoreHistorySnapshot() {
-  var chrome = modalChrome(L("Restaurar el último snapshot de routers", "Restore the last routers snapshot"), " rev-modal");
-  var modal = chrome.modal;
-  modal.append(el("p", {
-    className: "rev-warn",
-    textContent: L(
-      "Esto revuelve la pila de snapshots: los routers vuelven al estado guardado justo antes del último cambio y ese nivel se retira. Si otra ventana guardó entre medias, el servidor responde un conflicto 412 con el listado actual y no se escribe nada. ¿Continuar?",
-      "This walks the snapshot stack: routers go back to the state saved right before the last change and that level is popped. If another window saved in between, the server answers a 412 conflict with the current listing and nothing is written. Continue?")
-  }));
-  var actions = el("div", { className: "rev-actions" });
-  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
-  var go = el("button", { type: "button", className: "danger", textContent: L("Restaurar", "Restore") });
-  go.onclick = function () { go.disabled = true; chrome.detach(); return doRestoreHistory(); };
-  actions.append(go);
-  modal.append(actions);
-  try { go.focus(); } catch (_) {}
-}
-
-async function doRestoreHistory() {
-  var statusNode = document.getElementById("routerHistoryStatus");
-  if (statusNode) {
-    statusNode.textContent = L("Restaurando el último snapshot…", "Restoring the last snapshot…");
-    statusNode.dataset.tone = "";
-  }
-  try {
-    var payload = await post("/routers/history/restore", { baseRevision: routersRevision });
-    routers = Array.isArray(payload.routers) ? payload.routers : routers;
-    routersRevision = payload.revision || routersRevision;
-    rememberRoutersUndos(payload);
-    routerEditorDraft = null;
-    renderAll();
-    await loadRouterHistory();
-    if (statusNode) {
-      statusNode.textContent = L("Snapshot restaurado: los routers vuelven al estado guardado justo antes del último cambio. Quedan ",
-        "Snapshot restored: routers are back to the state saved right before the last change. ") +
-        routersUndos + L(" deshacer(es) disponibles.", " undo(s) available.");
-      statusNode.dataset.tone = "ok";
-    }
-  } catch (error) {
-    if (error.status === 412 && error.payload) {
-      adoptRoutersConflict(error.payload);
-      await loadRouterHistory();
-      if (statusNode) {
-        statusNode.textContent = error.payload.error || L("Otra escritura cambió los routers antes que tú; recarga y reintenta.", "Another write changed the routers before you; reload and retry.");
-        statusNode.dataset.tone = "err";
-      }
-      return;
-    }
-    await loadRouterHistory();
-    if (statusNode) {
-      var detail = error && error.payload && error.payload.code ? errorCodeDetail(error.payload.code) : "";
-      statusNode.textContent = L("No se pudo restaurar: ", "Could not restore: ") + friendlyError(error) + (detail ? " — " + detail : "");
-      statusNode.dataset.tone = "err";
-    }
-  }
-}
-
 async function refreshData() {
   setStatus(L("Actualizando catálogo y datos públicos…", "Updating catalog and public data…"));
   try {
@@ -521,7 +416,9 @@ async function refreshData() {
     if (data.source) benchSource = data.source;
     sceneSignature = null;
     if (three) disposeScene();
-    await loadRouterHealth();
+    // Issue #920: the health chunk loads on Routers-tab activation; only
+    // re-pull the data when it has already landed.
+    if (panelChunks.health.status === "loaded") await loadRouterHealth();
     setStatus(L("Datos actualizados.", "Data updated."), "ok");
     renderAll();
   } catch (error) {
@@ -556,8 +453,10 @@ function renderAll() {
   renderRoles();
   renderSubagents();
   renderFailoverTrail();
-  renderRouterHealth();
-  renderRouterHistory();
+  // Issue #920: panel renderers live in on-demand chunks; guard so the eager
+  // boot renderAll() before a chunk lands never throws.
+  if (typeof renderRouterHealth === "function") renderRouterHealth();
+  if (typeof renderRouterHistory === "function") renderRouterHistory();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();
@@ -588,6 +487,13 @@ function activateTab(name) {
   });
   if (name === "scene") ensureScene();
   if (name === "catalog") renderProviderLabelsEditor();
+  // Issue #920: Routers tab owns the on-demand panel chunks — the health
+  // chunk also pulls its data on first activation only.
+  if (name === "routers") {
+    if (panelChunks.health.status === "idle") ensurePanelChunk("health", loadRouterHealth);
+    else ensurePanelChunk("health");
+    ensurePanelChunk("history");
+  }
 }
 
 document.getElementById("tabs").addEventListener("click", function (event) {
@@ -750,9 +656,6 @@ window.addEventListener("beforeunload", function (event) {
   event.returnValue = "";
 });
 
-renderAll();
-// Issue #890: fetch the health panel data once on load (after the first paint
-// so a slow endpoint never delays the canvas). Failures degrade to «n/a».
-loadRouterHealth();`,
+renderAll();`,
   CLIENT_SSE,
 ].join("\n\n");

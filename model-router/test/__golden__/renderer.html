@@ -883,18 +883,19 @@ var ROUTER_TOKEN = BOOT.routerToken || "";
 // #877); null when the server has not reported one — the «Failover trail»
 // section then shows "n/a" rows instead of breaking the layout.
 var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object" ? BOOT.failoverTrail : null;
-// Router health panel data (issue #890): the drift report from GET
-// /routers/drift and the metrics snapshot from GET /routers/metrics, pulled
-// on demand by loadRouterHealth() (page load + «Refresh data» only, never the
-// routerDecide hot path). null until the first successful fetch — the panel
-// then shows "n/a" rows instead of breaking the layout.
+// Router health panel data (issue #890, split on demand in issue #920): the
+// drift report from GET /routers/drift and the metrics snapshot from
+// GET /routers/metrics, pulled on demand by loadRouterHealth() (Routers tab
+// activation + «Refresh data» only, never the routerDecide hot path). null
+// until the first successful fetch — the panel then shows "n/a" rows instead
+// of breaking the layout.
 var routerHealthDrift = null;
 var routerHealthMetrics = null;
-// Router history panel data (issue #915): the persisted decision log from
-// GET /routers/history (token-guarded), pulled on demand by
-// loadRouterHistory() («Actualizar historial» + after every restore, never
-// the routerDecide hot path). null until the first successful fetch — the
-// panel then shows its empty state.
+// Router history panel data (issue #915, split on demand in issue #920): the
+// persisted decision log from GET /routers/history (token-guarded), pulled on
+// demand by loadRouterHistory() («Actualizar historial» + after every
+// restore, never the routerDecide hot path). null until the first successful
+// fetch — the panel then shows its empty state.
 var routerHistory = null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
@@ -1805,6 +1806,37 @@ function renderCostEstimate() {
 
 langRefreshers.push(renderCostEstimate);
 renderCostEstimate();
+var panelChunks = {
+  health: { src: "/panels/health.js", status: "idle", queue: [] },
+  history: { src: "/panels/history.js", status: "idle", queue: [] }
+};
+
+function ensurePanelChunk(name, ready) {
+  var chunk = panelChunks[name];
+  if (!chunk) return;
+  if (typeof ready === "function") chunk.queue.push(ready);
+  if (chunk.status === "loaded") {
+    chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    return;
+  }
+  if (chunk.status === "loading") return;
+  chunk.status = "loading";
+  try {
+    var script = document.createElement("script");
+    script.src = chunk.src;
+    script.addEventListener("load", function () {
+      chunk.status = "loaded";
+      chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    });
+    script.addEventListener("error", function () {
+      // Keep the queue so a later activation can retry the injection.
+      chunk.status = "failed";
+    });
+    document.head.appendChild(script);
+  } catch (_) {
+    chunk.status = "failed";
+  }
+}
 
 // --- routing tab ------------------------------------------------------------
 
@@ -2272,147 +2304,6 @@ function renderFailoverTrail() {
     [L("Fallback usado", "Fallback used"), parts.fallbackUsed === null ? na : (parts.fallbackUsed ? L("sí", "yes") : L("no", "no"))],
     [L("Intentos", "Attempts"), parts.attempts === null ? na : parts.attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", ")]
   ]);
-}
-
-/**
- * Panel «Salud» de routers (issue #890): drift de los routers guardados
- * (GET /routers/drift), pins activos (estado local), último trail de failover
- * (BOOT.failoverTrail, reutiliza el contrato de #877) y métricas
- * (GET /routers/metrics). El contrato puro vive en
- * renderer/router-health.mjs y se refleja aquí inline con el mismo patrón:
- * solo cadenas, datos ausentes como «n/a» y filas vía defs()/textContent —
- * nunca innerHTML.
- */
-function routerHealthPins() {
-  var pins = [];
-  var roles = state.roles || {};
-  ["orchestrate", "plan", "execute", "verify"].forEach(function (role) {
-    var m = roles[role] && typeof roles[role].model === "string" ? roles[role].model.trim() : "";
-    if (m) pins.push(role + ": " + m);
-  });
-  var agents = (state.subagents && state.subagents.agents) || {};
-  Object.keys(agents).forEach(function (type) {
-    var m = agents[type] && typeof agents[type].model === "string" ? agents[type].model.trim() : "";
-    if (m) pins.push(type + ": " + m);
-  });
-  return pins;
-}
-
-function routerHealthDriftText(drift) {
-  var na = "n/a";
-  if (!drift || typeof drift !== "object" || Array.isArray(drift)) return na;
-  if (drift.checked !== true) return L("sin comprobar (catálogo vacío)", "unchecked (empty catalog)");
-  var stale = Array.isArray(drift.stale) ? drift.stale : [];
-  if (!stale.length) return L("sin ids obsoletos", "no stale ids");
-  var parts = [];
-  stale.forEach(function (report) {
-    if (!report || typeof report !== "object" || Array.isArray(report)) return;
-    var name = typeof report.name === "string" && report.name.trim() ? report.name.trim() : "?";
-    var ids = [];
-    (Array.isArray(report.staleIds) ? report.staleIds : []).forEach(function (entry) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
-      if (typeof entry.id === "string" && entry.id.trim()) {
-        ids.push(entry.id.trim() + (entry.reason === "unknown" || entry.reason === "ambiguous" ? " (" + entry.reason + ")" : ""));
-      }
-    });
-    parts.push(ids.length ? name + ": " + ids.join(", ") : name);
-  });
-  return parts.length ? parts.join(" · ") : L("sin ids obsoletos", "no stale ids");
-}
-
-function routerHealthMetricsText(metrics) {
-  var na = "n/a";
-  var snapshot = metrics && typeof metrics === "object" && !Array.isArray(metrics) ? metrics : {};
-  var inner = snapshot.metrics && typeof snapshot.metrics === "object" && !Array.isArray(snapshot.metrics) ? snapshot.metrics : {};
-  var totals = inner.totals && typeof inner.totals === "object" && !Array.isArray(inner.totals) ? inner.totals : null;
-  if (!totals) return na;
-  function count(kind) { return Number.isInteger(totals[kind]) && totals[kind] >= 0 ? totals[kind] : 0; }
-  var routerCount = inner.routers && typeof inner.routers === "object" && !Array.isArray(inner.routers) ? Object.keys(inner.routers).length : 0;
-  return L(
-    "aplicar OK: " + count("applyOk") + " · fallo al aplicar: " + count("applyFail") + " · importar OK: " + count("importOk") + " · deshacer OK: " + count("undoOk") + " · routers: " + routerCount,
-    "apply OK: " + count("applyOk") + " · apply fail: " + count("applyFail") + " · import OK: " + count("importOk") + " · undo OK: " + count("undoOk") + " · routers: " + routerCount
-  );
-}
-
-function routerHealthTrailText(raw) {
-  var na = "n/a";
-  var parts = failoverTrailParts(raw);
-  return [
-    L("Servido por", "Served by") + ": " + (parts.servedBy === null ? na : parts.servedBy),
-    L("Fallback usado", "Fallback used") + ": " + (parts.fallbackUsed === null ? na : (parts.fallbackUsed ? L("sí", "yes") : L("no", "no"))),
-    L("Intentos", "Attempts") + ": " + (parts.attempts === null ? na : parts.attempts.map(function (a) { return a.model + ": " + a.outcome; }).join(", "))
-  ].join(" · ");
-}
-
-function renderRouterHealth() {
-  var pins = routerHealthPins();
-  defs("routerHealth", [
-    [L("Drift de routers", "Router drift"), routerHealthDriftText(routerHealthDrift)],
-    [L("Pins activos", "Active pins"), pins.length ? pins.join(", ") : L("(sin pins)", "(no pins)")],
-    [L("Último failover", "Last failover"), routerHealthTrailText(failoverTrail)],
-    [L("Métricas", "Metrics"), routerHealthMetricsText(routerHealthMetrics)]
-  ]);
-}
-
-/**
- * Panel «Historial» de routers (issue #915): el registro durable de cambios
- * del router (GET /routers/history, token-guarded) como filas { at, event,
- * router }, más reciente primero, más una línea resumen con el cap del store
- * y los niveles de deshacer que «Restaurar» puede revolver. El contrato puro
- * vive en renderer/router-history.mjs y se refleja aquí inline con el mismo
- * patrón que el panel de salud (issue #890): solo cadenas, datos ausentes
- * como «n/a» y filas vía clear()/el()/textContent — nunca innerHTML.
- */
-function routerHistoryClean(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function routerHistoryRows(payload) {
-  var root = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
-  var entries = Array.isArray(root.entries) ? root.entries : [];
-  var rows = [];
-  entries.forEach(function (entry) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
-    rows.push({
-      at: routerHistoryClean(entry.at) || "",
-      event: routerHistoryClean(entry.event) || "",
-      router: routerHistoryClean(entry.router)
-    });
-  });
-  return rows;
-}
-
-function routerHistorySummaryText(payload, rows) {
-  var root = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
-  if (!rows.length) return L("sin entradas todavía", "no entries yet");
-  var persistence = root.persistence && typeof root.persistence === "object" && !Array.isArray(root.persistence) ? root.persistence : {};
-  var cap = Number.isInteger(persistence.cap) && persistence.cap >= 0 ? persistence.cap : null;
-  var undos = Number.isInteger(root.undos) && root.undos >= 0 ? root.undos : null;
-  var parts = [rows.length + " " + (rows.length === 1 ? L("entrada", "entry") : L("entradas", "entries"))];
-  if (cap !== null) parts.push(L("límite ", "cap ") + cap);
-  if (undos !== null) parts.push(undos + " " + L("nivel(es) de deshacer disponibles", "undo level(s) available"));
-  return parts.join(" · ");
-}
-
-function renderRouterHistory() {
-  var rows = routerHistoryRows(routerHistory);
-  var host = clear("routerHistoryList");
-  if (host) {
-    if (!rows.length) {
-      host.append(el("li", {
-        className: "sub",
-        textContent: L("Sin entradas todavía: guarda, importa o aplica un router y pulsa «Actualizar historial».", "No entries yet: save, import or apply a router, then press «Refresh history».")
-      }));
-    } else {
-      rows.forEach(function (row) {
-        host.append(el("li", {
-          textContent: (row.at || "n/a") + " · " + (row.event || "n/a") + (row.router ? " · router: " + row.router : "")
-        }));
-      });
-    }
-  }
-  var status = document.getElementById("routerHistoryStatus");
-  if (status) status.textContent = routerHistorySummaryText(routerHistory, rows);
 }
 
 function renderRoutingDefs() {
@@ -3915,17 +3806,18 @@ function wireRoutersTab() {
     importBtn.addEventListener("click", function () { doImportProfile(); });
   }
   // Issue #915: «Historial» panel buttons. Refresh is on-demand (the panel is
-  // NOT fetched at boot); restore asks for confirmation first. Both handlers
-  // live in the client-actions chunk, which shares this single script scope.
+  // NOT fetched at boot); restore asks for confirmation first. Since issue
+  // #920 the handlers live in the on-demand history chunk (/panels/history.js),
+  // so ensurePanelChunk() loads it first and runs the callback once it lands.
   var historyRefresh = document.getElementById("routerHistoryRefresh");
   if (historyRefresh && !historyRefresh.dataset.wired) {
     historyRefresh.dataset.wired = "1";
-    historyRefresh.addEventListener("click", function () { loadRouterHistory(); });
+    historyRefresh.addEventListener("click", function () { ensurePanelChunk("history", loadRouterHistory); });
   }
   var historyRestore = document.getElementById("routerHistoryRestore");
   if (historyRestore && !historyRestore.dataset.wired) {
     historyRestore.dataset.wired = "1";
-    historyRestore.addEventListener("click", function () { restoreHistorySnapshot(); });
+    historyRestore.addEventListener("click", function () { ensurePanelChunk("history", restoreHistorySnapshot); });
   }
 }
 
@@ -5955,111 +5847,6 @@ function resetRouting() {
   doReset();
 }
 
-/**
- * Issue #890: pulls the health panel data from the existing endpoints —
- * GET /routers/drift (token-free, TTL-cached server-side) and
- * GET /routers/metrics (token-guarded with the BOOT router token). On-demand
- * only (page load + «Refresh data»); never from the routerDecide hot path.
- * Any failure degrades to the «n/a» empty state instead of breaking the
- * canvas.
- */
-async function loadRouterHealth() {
-  try {
-    var driftResponse = await fetch("/routers/drift");
-    routerHealthDrift = driftResponse.ok ? await driftResponse.json() : null;
-  } catch (_) {
-    routerHealthDrift = null;
-  }
-  try {
-    var metricsResponse = await fetch("/routers/metrics", { headers: { "X-Router-Token": ROUTER_TOKEN } });
-    routerHealthMetrics = metricsResponse.ok ? await metricsResponse.json() : null;
-  } catch (_) {
-    routerHealthMetrics = null;
-  }
-  renderRouterHealth();
-}
-
-/**
- * Issue #915: pulls the «Historial» panel data from GET /routers/history
- * (token-guarded with the BOOT router token). On-demand only («Actualizar
- * historial» + after every restore); never from the routerDecide hot path.
- * Any failure degrades to the panel's empty state instead of breaking the
- * canvas.
- */
-async function loadRouterHistory() {
-  try {
-    var response = await fetch("/routers/history", { headers: { "X-Router-Token": ROUTER_TOKEN } });
-    routerHistory = response.ok ? await response.json() : null;
-  } catch (_) {
-    routerHistory = null;
-  }
-  renderRouterHistory();
-}
-
-/**
- * Issue #915: confirmation modal for the restore button — same chrome as the
- * bulk-import confirmation (#765): nothing is written until «Restaurar» is
- * pressed. The restore itself posts the rendered baseRevision; a 412 means
- * another window saved in between, so the server's listing is adopted and the
- * conflict is shown instead of clobbering the newer state.
- */
-function restoreHistorySnapshot() {
-  var chrome = modalChrome(L("Restaurar el último snapshot de routers", "Restore the last routers snapshot"), " rev-modal");
-  var modal = chrome.modal;
-  modal.append(el("p", {
-    className: "rev-warn",
-    textContent: L(
-      "Esto revuelve la pila de snapshots: los routers vuelven al estado guardado justo antes del último cambio y ese nivel se retira. Si otra ventana guardó entre medias, el servidor responde un conflicto 412 con el listado actual y no se escribe nada. ¿Continuar?",
-      "This walks the snapshot stack: routers go back to the state saved right before the last change and that level is popped. If another window saved in between, the server answers a 412 conflict with the current listing and nothing is written. Continue?")
-  }));
-  var actions = el("div", { className: "rev-actions" });
-  actions.append(el("button", { type: "button", textContent: L("Cancelar", "Cancel"), onclick: chrome.detach }));
-  var go = el("button", { type: "button", className: "danger", textContent: L("Restaurar", "Restore") });
-  go.onclick = function () { go.disabled = true; chrome.detach(); return doRestoreHistory(); };
-  actions.append(go);
-  modal.append(actions);
-  try { go.focus(); } catch (_) {}
-}
-
-async function doRestoreHistory() {
-  var statusNode = document.getElementById("routerHistoryStatus");
-  if (statusNode) {
-    statusNode.textContent = L("Restaurando el último snapshot…", "Restoring the last snapshot…");
-    statusNode.dataset.tone = "";
-  }
-  try {
-    var payload = await post("/routers/history/restore", { baseRevision: routersRevision });
-    routers = Array.isArray(payload.routers) ? payload.routers : routers;
-    routersRevision = payload.revision || routersRevision;
-    rememberRoutersUndos(payload);
-    routerEditorDraft = null;
-    renderAll();
-    await loadRouterHistory();
-    if (statusNode) {
-      statusNode.textContent = L("Snapshot restaurado: los routers vuelven al estado guardado justo antes del último cambio. Quedan ",
-        "Snapshot restored: routers are back to the state saved right before the last change. ") +
-        routersUndos + L(" deshacer(es) disponibles.", " undo(s) available.");
-      statusNode.dataset.tone = "ok";
-    }
-  } catch (error) {
-    if (error.status === 412 && error.payload) {
-      adoptRoutersConflict(error.payload);
-      await loadRouterHistory();
-      if (statusNode) {
-        statusNode.textContent = error.payload.error || L("Otra escritura cambió los routers antes que tú; recarga y reintenta.", "Another write changed the routers before you; reload and retry.");
-        statusNode.dataset.tone = "err";
-      }
-      return;
-    }
-    await loadRouterHistory();
-    if (statusNode) {
-      var detail = error && error.payload && error.payload.code ? errorCodeDetail(error.payload.code) : "";
-      statusNode.textContent = L("No se pudo restaurar: ", "Could not restore: ") + friendlyError(error) + (detail ? " — " + detail : "");
-      statusNode.dataset.tone = "err";
-    }
-  }
-}
-
 async function refreshData() {
   setStatus(L("Actualizando catálogo y datos públicos…", "Updating catalog and public data…"));
   try {
@@ -6075,7 +5862,9 @@ async function refreshData() {
     if (data.source) benchSource = data.source;
     sceneSignature = null;
     if (three) disposeScene();
-    await loadRouterHealth();
+    // Issue #920: the health chunk loads on Routers-tab activation; only
+    // re-pull the data when it has already landed.
+    if (panelChunks.health.status === "loaded") await loadRouterHealth();
     setStatus(L("Datos actualizados.", "Data updated."), "ok");
     renderAll();
   } catch (error) {
@@ -6110,8 +5899,10 @@ function renderAll() {
   renderRoles();
   renderSubagents();
   renderFailoverTrail();
-  renderRouterHealth();
-  renderRouterHistory();
+  // Issue #920: panel renderers live in on-demand chunks; guard so the eager
+  // boot renderAll() before a chunk lands never throws.
+  if (typeof renderRouterHealth === "function") renderRouterHealth();
+  if (typeof renderRouterHistory === "function") renderRouterHistory();
   renderRoutingDefs();
   renderRouters();
   renderCatalog();
@@ -6142,6 +5933,13 @@ function activateTab(name) {
   });
   if (name === "scene") ensureScene();
   if (name === "catalog") renderProviderLabelsEditor();
+  // Issue #920: Routers tab owns the on-demand panel chunks — the health
+  // chunk also pulls its data on first activation only.
+  if (name === "routers") {
+    if (panelChunks.health.status === "idle") ensurePanelChunk("health", loadRouterHealth);
+    else ensurePanelChunk("health");
+    ensurePanelChunk("history");
+  }
 }
 
 document.getElementById("tabs").addEventListener("click", function (event) {
@@ -6305,9 +6103,6 @@ window.addEventListener("beforeunload", function (event) {
 });
 
 renderAll();
-// Issue #890: fetch the health panel data once on load (after the first paint
-// so a slow endpoint never delays the canvas). Failures degrade to «n/a».
-loadRouterHealth();
 
 // Issue #177: SSE live updates con reconexión gestionada por el cliente.
 // Un status != 200 (p. ej. el 503 por límite de conexiones del servidor) no

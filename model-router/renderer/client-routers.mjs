@@ -783,17 +783,18 @@ function wireRoutersTab() {
     importBtn.addEventListener("click", function () { doImportProfile(); });
   }
   // Issue #915: «Historial» panel buttons. Refresh is on-demand (the panel is
-  // NOT fetched at boot); restore asks for confirmation first. Both handlers
-  // live in the client-actions chunk, which shares this single script scope.
+  // NOT fetched at boot); restore asks for confirmation first. Since issue
+  // #920 the handlers live in the on-demand history chunk (/panels/history.js),
+  // so ensurePanelChunk() loads it first and runs the callback once it lands.
   var historyRefresh = document.getElementById("routerHistoryRefresh");
   if (historyRefresh && !historyRefresh.dataset.wired) {
     historyRefresh.dataset.wired = "1";
-    historyRefresh.addEventListener("click", function () { loadRouterHistory(); });
+    historyRefresh.addEventListener("click", function () { ensurePanelChunk("history", loadRouterHistory); });
   }
   var historyRestore = document.getElementById("routerHistoryRestore");
   if (historyRestore && !historyRestore.dataset.wired) {
     historyRestore.dataset.wired = "1";
-    historyRestore.addEventListener("click", function () { restoreHistorySnapshot(); });
+    historyRestore.addEventListener("click", function () { ensurePanelChunk("history", restoreHistorySnapshot); });
   }
 }
 `;

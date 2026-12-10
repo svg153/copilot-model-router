@@ -11,6 +11,7 @@ import { CORE_FILTERING } from "./core-filtering.mjs";
 import { CORE_FILTER_UI } from "./core-filter-ui.mjs";
 import { CORE_SCORE } from "./core-scoring.mjs";
 import { CORE_COST } from "./core-cost.mjs";
+import { CORE_PANELS } from "./core-panels.mjs";
 
 export const CLIENT_CORE =
     CORE_STATE +
@@ -20,4 +21,5 @@ export const CLIENT_CORE =
     CATALOG_FILTER_SRC +
     CORE_FILTER_UI +
     CORE_SCORE +
-    CORE_COST;
+    CORE_COST +
+    CORE_PANELS;

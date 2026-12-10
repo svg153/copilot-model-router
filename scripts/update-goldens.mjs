@@ -54,6 +54,10 @@ export const GOLDENS = [
     { file: "client-actions.js", module: "model-router/renderer/client-actions.mjs", export: "CLIENT_ACTIONS" },
     { file: "client-modal.js", module: "model-router/renderer/client-modal.mjs", export: "CLIENT_MODAL" },
     { file: "client-sse.js", module: "model-router/renderer/client-sse.mjs", export: "CLIENT_SSE" },
+    // Issue #920: on-demand panel chunks (served at /panels/health.js and
+    // /panels/history.js when the Routers tab activates).
+    { file: "client-health.js", module: "model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
+    { file: "client-history.js", module: "model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
 ];
 
 const MODES = ["update", "check", "dry-run"];

@@ -15,18 +15,19 @@ var ROUTER_TOKEN = BOOT.routerToken || "";
 // #877); null when the server has not reported one — the «Failover trail»
 // section then shows "n/a" rows instead of breaking the layout.
 var failoverTrail = BOOT.failoverTrail && typeof BOOT.failoverTrail === "object" ? BOOT.failoverTrail : null;
-// Router health panel data (issue #890): the drift report from GET
-// /routers/drift and the metrics snapshot from GET /routers/metrics, pulled
-// on demand by loadRouterHealth() (page load + «Refresh data» only, never the
-// routerDecide hot path). null until the first successful fetch — the panel
-// then shows "n/a" rows instead of breaking the layout.
+// Router health panel data (issue #890, split on demand in issue #920): the
+// drift report from GET /routers/drift and the metrics snapshot from
+// GET /routers/metrics, pulled on demand by loadRouterHealth() (Routers tab
+// activation + «Refresh data» only, never the routerDecide hot path). null
+// until the first successful fetch — the panel then shows "n/a" rows instead
+// of breaking the layout.
 var routerHealthDrift = null;
 var routerHealthMetrics = null;
-// Router history panel data (issue #915): the persisted decision log from
-// GET /routers/history (token-guarded), pulled on demand by
-// loadRouterHistory() («Actualizar historial» + after every restore, never
-// the routerDecide hot path). null until the first successful fetch — the
-// panel then shows its empty state.
+// Router history panel data (issue #915, split on demand in issue #920): the
+// persisted decision log from GET /routers/history (token-guarded), pulled on
+// demand by loadRouterHistory() («Actualizar historial» + after every
+// restore, never the routerDecide hot path). null until the first successful
+// fetch — the panel then shows its empty state.
 var routerHistory = null;
 var catalogSnapshot = BOOT.catalog || {};
 var catalogDiagnostics = BOOT.catalogDiagnostics || {};
@@ -937,3 +938,34 @@ function renderCostEstimate() {
 
 langRefreshers.push(renderCostEstimate);
 renderCostEstimate();
+var panelChunks = {
+  health: { src: "/panels/health.js", status: "idle", queue: [] },
+  history: { src: "/panels/history.js", status: "idle", queue: [] }
+};
+
+function ensurePanelChunk(name, ready) {
+  var chunk = panelChunks[name];
+  if (!chunk) return;
+  if (typeof ready === "function") chunk.queue.push(ready);
+  if (chunk.status === "loaded") {
+    chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    return;
+  }
+  if (chunk.status === "loading") return;
+  chunk.status = "loading";
+  try {
+    var script = document.createElement("script");
+    script.src = chunk.src;
+    script.addEventListener("load", function () {
+      chunk.status = "loaded";
+      chunk.queue.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+    });
+    script.addEventListener("error", function () {
+      // Keep the queue so a later activation can retry the injection.
+      chunk.status = "failed";
+    });
+    document.head.appendChild(script);
+  } catch (_) {
+    chunk.status = "failed";
+  }
+}

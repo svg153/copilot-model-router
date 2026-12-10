@@ -40,6 +40,10 @@ const RENDERER_MODULE_GOLDENS = [
     { spec: "../renderer/client-actions.mjs", export: "CLIENT_ACTIONS", golden: "client-actions.js" },
     { spec: "../renderer/client-modal.mjs", export: "CLIENT_MODAL", golden: "client-modal.js" },
     { spec: "../renderer/client-sse.mjs", export: "CLIENT_SSE", golden: "client-sse.js" },
+    // Issue #920: on-demand panel chunks (served at /panels/health.js and
+    // /panels/history.js), byte-pinned like the eager modules.
+    { spec: "../renderer/client-health.mjs", export: "CLIENT_HEALTH", golden: "client-health.js" },
+    { spec: "../renderer/client-history.mjs", export: "CLIENT_HISTORY", golden: "client-history.js" },
 ];
 
 for (const { spec, export: exportName, golden: goldenName } of RENDERER_MODULE_GOLDENS) {
