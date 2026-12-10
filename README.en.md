@@ -470,6 +470,11 @@ When a command fails recurrently (`npm audit` retries in CI, startup perf-gate
 failures or 412 lock conflicts), the runbook is the
 [`docs/troubleshooting.md`](docs/troubleshooting.md) manual.
 
+> **After cloning the repo**: the development hooks (`pre-push` and `commit-msg`)
+> are not activated automatically. Run `npm run hooks` and verify with
+> `git config core.hooksPath` (it should print `.githooks`). Details in
+> [CONTRIBUTING.md](CONTRIBUTING.md) → «Activación de hooks» (issue #944).
+
 ## Configuration
 
 `model-router/artifacts/routing.json` is the saved state. If the file is missing or

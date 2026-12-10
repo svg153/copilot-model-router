@@ -518,6 +518,11 @@ Si algún comando falla de forma recurrente (reintentos de `npm audit` en CI, fa
 gate de performance de arranque o conflictos de lock 412), el runbook es el manual
 [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
+> **Al clonar el repo**: los hooks de desarrollo (`pre-push` y `commit-msg`) no se
+> activan solos. Ejecuta `npm run hooks` y verifica con
+> `git config core.hooksPath` (debe imprimir `.githooks`). Detalle en
+> [CONTRIBUTING.md](CONTRIBUTING.md) → «Activación de hooks» (issue #944).
+
 ## Configuración
 
 `model-router/artifacts/routing.json` es el estado guardado. Si el archivo falta o

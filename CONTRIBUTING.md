@@ -16,12 +16,20 @@ CI (`.github/workflows/test.yml`) ejecuta la matriz ubuntu/windows × node 22/24
 con un gate de cobertura bloqueante en Node 26: un PR solo se mergea con todas
 las piernas verdes.
 
-## Git hooks (opt-in)
+## Activación de hooks (opt-in)
 
-Nada se instala automáticamente. Para activar el gate rápido previo al push:
+Tras clonar el repo **nada se instala automáticamente**: los hooks versionados
+(`.githooks/pre-push` y `.githooks/commit-msg`, este último añadido en #937) están
+inactivos hasta que apuntes `core.hooksPath` a `.githooks`. Para activarlos todos:
 
 ```bash
 npm run hooks           # core.hooksPath = .githooks
+```
+
+Verifica que la activación quedó efectiva:
+
+```bash
+git config core.hooksPath    # debe imprimir .githooks
 ```
 
 El hook `.githooks/pre-push` ejecuta `npm run check:prepush` (lint +
