@@ -345,3 +345,50 @@ peticiones:
 La lógica de conteo vive en un módulo puro (`server/diagnostics.mjs`:
 `createDiagnostics()` + `buildDiagnosticsSnapshot`); la factory de la ruta es
 `server/routes/diagnostics.mjs`. Tests: `test/diagnostics.test.mjs`.
+
+---
+
+## 6. `/compare/models` cost/latency comparator (issue #943) / Comparador coste/latencia `/compare/models` (issue #943)
+
+EN: `GET /compare/models` (token-guarded like `/diagnostics`, `no-store`,
+30/min budget) answers one flat row per catalog model — cost + latency:
+
+- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs }`.
+  Cost comes from the same kill-switched catalog fetch as `GET /catalog`;
+  `latencyMs` comes from the opt-in #919 latency-probe snapshot
+  (`failoverLatencySnapshot()` in `failover-trail-store.mjs`), so no new
+  network call is ever made. While the probe is off the snapshot is empty and
+  every `latencyMs` stays `null` — the renderer's «Comparar» section shows
+  «n/d» in that column.
+- Rows dedupe by model id (first occurrence wins); non-finite prices become
+  `null` instead of NaN; malformed probe entries are dropped. Only ids,
+  labels, vendors and numbers leave the server — never provider error text.
+
+The merge logic lives in the pure module `compare.mjs`
+(`buildModelComparison(catalog, latencySnapshot)`); the route factory is
+`server/routes/compare.mjs`. The renderer chunk is
+`renderer/client-compare.mjs`, served on demand at `/panels/compare.js` when
+the Bench tab first activates. Tests: `test/compare.test.mjs`.
+
+ES: `GET /compare/models` (con token, igual que `/diagnostics`, `no-store`,
+presupuesto 30/min) responde una fila plana por modelo del catálogo — coste +
+latencia:
+
+- `models[]` — `{ id, label, vendor, cost: { input, output }, latencyMs }`.
+  El coste sale del mismo fetch de catálogo con kill-switch que `GET
+  /catalog`; `latencyMs` sale del snapshot de la sonda de latencia opt-in de
+  la #919 (`failoverLatencySnapshot()` en `failover-trail-store.mjs`), así que
+  nunca se hace una llamada de red nueva. Mientras la sonda esté desactivada
+  el snapshot está vacío y todos los `latencyMs` quedan en `null` — la sección
+  «Comparar» del renderer muestra «n/d» en esa columna.
+- Las filas se deduplican por id de modelo (gana la primera aparición); los
+  precios no finitos se vuelven `null` en vez de NaN; las entradas malformadas
+  de la sonda se descartan. Del servidor solo salen ids, etiquetas, vendors y
+  números — nunca texto de error de proveedores.
+
+La lógica de merge vive en el módulo puro `compare.mjs`
+(`buildModelComparison(catalog, latencySnapshot)`); la factory de la ruta es
+`server/routes/compare.mjs`. El chunk del renderer es
+`renderer/client-compare.mjs`, servido a demanda en `/panels/compare.js` cuando
+la pestaña Comparativa se activa por primera vez. Tests:
+`test/compare.test.mjs`.

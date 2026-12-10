@@ -774,6 +774,13 @@ h2::before {
     <div class="tablewrap"><table id="benchTable"></table></div>
     <div class="note" id="benchMeta"></div>
   </div>
+
+  <div class="section">
+    <h2><span class="ie">Comparar modelos (coste/latencia)</span><span class="ien">Compare models (cost/latency)</span></h2>
+    <p class="sub"><span class="ie">Todos los modelos del catálogo en una sola tabla, con su coste de catálogo (tarifa por 1M de tokens) y la latencia medida por la sonda opcional de failover. Haz clic en una cabecera para ordenar; «n/d» indica datos ausentes (la latencia requiere activar la sonda).</span><span class="ien">Every catalog model in one table, with its catalog price (rate per 1M tokens) and the latency measured by the optional failover probe. Click a header to sort; «n/d» marks missing data (latency requires the probe to be enabled).</span></p>
+    <div class="tablewrap" id="compareWrap" hidden><table id="compareTable"></table></div>
+    <div class="note" id="compareMeta" hidden></div>
+  </div>
 </section>
 
 <section class="panel" data-panel="scene" id="panel-scene" role="tabpanel" aria-labelledby="tab-scene">
@@ -1809,7 +1816,8 @@ renderCostEstimate();
 var panelChunks = {
   health: { src: "/panels/health.js", status: "idle", queue: [] },
   history: { src: "/panels/history.js", status: "idle", queue: [] },
-  guide: { src: "/panels/guide.js", status: "idle", queue: [] }
+  guide: { src: "/panels/guide.js", status: "idle", queue: [] },
+  compare: { src: "/panels/compare.js", status: "idle", queue: [] }
 };
 
 function ensurePanelChunk(name, ready) {
@@ -5796,6 +5804,10 @@ function renderAll() {
   // Issue #942: the guide/sources/playground bucket lives in the on-demand
   // guide chunk (/panels/guide.js); primeGuideChunk() noops until it lands.
   primeGuideChunk();
+  // Issue #943: the comparator lives in the on-demand compare chunk
+  // (/panels/compare.js); refreshModelCompare() is a no-op until it has
+  // loaded, so renderAll() never fires /compare/models early.
+  if (typeof refreshModelCompare === "function") refreshModelCompare();
 }
 
 // Issue #942: fills the guide/sources/playground panel once the guide chunk
@@ -5830,6 +5842,12 @@ function activateTab(name) {
   if (name === "guide") {
     if (panelChunks.guide.status === "idle") ensurePanelChunk("guide", primeGuideChunk);
     else ensurePanelChunk("guide");
+  }
+  // Issue #943: Bench tab owns the compare chunk — the comparator loads its
+  // data on first activation only (same pattern as the health chunk).
+  if (name === "bench") {
+    if (panelChunks.compare.status === "idle") ensurePanelChunk("compare", loadModelCompare);
+    else ensurePanelChunk("compare");
   }
 }
 

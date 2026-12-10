@@ -52,7 +52,8 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Issue #801 per-route rate limiting: `DEFAULT_ROUTE_RATE_LIMITS` freezes
   per-path budgets for the token-free GET surface (120/min state reads, 60/min
   `/catalog` + `/data`, 30/min exports + `/failover/export` + `/routing/import` +
-  `/routers/apply-preview` + `/routers/playground` + `/diagnostics` (issue #918));
+  `/routers/apply-preview` + `/routers/playground` + `/diagnostics` (issue #918) +
+  `/compare/models` (issue #943));
   paths absent
   from the map (SSE `/events`, `/vendor/*`, 404s) stay ungated.
   `resolveRouteRateLimit(pathname)` does an own-property lookup (never an
@@ -94,7 +95,7 @@ Part of [`docs/architecture.md`](../architecture.md).
 - Rate limiting por ruta (issue #801): `DEFAULT_ROUTE_RATE_LIMITS` fija
   presupuestos por ruta para la superficie GET sin token (120/min en lecturas de
   estado, 60/min en `/catalog` + `/data`, 30/min en exports +
-  `/failover/export` + `/routing/import` + `/routers/apply-preview` + `/routers/playground` + `/diagnostics` (issue #918)); las rutas ausentes del mapa (SSE `/events`,
+  `/failover/export` + `/routing/import` + `/routers/apply-preview` + `/routers/playground` + `/diagnostics` (issue #918) + `/compare/models` (issue #943)); las rutas ausentes del mapa (SSE `/events`,
   `/vendor/*`, 404) quedan sin gate. `resolveRouteRateLimit(pathname)` busca solo
   propiedades propias (nunca claves heredadas) y devuelve 0 — «sin gate» — para
   valores ausentes/no positivos. `createRouteRateLimiter({ limits, windowMs,
@@ -245,6 +246,7 @@ Endpoints (from `server/routes.mjs` and `server/sse.mjs`):
 | GET | `/routers/history` | `200 { entries, limit, revision, undos, persistence }` — the persisted routing-change log as `{ at, event, router }` triples, newest-first (issue #915) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `400` `routers-history-bad-limit` (non-integer/`< 1` `?limit`, clamped to 200), `500` generic |
 | GET | `/failover/export` | `200 { exportedAt, lastTrail, trails, history, limit }` — sanitized failover trail + bounded histories as an offline-analysis JSON export (issue #891; sanitized by `failover-trail.mjs` and the routing history, no provider error text) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `400` `failover-export-bad-limit` / `failover-export-too-large`, `500` generic |
 | GET | `/diagnostics` | `200 { generatedAt, rateLimits: { byPath, routeGate, postGate }, normalizationCache: { hits, misses, evictions, entries, ttlMs, hitRatio }, failoverTrailStore: { entries, historyMax } }` — aggregate-only observability: 429 tallies per gated pathname (recorded by both transport gates, never bucket keys), the #894 normalize-cache hit ratio (`null` before the first lookup) and the bounded trail-store size (issue #918; pure module `server/diagnostics.mjs`, route `server/routes/diagnostics.mjs`, 30/min budget) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `429` rate-limited (30/min), `500` generic |
+| GET | `/compare/models` | `200 { models: [{ id, label, vendor, cost: { input, output }, latencyMs }] }` — one row per catalog model merged with the opt-in latency-probe snapshot (#919); `latencyMs` is `null` (renderer: «n/d») while the probe is off; no new network calls (issue #943; pure module `compare.mjs`, route `server/routes/compare.mjs`, 30/min budget) | `401` `invalid-router-token` (missing/invalid `X-Router-Token`), `429` rate-limited (30/min), `500` generic |
 | GET | `/routers/export` | `200` sanitized profile (issue #642) | `500` generic |
 | POST | `/routers/import` | `200 { routing, revision, routers, undos, applied }` (issue #642) | `412` revision conflict, `400` `ClientError`, `500` generic |
 | GET | `/routers/export-router` | `200` whitelisted single-router profile (issue #736) | `400` `ClientError`, `500` generic |

@@ -128,11 +128,12 @@ export function createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDeg
         }
 
         // Issue #920: on-demand panel chunks. Issue #942 adds the guide
-        // chunk. Fixed allowlist of names — no path walking. no-store keeps
-        // the code consistent with the server process that serves the page
-        // (the eager entry is no-store too).
-        if (url.pathname === "/panels/health.js" || url.pathname === "/panels/history.js" || url.pathname === "/panels/guide.js") {
-            const name = url.pathname === "/panels/health.js" ? "health" : url.pathname === "/panels/history.js" ? "history" : "guide";
+        // chunk; issue #943 adds the compare chunk. Fixed allowlist of names
+        // — no path walking. no-store keeps the code consistent with the
+        // server process that serves the page (the eager entry is no-store too).
+        const PANEL_CHUNK_NAMES = { "/panels/health.js": "health", "/panels/history.js": "history", "/panels/guide.js": "guide", "/panels/compare.js": "compare" };
+        const name = PANEL_CHUNK_NAMES[url.pathname];
+        if (name) {
             try {
                 const source = await panelChunkSource(name);
                 if (!source) {

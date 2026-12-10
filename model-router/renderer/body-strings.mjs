@@ -217,6 +217,13 @@ export function benchHtml() {
     <div class="tablewrap"><table id="benchTable"></table></div>
     <div class="note" id="benchMeta"></div>
   </div>
+
+  <div class="section">
+    <h2><span class="ie">Comparar modelos (coste/latencia)</span><span class="ien">Compare models (cost/latency)</span></h2>
+    <p class="sub"><span class="ie">Todos los modelos del catálogo en una sola tabla, con su coste de catálogo (tarifa por 1M de tokens) y la latencia medida por la sonda opcional de failover. Haz clic en una cabecera para ordenar; «n/d» indica datos ausentes (la latencia requiere activar la sonda).</span><span class="ien">Every catalog model in one table, with its catalog price (rate per 1M tokens) and the latency measured by the optional failover probe. Click a header to sort; «n/d» marks missing data (latency requires the probe to be enabled).</span></p>
+    <div class="tablewrap" id="compareWrap" hidden><table id="compareTable"></table></div>
+    <div class="note" id="compareMeta" hidden></div>
+  </div>
 </section>`;
 }
 

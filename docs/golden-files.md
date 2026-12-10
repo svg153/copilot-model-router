@@ -51,6 +51,7 @@ pinned module:
 | `client-actions.js` | `model-router/renderer/client-actions.mjs` | `CLIENT_ACTIONS` |
 | `client-modal.js` | `model-router/renderer/client-modal.mjs` | `CLIENT_MODAL` |
 | `client-sse.js` | `model-router/renderer/client-sse.mjs` | `CLIENT_SSE` |
+| `client-compare.js` | `model-router/renderer/client-compare.mjs` | `CLIENT_COMPARE` |
 
 Three pieces must stay aligned, and the suite fails if they diverge:
 

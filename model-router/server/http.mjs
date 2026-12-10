@@ -177,6 +177,9 @@ export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
     // Issue #918: token-guarded observability snapshot — same budget as the
     // export surface so polling it can never exhaust another route's bucket.
     "/diagnostics": 30,
+    // Issue #943: token-guarded cost/latency comparator — same budget as the
+    // export surface (catalog merge + probe snapshot read, never a network call).
+    "/compare/models": 30,
 });
 
 /**
