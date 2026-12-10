@@ -10,6 +10,7 @@ import { CLIENT_CATALOG } from "../renderer/client-catalog.mjs";
 import { CLIENT_BENCH } from "../renderer/client-bench.mjs";
 import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
 import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
+import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
 import { CLIENT_ROUTERS } from "../renderer/client-routers.mjs";
 import { STYLES } from "../renderer/styles.mjs";
 
@@ -396,4 +397,151 @@ test("paneles: la paleta usada cumple contraste AA (WCAG 2.1) sobre el fondo del
         const value = ratio(hex, "#ffffff");
         assert.ok(value >= 4.5, `${label} ${hex} sobre #ffffff: ratio ${value.toFixed(2)} < 4.5 (AA texto normal)`);
     }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #946: chequeo estructural automatizado de la política a11y. Los tests
+// de arriba fijan casos concretos; este barrido aplica invariantes genéricos a
+// todos los paneles (wave 1 #925 y wave 2 #938): todo botón con nombre
+// accesible, todo campo con nombre, toda lista anunciada, todo grupo nombrado,
+// y el foco inicial de los modales en la acción primaria. Si se elimina un
+// aria-label o un rol de cualquier panel, este barrido falla.
+// ---------------------------------------------------------------------------
+
+function accessibleName(node) {
+    const text = (node.textContent || "").trim();
+    return text || (node.attrs && node.attrs["aria-label"]) || "";
+}
+
+function ancestorHasRole(node, role) {
+    let current = node.parentNode;
+    while (current) {
+        if (current.attrs && current.attrs.role === role) return true;
+        current = current.parentNode;
+    }
+    return false;
+}
+
+// Invariante genérica: botones con nombre accesible (texto o aria-label) y
+// campos con nombre (aria-label o <label> ancestro).
+function assertSweep(root, panelName) {
+    for (const button of collect(root, "button")) {
+        assert.ok(accessibleName(button).length > 0,
+            `${panelName}: el botón «${button.textContent}» necesita nombre accesible (texto o aria-label)`);
+    }
+    for (const field of [...collect(root, "input"), ...collect(root, "select"), ...collect(root, "textarea")]) {
+        let labeled = Boolean(field.attrs && field.attrs["aria-label"]);
+        let node = field;
+        while (node && !labeled) {
+            if (node.tag === "label") labeled = true;
+            node = node.parentNode;
+        }
+        assert.ok(labeled, `${panelName}: el campo <${field.tag}> necesita nombre accesible`);
+    }
+}
+
+// Invariante genérica de roles: role=list anuncia qué lista, cada role=listitem
+// vive dentro de un role=list y cada role=group lleva aria-label.
+function assertRoleSweep(root, panelName) {
+    walk(root, (n) => {
+        if (!n.attrs) return;
+        if (n.attrs.role === "list") {
+            assert.ok(n.attrs["aria-label"], `${panelName}: el role=list anuncia qué lista (aria-label)`);
+        }
+        if (n.attrs.role === "listitem") {
+            assert.ok(ancestorHasRole(n, "list"), `${panelName}: el role=listitem vive dentro de un role=list`);
+        }
+        if (n.attrs.role === "group") {
+            assert.ok(n.attrs["aria-label"], `${panelName}: el role=group lleva aria-label`);
+        }
+    });
+}
+
+test("sweep wave 1 (catálogo): botones y campos con nombre, th con scope=col (#946)", () => {
+    const { sandbox, document } = mountCatalog();
+    sandbox.renderCatalog();
+    sandbox.renderProviderLabelsEditor();
+
+    for (const hostId of ["catalogTable", "catalogDiagnostics", "providerLabelsEditor"]) {
+        const root = document.nodes.get(hostId);
+        assertSweep(root, `catálogo/${hostId}`);
+        for (const th of collect(root, "th")) {
+            assert.equal(th.attrs.scope, "col", `catálogo/${hostId}: cada th anuncia scope=col`);
+        }
+    }
+});
+
+test("sweep wave 2 (routers): listas anunciadas, grupos nombrados, botones con nombre (#946)", () => {
+    const { sandbox, document } = mountRoutersTab(routersFixture);
+    sandbox.renderRouters();
+    sandbox.renderRouterEditor(routersFixture[1]);
+
+    for (const hostId of ["routersList", "routerEditor"]) {
+        const root = document.nodes.get(hostId);
+        assertSweep(root, `routers/${hostId}`);
+        assertRoleSweep(root, `routers/${hostId}`);
+    }
+    // El host de la pila es la lista Anunciada (además del sweep genérico).
+    const host = document.nodes.get("routersList");
+    assert.equal(host.attrs.role, "list");
+    assert.ok(host.attrs["aria-label"].length > 0, "routers/routersList: aria-label presente");
+});
+
+test("sweep wave 2 (historial): la lista de entradas cumple los roles genéricos (#946)", () => {
+    const document = makeDocument(["routerHistoryList", "routerHistoryStatus"]);
+    const sandbox = {
+        console,
+        document,
+        L,
+        routerHistory: {
+            entries: [{ at: "2026-12-10T10:00:00.000Z", event: "save", router: "default" }],
+            undos: 0,
+            persistence: { cap: 50 },
+        },
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_HISTORY, sandbox);
+    sandbox.renderRouterHistory();
+
+    const host = document.nodes.get("routerHistoryList");
+    assertSweep(host, "historial/routerHistoryList");
+    assertRoleSweep(host, "historial/routerHistoryList");
+});
+
+test("modal de revisión: el diálogo anuncia role/aria-modal y el foco inicial va a «Aplicar» (#946)", () => {
+    const body = makeNode("body");
+    const document = {
+        body,
+        activeElement: null,
+        addEventListener() {},
+        removeEventListener() {},
+        getElementById: () => null,
+        createElement: (tag) => makeNode(tag),
+        createElementNS: (_ns, tag) => makeNode(tag),
+    };
+    const sandbox = { console, document, L, discardPending: () => {}, doSave: () => {} };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_MODAL, sandbox);
+    sandbox.openReviewModal([
+        { key: "roles", title: "Roles", rows: [{ label: "orchestrate · model", before: "a", after: "b" }] },
+    ], { title: "Revisar cambios", onConfirm: () => {} });
+
+    const modal = body.children[0].children[0]; // backdrop > modal
+    assert.equal(modal.attrs.role, "dialog", "el modal es un role=dialog");
+    assert.equal(modal.attrs["aria-modal"], "true");
+    assert.equal(modal.attrs["aria-label"], "Revisar cambios", "el diálogo anuncia su título");
+
+    const buttons = collect(modal, "button");
+    const close = buttons.find((b) => b.textContent === "✕");
+    assert.ok(close && close.attrs["aria-label"], "el botón ✕ del header se anuncia con aria-label");
+    const cancel = buttons.find((b) => b.textContent === "Cancelar");
+    const confirm = buttons.find((b) => b.textContent === "Aplicar");
+    assert.ok(cancel && confirm, "el modal expone Cancelar + Aplicar");
+
+    // Orden de foco coherente: cerrar (header) → cancelar → acción primaria.
+    assert.ok(buttons.indexOf(close) < buttons.indexOf(cancel), "«✕» precede a «Cancelar» en el orden de foco");
+    assert.ok(buttons.indexOf(cancel) < buttons.indexOf(confirm), "«Cancelar» precede a «Aplicar» en el orden de foco");
+    assert.equal(confirm.focuses, 1, "el foco inicial aterriza en la acción primaria «Aplicar»");
+    assert.equal(cancel.focuses, undefined, "el foco no queda en «Cancelar»");
+    assert.equal(close.focuses, undefined, "el foco no queda en el botón de cerrar");
 });
