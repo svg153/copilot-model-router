@@ -99,6 +99,33 @@ las notas de una release agrupan ahora todos los PRs de esa ventana. La
 decisión (ventana de agrupación frente a releases por merge) está documentada
 en la issue #636 y en el PR.
 
+**Release integrity / Integridad de releases (issue #945):**
+
+EN: after a release is published, `release.yml` runs
+`scripts/publish-checksums.mjs`, which computes SHA256 digests of the release
+assets and attaches a `SHA256SUMS.txt` to the same GitHub release
+(`--clobber`, so re-runs replace it). The installer consumes it:
+`install.ps1 -FromRelease -Version <tag>` downloads the release zip and the
+sums file from GitHub and verifies the SHA256 fail-closed — a digest mismatch,
+a missing sums file or a missing entry aborts the installation before anything
+is extracted. `-SkipChecksum` bypasses the check but warns explicitly. This
+covers corruption and tampering in transit; it does not protect against a
+compromised origin release. `model-router/test/publish-checksums.test.mjs` pins
+the file format and the CLI behavior.
+
+ES: tras publicar una release, `release.yml` ejecuta
+`scripts/publish-checksums.mjs`, que calcula los digests SHA256 de los assets
+de la release y adjunta un `SHA256SUMS.txt` a la misma GitHub release
+(`--clobber`, así los re-runs lo reemplazan). El instalador lo consume:
+`install.ps1 -FromRelease -Version <tag>` descarga el zip de la release y el
+fichero de sumas desde GitHub y verifica el SHA256 de forma fail-closed — un
+digest que no coincide, sumas ausentes o una entrada ausente abortan la
+instalación antes de extraer nada. `-SkipChecksum` evita la comprobación pero
+avisa explícitamente. Esto cubre corrupción y manipulación en tránsito; no
+protege de una release de origen comprometida.
+`model-router/test/publish-checksums.test.mjs` fija el formato del fichero y el
+comportamiento del CLI.
+
 ## 4. GitHub Actions pinning policy / Política de pin de GitHub Actions
 
 EN: every `uses:` directive in `.github/workflows/*.yml` must pin the action

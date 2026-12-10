@@ -377,6 +377,17 @@ cd release
 `--repo` hace la descarga independiente del directorio de trabajo: funciona
 fuera de un clone y nunca resuelve el repo equivocado.
 
+Desde la issue #945 cada release adjunta además `SHA256SUMS.txt` (lo publica
+`scripts/publish-checksums.mjs` en el workflow `release.yml`). `install.ps1` expone
+el switch `-FromRelease -Version <tag>`: descarga el zip de la release y su fichero
+de sumas desde GitHub y verifica el SHA256 de forma fail-closed — mismatch de digest,
+sumas ausentes o entrada ausente abortan la instalación sin descomprimir nada.
+`-SkipChecksum` evita la verificación pero imprime un aviso explícito.
+
+```powershell
+./install.ps1 -FromRelease -Version v1.0.194
+```
+
 El histórico de versiones está en [CHANGELOG.md](CHANGELOG.md): `release.yml`
 añade automáticamente la sección de cada release nuevo con un commit a `main` marcado
 `[skip ci]` (para no re-disparar los workflows de CI). `CHANGELOG.md` conserva solo las

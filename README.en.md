@@ -361,6 +361,17 @@ cd release
 `--repo` makes the download independent of the working directory: it works outside a clone
 and never resolves the wrong repository.
 
+Since issue #945 each release also attaches `SHA256SUMS.txt` (published by
+`scripts/publish-checksums.mjs` in the `release.yml` workflow). `install.ps1` exposes the
+`-FromRelease -Version <tag>` switch: it downloads the release zip and its checksum file
+from GitHub and verifies the SHA256 fail-closed — a digest mismatch, missing sums file or
+missing entry aborts the installation without extracting anything. `-SkipChecksum` skips
+verification but prints an explicit warning.
+
+```powershell
+./install.ps1 -FromRelease -Version v1.0.194
+```
+
 The version history lives in [`CHANGELOG.md`](CHANGELOG.md), kept in sync
 automatically: after every release, `release.yml` prepends the new section and commits it
 to `main` with a `[skip ci]` message so CI is not retriggered. `CHANGELOG.md` keeps only
