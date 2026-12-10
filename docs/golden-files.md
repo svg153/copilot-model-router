@@ -51,19 +51,27 @@ pinned module:
 | `client-actions.js` | `model-router/renderer/client-actions.mjs` | `CLIENT_ACTIONS` |
 | `client-modal.js` | `model-router/renderer/client-modal.mjs` | `CLIENT_MODAL` |
 | `client-sse.js` | `model-router/renderer/client-sse.mjs` | `CLIENT_SSE` |
+| `client-health.js` | `model-router/renderer/client-health.mjs` | `CLIENT_HEALTH` |
+| `client-history.js` | `model-router/renderer/client-history.mjs` | `CLIENT_HISTORY` |
 | `client-compare.js` | `model-router/renderer/client-compare.mjs` | `CLIENT_COMPARE` |
 
-Three pieces must stay aligned, and the suite fails if they diverge:
+Four pieces must stay aligned, and the suite fails if they diverge:
 
 * the write registry `GOLDENS` in `scripts/update-goldens.mjs`,
-* the assertions in `model-router/test/renderer-golden.test.mjs`, and
-* the cross-check in `model-router/test/goldens-update-script.test.mjs`.
+* the assertions in `model-router/test/renderer-golden.test.mjs`,
+* the cross-check in `model-router/test/goldens-update-script.test.mjs`, and
+* the table above, verified by `model-router/test/golden-docs-sync.test.mjs`
+  (issue #960): a golden file that exists under `model-router/test/__golden__`
+  but is not listed here (or a listed file that does not exist) fails the suite.
 
-Tres piezas deben estar alineadas, y la suite falla si divergen:
+Cuatro piezas deben estar alineadas, y la suite falla si divergen:
 
 * el registro de escrituras `GOLDENS` en `scripts/update-goldens.mjs`,
-* las aserciones en `model-router/test/renderer-golden.test.mjs`, y
-* la comprobación cruzada en `model-router/test/goldens-update-script.test.mjs`.
+* las aserciones en `model-router/test/renderer-golden.test.mjs`,
+* la comprobación cruzada en `model-router/test/goldens-update-script.test.mjs`, y
+* la tabla de arriba, verificada por `model-router/test/golden-docs-sync.test.mjs`
+  (issue #960): un fichero dorado que exista en `model-router/test/__golden__` pero
+  no aparezca listado aquí (o un fichero listado que no exista) rompe la suite.
 
 ---
 
