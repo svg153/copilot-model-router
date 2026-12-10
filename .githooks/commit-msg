@@ -1,0 +1,5 @@
+#!/bin/sh
+# Issue #936: reject commit messages containing secrets or foreign review
+# trailers (review@local / r<N>-review). Guard logic lives in
+# scripts/check-commit-msg.mjs so it stays unit-testable.
+node scripts/check-commit-msg.mjs "$1"
