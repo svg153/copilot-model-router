@@ -300,3 +300,48 @@ es **duradero**, mientras los contadores de métricas siguen siendo volátiles.
 - **Métricas (volátiles)**: los contadores `applyOk`/`applyFail`/`importOk`/
   `undoOk` y el mapa LRU por router (`ROUTER_METRICS_MAX_ROUTERS`, 200) siguen
   siendo solo de memoria y se reinician al reiniciar — por diseño, no un hueco.
+
+---
+
+## 5. `/diagnostics` observability endpoint (issue #918) / Endpoint de observabilidad `/diagnostics` (issue #918)
+
+EN: `GET /diagnostics` (token-guarded like `/failover/export`, `no-store`,
+30/min budget in `DEFAULT_ROUTE_RATE_LIMITS`) answers one aggregate-only JSON
+snapshot — no bucket keys, no tokens, no request text:
+
+- `rateLimits` — 429 tallies per gated pathname plus one total per transport
+  gate (`route` = the #801 GET gate, `post` = the #751 POST gate). Counting
+  happens in `server/routes/guards.mjs` exactly where a denial is answered, so
+  the tally can never drift from the gate that produced it. The bucket key
+  (hashed token or client address) never enters the counter module.
+- `normalizationCache` — hits/misses/evictions of the #894
+  `normalizeRoutingModels` TTL cache plus `hitRatio` = hits/(hits+misses),
+  `null` until the first lookup so an idle server never reports a misleading 0.
+- `failoverTrailStore` — the live size of the bounded failover-trail store
+  (`failoverTrailSize()`) next to its `FAILOVER_TRAIL_HISTORY_MAX` cap.
+
+The counting logic lives in a pure module (`server/diagnostics.mjs`:
+`createDiagnostics()` + `buildDiagnosticsSnapshot`); the route factory is
+`server/routes/diagnostics.mjs`. Tests: `test/diagnostics.test.mjs`.
+
+ES: `GET /diagnostics` (con token, igual que `/failover/export`, `no-store`,
+presupuesto 30/min en `DEFAULT_ROUTE_RATE_LIMITS`) responde un único snapshot
+JSON de solo agregados — sin claves de bucket, sin tokens, sin texto de
+peticiones:
+
+- `rateLimits` — contadores de 429 por ruta con gate y un total por guarda de
+  transporte (`route` = la gate GET de la #801, `post` = la gate POST de la
+  #751). El conteo ocurre en `server/routes/guards.mjs` exactamente donde se
+  responde la denegación, así que el contador nunca se desvía de la gate que lo
+  produjo. La clave del bucket (token hasheado o dirección del cliente) nunca
+  entra al módulo de contadores.
+- `normalizationCache` — hits/misses/evictions de la caché TTL
+  `normalizeRoutingModels` de la #894 más `hitRatio` = hits/(hits+misses),
+  `null` hasta la primera consulta para que un servidor idle nunca reporte un
+  0 engañoso.
+- `failoverTrailStore` — el tamaño vivo del store acotado de failover trail
+  (`failoverTrailSize()`) junto a su cap `FAILOVER_TRAIL_HISTORY_MAX`.
+
+La lógica de conteo vive en un módulo puro (`server/diagnostics.mjs`:
+`createDiagnostics()` + `buildDiagnosticsSnapshot`); la factory de la ruta es
+`server/routes/diagnostics.mjs`. Tests: `test/diagnostics.test.mjs`.

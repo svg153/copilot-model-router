@@ -20,6 +20,9 @@ import { createCatalogRoutes } from "./routes/catalog.mjs";
 import { createRoutersRoutes } from "./routes/routers.mjs";
 import { createRoutersReadRoutes } from "./routes/routers-read.mjs";
 import { createMetaRoutes } from "./routes/meta.mjs";
+// Issue #918: observability counters (429 tally) + GET /diagnostics route.
+import { createDiagnostics } from "./diagnostics.mjs";
+import { createDiagnosticsRoutes } from "./routes/diagnostics.mjs";
 
 /**
  * @param {object} ctx
@@ -61,6 +64,9 @@ import { createMetaRoutes } from "./routes/meta.mjs";
  *   Clock-injection point for the #278 idle gate (issue #586).
  * @param {(diagnostics: object) => object} [ctx.withDegraded]
  *   Diagnostic enrichment hook (issue #450).
+ * @param {{ recordRateLimited: (pathname: string, gate: "route" | "post") => void, counters: () => object, reset: () => void }} [ctx.diagnostics]
+ *   Issue #918: 429 tally backing GET /diagnostics (createDiagnostics());
+ *   tests can inject their own, production keeps a private instance.
  */
 export function createRequestHandler(ctx) {
     const {
@@ -99,12 +105,16 @@ export function createRequestHandler(ctx) {
         // recording contract. The default keeps a private instance so an
         // unwired ctx still works.
         routingHistory: routingHistoryArg,
+        // Issue #918: observability tally; a private instance keeps an
+        // unwired ctx working (same pattern as routingHistory above).
+        diagnostics: diagnosticsArg,
     } = ctx;
     const routingHistory = routingHistoryArg ?? createRoutingHistory();
+    const diagnostics = diagnosticsArg ?? createDiagnostics();
     const postRateLimiter = rateLimiter ?? createRateLimiter({ limitPerMinute: rateLimitPerMin });
     const routeRateGate = routeRateLimiter ?? createRouteRateLimiter();
 
-    const guards = createGuards({ entry, requestTimeoutMs, scheduleTimeout: scheduleTimeoutFn, postRateLimiter, routeRateGate });
+    const guards = createGuards({ entry, requestTimeoutMs, scheduleTimeout: scheduleTimeoutFn, postRateLimiter, routeRateGate, diagnostics });
     const eventsHandler = createEventsHandler({ entry, sseMaxConnections, sseHeartbeatMs, sseRetryMs });
 
     // Dispatch order preserved from the pre-#842 monolith. The domain path
@@ -117,6 +127,10 @@ export function createRequestHandler(ctx) {
         createCatalogRoutes({ fetchCatalog, fetchBenchmarks, withDegraded }),
         createRoutersRoutes({ fetchCatalog, notifyAfterPersist, broadcastRoutersDepth, routingHistory, reportUnexpected }),
         createRoutersReadRoutes({ entry, fetchCatalog, routingHistory, reportUnexpected }),
+        // Issue #918: token-guarded GET /diagnostics (429 counters, cache
+        // hit ratio, failover-trail store size). Disjoint path, so its slot in
+        // the table never affects other routes.
+        createDiagnosticsRoutes({ entry, diagnostics, reportUnexpected }),
         createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDegraded, reportUnexpected, vendorDir, renderHtml: renderHtmlFn, computeInlineHashes: computeInlineHashesFn }),
     ];
 

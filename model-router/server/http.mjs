@@ -174,6 +174,9 @@ export const DEFAULT_ROUTE_RATE_LIMITS = Object.freeze({
     "/failover/export": 30,
     // Issue #916: routing.json import — same budget as the export surface.
     "/routing/import": 30,
+    // Issue #918: token-guarded observability snapshot — same budget as the
+    // export surface so polling it can never exhaust another route's bucket.
+    "/diagnostics": 30,
 });
 
 /**
