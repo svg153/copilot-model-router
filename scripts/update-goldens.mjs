@@ -58,6 +58,8 @@ export const GOLDENS = [
     // /panels/history.js when the Routers tab activates).
     { file: "client-health.js", module: "model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
     { file: "client-history.js", module: "model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
+    // Issue #943: the «Comparar modelos» chunk (/panels/compare.js).
+    { file: "client-compare.js", module: "model-router/renderer/client-compare.mjs", export: "CLIENT_COMPARE" },
 ];
 
 const MODES = ["update", "check", "dry-run"];

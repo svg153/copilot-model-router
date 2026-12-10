@@ -39,6 +39,8 @@ const CHUNK_MODULES = [
     { name: "health", spec: "./model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
     { name: "history", spec: "./model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
     { name: "guide", spec: "./model-router/renderer/client-guide.mjs", export: "CLIENT_GUIDE" },
+    // Issue #943: the «Comparar modelos» table moved to /panels/compare.js.
+    { name: "compare", spec: "./model-router/renderer/client-compare.mjs", export: "CLIENT_COMPARE" },
 ];
 
 async function measure() {

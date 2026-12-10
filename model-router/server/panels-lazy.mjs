@@ -10,15 +10,18 @@
 // is paid at most once per process, and a rejected import resets so the next
 // request retries (#323 pattern).
 
-const chunkModules = { health: null, history: null, guide: null };
+const chunkModules = { health: null, history: null, guide: null, compare: null };
 
 const CHUNK_PATHS = {
     health: "../renderer/client-health.mjs",
     history: "../renderer/client-history.mjs",
     guide: "../renderer/client-guide.mjs",
+    // Issue #943: the «Comparar» cost/latency table, served at
+    // /panels/compare.js when the Bench tab first activates.
+    compare: "../renderer/client-compare.mjs",
 };
 
-const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE" };
+const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE", compare: "CLIENT_COMPARE" };
 
 /** Names of the on-demand panel chunks (the /panels/<name>.js allowlist). */
 export function panelChunkNames() {

@@ -44,6 +44,8 @@ const RENDERER_MODULE_GOLDENS = [
     // /panels/history.js), byte-pinned like the eager modules.
     { spec: "../renderer/client-health.mjs", export: "CLIENT_HEALTH", golden: "client-health.js" },
     { spec: "../renderer/client-history.mjs", export: "CLIENT_HISTORY", golden: "client-history.js" },
+    // Issue #943: the «Comparar modelos» chunk (/panels/compare.js), pinned too.
+    { spec: "../renderer/client-compare.mjs", export: "CLIENT_COMPARE", golden: "client-compare.js" },
 ];
 
 for (const { spec, export: exportName, golden: goldenName } of RENDERER_MODULE_GOLDENS) {

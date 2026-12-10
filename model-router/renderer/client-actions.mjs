@@ -474,6 +474,10 @@ function renderAll() {
   // Issue #942: the guide/sources/playground bucket lives in the on-demand
   // guide chunk (/panels/guide.js); primeGuideChunk() noops until it lands.
   primeGuideChunk();
+  // Issue #943: the comparator lives in the on-demand compare chunk
+  // (/panels/compare.js); refreshModelCompare() is a no-op until it has
+  // loaded, so renderAll() never fires /compare/models early.
+  if (typeof refreshModelCompare === "function") refreshModelCompare();
 }
 
 // Issue #942: fills the guide/sources/playground panel once the guide chunk
@@ -508,6 +512,12 @@ function activateTab(name) {
   if (name === "guide") {
     if (panelChunks.guide.status === "idle") ensurePanelChunk("guide", primeGuideChunk);
     else ensurePanelChunk("guide");
+  }
+  // Issue #943: Bench tab owns the compare chunk — the comparator loads its
+  // data on first activation only (same pattern as the health chunk).
+  if (name === "bench") {
+    if (panelChunks.compare.status === "idle") ensurePanelChunk("compare", loadModelCompare);
+    else ensurePanelChunk("compare");
   }
 }
 

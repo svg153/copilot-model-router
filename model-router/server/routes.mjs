@@ -23,6 +23,8 @@ import { createMetaRoutes } from "./routes/meta.mjs";
 // Issue #918: observability counters (429 tally) + GET /diagnostics route.
 import { createDiagnostics } from "./diagnostics.mjs";
 import { createDiagnosticsRoutes } from "./routes/diagnostics.mjs";
+// Issue #943: token-guarded GET /compare/models (catalog + #919 latency probe).
+import { createCompareRoutes } from "./routes/compare.mjs";
 
 /**
  * @param {object} ctx
@@ -131,6 +133,10 @@ export function createRequestHandler(ctx) {
         // hit ratio, failover-trail store size). Disjoint path, so its slot in
         // the table never affects other routes.
         createDiagnosticsRoutes({ entry, diagnostics, reportUnexpected }),
+        // Issue #943: token-guarded GET /compare/models (cost/latency
+        // comparator over the catalog + the #919 latency-probe snapshot).
+        // Disjoint path, so its slot never affects other routes.
+        createCompareRoutes({ entry, fetchCatalog, reportUnexpected }),
         createMetaRoutes({ entry, fetchCatalog, fetchBenchmarks, withDegraded, reportUnexpected, vendorDir, renderHtml: renderHtmlFn, computeInlineHashes: computeInlineHashesFn }),
     ];
 
