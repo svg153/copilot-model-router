@@ -68,135 +68,146 @@ $source = Join-Path $PSScriptRoot "model-router"
 $manifest = Join-Path $PSScriptRoot "package.json"
 $downloadTempDir = $null
 
-if ($FromRelease) {
-    # Issue #945: descarga el zip de la release + SHA256SUMS.txt y verifica la
-    # integridad antes de tocar nada (falla cerrado sin -SkipChecksum).
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# Issue #958: the whole install flow runs inside try/finally so the %TEMP%
+# download directory created by -FromRelease is removed on every exit path
+# (success, checksum failure, network error or user cancel), not only on
+# success.
+try {
 
-    if (-not $Version) {
-        Write-Host "Consultando la última release de $Repo ..."
-        $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "model-router-installer" }
-        $Version = $latest.tag_name
-    }
-    if (-not $Version -or $Version -notmatch '^v') {
-        throw "No se pudo determinar la versión de la release (indica -Version vX.Y.Z)."
-    }
+    if ($FromRelease) {
+        # Issue #945: descarga el zip de la release + SHA256SUMS.txt y verifica la
+        # integridad antes de tocar nada (falla cerrado sin -SkipChecksum).
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $zipName = "model-router-$Version.zip"
-    $sumsName = "SHA256SUMS.txt"
-    $downloadTempDir = Join-Path ([IO.Path]::GetTempPath()) ("model-router-install-" + [Guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Path $downloadTempDir -Force | Out-Null
-
-    $zipPath = Join-Path $downloadTempDir $zipName
-    $sumsPath = Join-Path $downloadTempDir $sumsName
-    Write-Host "Descargando $zipName ($Version) ..."
-    Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Version/$zipName" -OutFile $zipPath -UseBasicParsing
-    try {
-        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Version/$sumsName" -OutFile $sumsPath -UseBasicParsing -ErrorAction Stop
-    }
-    catch {
-        $sumsPath = $null
-        Write-Warning "La release $Version no incluye $sumsName; no se puede verificar la integridad."
-    }
-
-    if (-not $SkipChecksum) {
-        if (-not $sumsPath) {
-            throw "Faltan los checksums de la release $Version y no se permite omitir la verificación (usa -SkipChecksum para continuar)."
+        if (-not $Version) {
+            Write-Host "Consultando la última release de $Repo ..."
+            $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "model-router-installer" }
+            $Version = $latest.tag_name
         }
-        $expected = Get-ReleaseChecksum -SumsPath $sumsPath -AssetName $zipName
-        if (-not $expected) {
-            throw "SHA256SUMS.txt no contiene una entrada para $zipName (usa -SkipChecksum para continuar)."
+        if (-not $Version -or $Version -notmatch '^v') {
+            throw "No se pudo determinar la versión de la release (indica -Version vX.Y.Z)."
         }
-        $actual = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-        if ($actual -ne $expected) {
-            throw "Checksum SHA256 no coincide para $zipName. Esperado: $expected. Obtenido: $actual. No se instala nada."
+
+        $zipName = "model-router-$Version.zip"
+        $sumsName = "SHA256SUMS.txt"
+        $downloadTempDir = Join-Path ([IO.Path]::GetTempPath()) ("model-router-install-" + [Guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $downloadTempDir -Force | Out-Null
+
+        $zipPath = Join-Path $downloadTempDir $zipName
+        $sumsPath = Join-Path $downloadTempDir $sumsName
+        Write-Host "Descargando $zipName ($Version) ..."
+        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Version/$zipName" -OutFile $zipPath -UseBasicParsing
+        try {
+            Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Version/$sumsName" -OutFile $sumsPath -UseBasicParsing -ErrorAction Stop
         }
-        Write-Host "Checksum SHA256 verificado para $zipName."
+        catch {
+            $sumsPath = $null
+            Write-Warning "La release $Version no incluye $sumsName; no se puede verificar la integridad."
+        }
+
+        if (-not $SkipChecksum) {
+            if (-not $sumsPath) {
+                throw "Faltan los checksums de la release $Version y no se permite omitir la verificación (usa -SkipChecksum para continuar)."
+            }
+            $expected = Get-ReleaseChecksum -SumsPath $sumsPath -AssetName $zipName
+            if (-not $expected) {
+                throw "SHA256SUMS.txt no contiene una entrada para $zipName (usa -SkipChecksum para continuar)."
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+                throw "Checksum SHA256 no coincide para $zipName. Esperado: $expected. Obtenido: $actual. No se instala nada."
+            }
+            Write-Host "Checksum SHA256 verificado para $zipName."
+        }
+        else {
+            Write-Warning "-SkipChecksum activo: se omite la verificación de integridad."
+        }
+
+        $extractDir = Join-Path $downloadTempDir "extract"
+        Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+        $source = Join-Path $extractDir "model-router"
+        $manifest = Join-Path $extractDir "package.json"
     }
-    else {
-        Write-Warning "-SkipChecksum activo: se omite la verificación de integridad."
+
+    if (-not (Test-Path $source)) {
+        throw "No se encuentra la carpeta de la extensión: $source"
     }
 
-    $extractDir = Join-Path $downloadTempDir "extract"
-    Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
-    $source = Join-Path $extractDir "model-router"
-    $manifest = Join-Path $extractDir "package.json"
-}
+    $extensionsDir = Join-Path $CopilotHome "extensions"
+    $target = Join-Path $extensionsDir "model-router"
 
-if (-not (Test-Path $source)) {
-    throw "No se encuentra la carpeta de la extensión: $source"
-}
+    # artifacts/ lives inside the installed extension. The join is done in two
+    # segments on purpose: a literal "artifacts\routing.json" child path would be a
+    # single file name on Linux pwsh (backslash is not a separator there), which
+    # would silently disable the backup/restore below on that platform.
+    $artifactsDir = Join-Path $target "artifacts"
 
-$extensionsDir = Join-Path $CopilotHome "extensions"
-$target = Join-Path $extensionsDir "model-router"
+    # Release zips ship package.json at their root, so the installed version is
+    # reported from the same manifest the release workflow bumps. (En modo
+    # -FromRelease $manifest ya apunta al package.json extraído del zip.)
+    $version = "unknown"
+    if (Test-Path $manifest) {
+        $version = (Get-Content $manifest -Raw | ConvertFrom-Json).version
+    }
 
-# artifacts/ lives inside the installed extension. The join is done in two
-# segments on purpose: a literal "artifacts\routing.json" child path would be a
-# single file name on Linux pwsh (backslash is not a separator there), which
-# would silently disable the backup/restore below on that platform.
-$artifactsDir = Join-Path $target "artifacts"
+    Write-Host "Origen : $source (model-router v$version)"
+    Write-Host "Destino: $target"
+    if (-not $FromRelease) {
+        Write-Host "Nota   : instalación desde el checkout local; no aplica verificación SHA256 (issue #945)."
+    }
 
-# Release zips ship package.json at their root, so the installed version is
-# reported from the same manifest the release workflow bumps. (En modo
-# -FromRelease $manifest ya apunta al package.json extraído del zip.)
-$version = "unknown"
-if (Test-Path $manifest) {
-    $version = (Get-Content $manifest -Raw | ConvertFrom-Json).version
-}
+    if (Test-Path $target) {
+        if (-not $Force) {
+            $answer = Read-Host "Ya existe una instalación. ¿Sobrescribir? (s/N)"
+            if ($answer -notmatch '^[sSyY]') {
+                Write-Host "Cancelado."
+                exit 0
+            }
+        }
 
-Write-Host "Origen : $source (model-router v$version)"
-Write-Host "Destino: $target"
-if (-not $FromRelease) {
-    Write-Host "Nota   : instalación desde el checkout local; no aplica verificación SHA256 (issue #945)."
-}
+        $savedRouting = $null
+        $existingRouting = Join-Path $artifactsDir "routing.json"
+        if (Test-Path $existingRouting) {
+            $savedRouting = Get-Content $existingRouting -Raw
+            Write-Host "Se conservará tu routing.json actual."
+        }
 
-if (Test-Path $target) {
-    if (-not $Force) {
-        $answer = Read-Host "Ya existe una instalación. ¿Sobrescribir? (s/N)"
-        if ($answer -notmatch '^[sSyY]') {
-            Write-Host "Cancelado."
-            exit 0
+        Remove-Item -Recurse -Force $target
+    }
+
+    New-Item -ItemType Directory -Path $target -Force | Out-Null
+    Copy-Item (Join-Path $source "*.mjs") $target
+
+    # data/, vendor/ y renderer/ son necesarios en runtime (benchmarks, pestaña 3D
+    # y el HTML que server.mjs importa desde ./renderer/index.mjs); test/ permite
+    # ejecutar la suite sobre la instalación.
+    foreach ($dir in @("data", "vendor", "test", "renderer")) {
+        $srcDir = Join-Path $source $dir
+        if (Test-Path $srcDir) {
+            Copy-Item $srcDir $target -Recurse -Force
+        }
+        else {
+            Write-Warning "No existe $srcDir en el origen; se omite."
         }
     }
 
-    $savedRouting = $null
-    $existingRouting = Join-Path $artifactsDir "routing.json"
-    if (Test-Path $existingRouting) {
-        $savedRouting = Get-Content $existingRouting -Raw
-        Write-Host "Se conservará tu routing.json actual."
+    # artifacts/ contiene solo configuración del usuario (routing.json), no forma
+    # parte del repo: se crea vacía y nunca se copia nada del origen.
+    New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
+
+    if ($savedRouting) {
+        Set-Content -Path (Join-Path $artifactsDir "routing.json") -Value $savedRouting -NoNewline
     }
 
-    Remove-Item -Recurse -Force $target
+    Write-Host ""
+    Write-Host "Instalada en $target (model-router v$version)" -ForegroundColor Green
+    Write-Host "Recarga las extensiones desde la app (o reiníciala) para que se active."
+
 }
-
-New-Item -ItemType Directory -Path $target -Force | Out-Null
-Copy-Item (Join-Path $source "*.mjs") $target
-
-# data/, vendor/ y renderer/ son necesarios en runtime (benchmarks, pestaña 3D
-# y el HTML que server.mjs importa desde ./renderer/index.mjs); test/ permite
-# ejecutar la suite sobre la instalación.
-foreach ($dir in @("data", "vendor", "test", "renderer")) {
-    $srcDir = Join-Path $source $dir
-    if (Test-Path $srcDir) {
-        Copy-Item $srcDir $target -Recurse -Force
+finally {
+    # Only the directory this script created is removed — never %TEMP% itself
+    # nor anything outside $downloadTempDir.
+    if ($downloadTempDir -and (Test-Path -LiteralPath $downloadTempDir)) {
+        Remove-Item -Recurse -Force -LiteralPath $downloadTempDir -ErrorAction SilentlyContinue
     }
-    else {
-        Write-Warning "No existe $srcDir en el origen; se omite."
-    }
-}
-
-# artifacts/ contiene solo configuración del usuario (routing.json), no forma
-# parte del repo: se crea vacía y nunca se copia nada del origen.
-New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
-
-if ($savedRouting) {
-    Set-Content -Path (Join-Path $artifactsDir "routing.json") -Value $savedRouting -NoNewline
-}
-
-Write-Host ""
-Write-Host "Instalada en $target (model-router v$version)" -ForegroundColor Green
-Write-Host "Recarga las extensiones desde la app (o reiníciala) para que se active."
-
-if ($downloadTempDir -and (Test-Path $downloadTempDir)) {
-    Remove-Item -Recurse -Force $downloadTempDir
 }
