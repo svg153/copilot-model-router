@@ -5,10 +5,10 @@
 // time the Routers tab activates, so the health bucket no longer fattens
 // first paint. Same pattern as the other client sections: plain function
 // declarations in the shared script scope, strings only, missing data as
-// «n/a», rows via defs()/textContent — never innerHTML.
+// «n/a», rows via el()/textContent — never innerHTML.
 //
 // Depends on eager globals that must exist before the chunk lands: state,
-// failoverTrail, failoverTrailParts, defs, L, routerHealthDrift,
+// failoverTrail, failoverTrailParts, L, routerHealthDrift,
 // routerHealthMetrics, ROUTER_TOKEN, fetch.
 export const CLIENT_HEALTH = String.raw`/**
  * Panel «Salud» de routers (issue #890): drift de los routers guardados
@@ -16,7 +16,7 @@ export const CLIENT_HEALTH = String.raw`/**
  * (BOOT.failoverTrail, reutiliza el contrato de #877) y métricas
  * (GET /routers/metrics). El contrato puro vive en
  * renderer/router-health.mjs y se refleja aquí inline con el mismo patrón:
- * solo cadenas, datos ausentes como «n/a» y filas vía defs()/textContent —
+ * solo cadenas, datos ausentes como «n/a» y filas vía el()/textContent —
  * nunca innerHTML.
  */
 function routerHealthPins() {
@@ -82,17 +82,39 @@ function routerHealthTrailText(raw) {
 
 function renderRouterHealth() {
   // Issue #938 (a11y wave 2): el refresco del panel se anuncia en una región
-  // polite (no interrumpe al lector de pantalla); el <dl> conserva la
-  // semántica dt/dd que construye defs().
+  // polite (no interrumpe al lector de pantalla).
+  // Issue #964 (a11y wave 3): el panel pasa de un <dl> dt/dd a una tabla
+  // semántica — <caption> bilingüe como nombre accesible, un th scope="row"
+  // por fila (encabezado asociado a su celda) y aria-describedby apuntando al
+  // párrafo de contexto (#routerHealthDesc). Las filas son datos estáticos,
+  // sin acciones ni foco propio, así que no llevan tabindex/roving focus:
+  // la navegación por teclado no aporta aquí (spec del issue, punto 3).
+  // Todo el DOM se construye con el()/textContent — nunca innerHTML.
   var host = document.getElementById("routerHealth");
   if (host) host.setAttribute("aria-live", "polite");
+  if (!host) return;
   var pins = routerHealthPins();
-  defs("routerHealth", [
+  var entries = [
     [L("Drift de routers", "Router drift"), routerHealthDriftText(routerHealthDrift)],
     [L("Pins activos", "Active pins"), pins.length ? pins.join(", ") : L("(sin pins)", "(no pins)")],
     [L("Último failover", "Last failover"), routerHealthTrailText(failoverTrail)],
     [L("Métricas", "Metrics"), routerHealthMetricsText(routerHealthMetrics)]
+  ];
+  var rows = entries.map(function (pair) {
+    return el("tr", null, [
+      el("th", { textContent: pair[0], attrs: { scope: "row" } }),
+      el("td", { textContent: pair[1] })
+    ]);
+  });
+  var table = el("table", {
+    className: "health-table",
+    attrs: { "aria-describedby": "routerHealthDesc" }
+  }, [
+    el("caption", { textContent: L("Salud de routers", "Router health") }),
+    el("tbody", null, rows)
   ]);
+  host.replaceChildren();
+  host.append(table);
 }
 
 /**

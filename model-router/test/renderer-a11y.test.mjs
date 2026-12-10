@@ -12,6 +12,7 @@ import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
 import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
 import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
 import { CLIENT_ROUTERS } from "../renderer/client-routers.mjs";
+import { barTopHtml, routersHtml } from "../renderer/body-strings.mjs";
 import { STYLES } from "../renderer/styles.mjs";
 
 const L = (es) => es;
@@ -239,9 +240,8 @@ test("historial: el modal de restaurar nombra ambos botones y enfoca «Restaurar
     assert.ok(cancel.focuses === undefined, "el foco no queda en Cancelar");
 });
 
-test("salud: el panel es una live region polite y defs conserva pares dt/dd (#938)", () => {
+test("salud: el panel es una tabla semántica con caption, th scope=row y aria-describedby (#964)", () => {
     const document = makeDocument(["routerHealth"]);
-    let defPairs = null;
     const sandbox = {
         console,
         document,
@@ -249,7 +249,6 @@ test("salud: el panel es una live region polite y defs conserva pares dt/dd (#93
         state: { roles: { orchestrate: { model: "gpt-6.2-sol" } }, subagents: {} },
         failoverTrail: null,
         failoverTrailParts: () => ({ servedBy: "server", fallbackUsed: false, attempts: [] }),
-        defs: (_id, pairs) => { defPairs = pairs; },
         routerHealthDrift: { checked: true, stale: [] },
         routerHealthMetrics: null,
     };
@@ -257,14 +256,62 @@ test("salud: el panel es una live region polite y defs conserva pares dt/dd (#93
     runInContext(CORE_DOM + "\n" + CLIENT_HEALTH, sandbox);
     sandbox.renderRouterHealth();
 
-    assert.equal(document.nodes.get("routerHealth").attrs["aria-live"], "polite",
+    const host = document.nodes.get("routerHealth");
+    assert.equal(host.attrs["aria-live"], "polite",
         "el refresco del panel se anuncia sin interrumpir");
-    assert.ok(Array.isArray(defPairs) && defPairs.length === 4, "defs recibe los cuatro pares");
-    for (const [label, value] of defPairs) {
-        assert.ok(typeof label === "string" && label.length > 0, "cada dt tiene etiqueta");
-        assert.ok(typeof value === "string" && value.length > 0, "cada dd tiene texto (ausente = «n/a»)");
+    const [table] = collect(host, "table");
+    assert.ok(table, "el panel renderiza una <table> nativa (semántica de tabla, sin role redundante)");
+    assert.equal(table.className, "health-table");
+    assert.equal(table.attrs["aria-describedby"], "routerHealthDesc",
+        "la tabla referencia el párrafo de contexto #routerHealthDesc");
+    const [caption] = collect(table, "caption");
+    assert.ok(caption && caption.textContent.trim().length > 0,
+        "la tabla tiene <caption> como nombre accesible");
+    const rows = collect(table, "tr");
+    assert.equal(rows.length, 4, "una fila por métrica de salud");
+    let pinsListed = false;
+    for (const row of rows) {
+        const [th] = collect(row, "th");
+        const [td] = collect(row, "td");
+        assert.ok(th && th.textContent.trim().length > 0, "cada fila tiene th con etiqueta");
+        assert.equal(th.attrs.scope, "row", "cada th declara scope=row (encabezado de fila asociado)");
+        assert.ok(td && td.textContent.trim().length > 0, "cada td tiene texto (ausente = «n/a»)");
+        if (td.textContent.includes("gpt-6.2-sol")) pinsListed = true;
     }
-    assert.ok(defPairs[1][1].includes("gpt-6.2-sol"), "los pins activos se listan");
+    assert.ok(pinsListed, "los pins activos se listan en su fila");
+});
+
+test("salud: los controles del panel tienen nombre accesible y la tabla enlaza su descripción (#964)", () => {
+    // El panel Salud no tiene controles propios: su único control asociado es
+    // el botón global «Actualizar datos» de la barra superior, cuyo nombre
+    // accesible sale del texto visible bilingüe. Aquí se fijan las dos piezas
+    // estáticas que el runtime consume: el botón nombrado y #routerHealthDesc.
+    const routers = routersHtml();
+    assert.match(routers, /id="routerHealthDesc"/,
+        "el párrafo de contexto existe con el id que referencia aria-describedby");
+    const bar = barTopHtml();
+    const refresh = /<button id="refresh"><span class="ie">Actualizar datos<\/span><span class="ien">Refresh data<\/span><\/button>/.exec(bar);
+    assert.ok(refresh, "el botón «Actualizar datos» lleva texto visible como nombre accesible");
+    // La tabla runtime referencia el id que de verdad existe en el HTML estático.
+    const document = makeDocument(["routerHealth"]);
+    const sandbox = {
+        console,
+        document,
+        L,
+        state: { roles: {}, subagents: {} },
+        failoverTrail: null,
+        failoverTrailParts: () => ({ servedBy: null, fallbackUsed: null, attempts: null }),
+        routerHealthDrift: null,
+        routerHealthMetrics: null,
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_HEALTH, sandbox);
+    sandbox.renderRouterHealth();
+    const [table] = collect(document.nodes.get("routerHealth"), "table");
+    assert.ok(routers.includes(`id="${table.attrs["aria-describedby"]}"`),
+        "aria-describedby apunta a un id presente en el body estático");
+    // Barrido genérico de la política #946 sobre el host renderizado.
+    assertSweep(document.nodes.get("routerHealth"), "salud");
 });
 
 function mountRoutersTab(routers) {
