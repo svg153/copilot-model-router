@@ -60,6 +60,8 @@ export const GOLDENS = [
     { file: "client-history.js", module: "model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
     // Issue #943: the «Comparar modelos» chunk (/panels/compare.js).
     { file: "client-compare.js", module: "model-router/renderer/client-compare.mjs", export: "CLIENT_COMPARE" },
+    // Issue #963 (round 2): the Bench panel renderers chunk (/panels/bench-panel.js).
+    { file: "client-bench-panel.js", module: "model-router/renderer/client-bench-panel.mjs", export: "CLIENT_BENCH_PANEL" },
 ];
 
 const MODES = ["update", "check", "dry-run"];

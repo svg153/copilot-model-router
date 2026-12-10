@@ -206,12 +206,20 @@ function renderFiltered() {
   renderFilterBar();
   renderFilterBanner();
   renderRecommendations();
-  renderScatter();
-  renderBenchTable();
-  renderSceneLegend();
-  sceneSignature = null;
-  var panel = document.querySelector('[data-panel="scene"]');
-  if (three || (panel && panel.dataset.active === "true")) ensureScene();
+  // Issue #963 (round 2): the scatter/table/legend renderers live in the
+  // on-demand bench-panel and scene chunks — typeof-guarded because the
+  // chunk may not have loaded yet (hidden panels render nothing until then;
+  // the chunk primers re-render right after the chunk lands).
+  if (typeof renderScatter === "function") renderScatter();
+  if (typeof renderBenchTable === "function") renderBenchTable();
+  primeSceneChunk();
+  // Issue #963: scene state lives in the on-demand scene chunk; only reset
+  // it once the chunk has landed.
+  if (panelChunks.scene.status === "loaded") {
+    sceneSignature = null;
+    var panel = document.querySelector('[data-panel="scene"]');
+    if (three || (panel && panel.dataset.active === "true")) ensureScene();
+  }
 }
 
 function setStatus(text, tone) {

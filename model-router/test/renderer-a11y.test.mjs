@@ -7,7 +7,9 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { CORE_DOM } from "../renderer/core-dom.mjs";
 import { CLIENT_CATALOG } from "../renderer/client-catalog.mjs";
-import { CLIENT_BENCH } from "../renderer/client-bench.mjs";
+// Issue #963 (round 2): renderScatter moved out of client-bench.mjs into the
+// on-demand bench-panel chunk (/panels/bench-panel.js).
+import { CLIENT_BENCH_PANEL } from "../renderer/client-bench-panel.mjs";
 import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
 import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
 import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
@@ -149,9 +151,9 @@ test("provider labels editor: inputs and icon buttons carry accessible names (#9
 });
 
 test("scatter: the svg chart has role=img plus an aria-label (#917)", () => {
-    const start = CLIENT_BENCH.indexOf("function renderScatter()");
-    const end = CLIENT_BENCH.indexOf("function scoredRows()");
-    assert.ok(start >= 0 && end > start, "el bloque renderScatter se localiza en CLIENT_BENCH");
+    const start = CLIENT_BENCH_PANEL.indexOf("function renderScatter()");
+    const end = CLIENT_BENCH_PANEL.indexOf("function benchValue(row, key)");
+    assert.ok(start >= 0 && end > start, "el bloque renderScatter se localiza en CLIENT_BENCH_PANEL");
 
     const document = makeDocument(["scatter", "scatterLegend"]);
     const sandbox = {
@@ -171,7 +173,7 @@ test("scatter: the svg chart has role=img plus an aria-label (#917)", () => {
         ],
     };
     createContext(sandbox);
-    runInContext(CORE_DOM + "\n" + CLIENT_BENCH.slice(start, end), sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_BENCH_PANEL.slice(start, end), sandbox);
     sandbox.renderScatter();
 
     const svgs = collect(document.nodes.get("scatter"), "svg");

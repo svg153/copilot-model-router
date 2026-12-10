@@ -7,6 +7,9 @@
 // (renderer/client-guide.mjs) also left the eager entry, served at
 // /panels/guide.js on Guide-tab activation, and the guard now pins an eager
 // byte budget read from scripts/renderer-bundle.baseline.json.
+// Issue #963 (round 2) extends it again: the 3D scene (renderer/client-scene.mjs)
+// and the Bench panel renderers (renderer/client-bench-panel.mjs) left the
+// eager entry too, served at /panels/scene.js and /panels/bench-panel.js.
 // If someone merges the buckets back into the eager entry, this test fails —
 // same ratchet idea as the issue #103 golden-pin guard.
 import assert from "node:assert/strict";
@@ -19,13 +22,15 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 const { CLIENT_CORE, CLIENT_CATALOG, CLIENT_BENCH } = await import("../renderer/catalog-view.mjs");
 const { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } = await import("../renderer/routing-view.mjs");
-const { CLIENT_SCENE } = await import("../renderer/scene-view.mjs");
+const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
+const { CLIENT_BENCH_PANEL } = await import("../renderer/client-bench-panel.mjs");
 const { CLIENT_HEALTH } = await import("../renderer/client-health.mjs");
 const { CLIENT_HISTORY } = await import("../renderer/client-history.mjs");
 const { CLIENT_GUIDE } = await import("../renderer/client-guide.mjs");
 
 // Same concatenation order as renderer/index.mjs — the inline <script> entry.
-const EAGER_CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_ACTIONS].join("\n") + "\n";
+// Issue #963: CLIENT_SCENE left this join (on-demand /panels/scene.js chunk).
+const EAGER_CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
 
 // Implementation markers of the moved buckets (definitions, not call sites —
 // the eager loader plumbing may still reference the function names).
@@ -49,6 +54,16 @@ const EAGER_FORBIDDEN = [
     "function renderPlaygroundRouters",
     "function runPlayground",
     "function activateGuideTab",
+    // Issue #963 (round 2): scene + bench panel definitions must not return.
+    "function disposeScene",
+    "async function ensureScene",
+    "function renderSceneLegend",
+    "function renderProfile",
+    "function scatterPoints",
+    "function renderScatter",
+    "function benchValue",
+    "function renderBenchTable",
+    "function renderBenchMeta",
 ];
 
 test("issue #920: heavy panel buckets stay out of the eager inline entry", () => {
@@ -62,6 +77,11 @@ test("issue #920: heavy panel buckets stay out of the eager inline entry", () =>
     // Issue #942: the guide chunk loader plumbing lives in the eager core too.
     assert.match(EAGER_CLIENT, /\/panels\/guide\.js/);
     assert.match(EAGER_CLIENT, /ensurePanelChunk\("guide"/);
+    // Issue #963: the scene + bench-panel loader plumbing lives in the core too.
+    assert.match(EAGER_CLIENT, /\/panels\/scene\.js/);
+    assert.match(EAGER_CLIENT, /\/panels\/bench-panel\.js/);
+    assert.match(EAGER_CLIENT, /ensurePanelChunk\("scene"/);
+    assert.match(EAGER_CLIENT, /ensurePanelChunk\("benchPanel"/);
 });
 
 test("issue #942: the guide/sources/playground bucket lives in the on-demand guide chunk", () => {
@@ -77,12 +97,13 @@ test("issue #942: the guide/sources/playground bucket lives in the on-demand gui
 });
 
 test("issue #942: eager entry stays within the recorded byte budget", () => {
-    // Budget ratchet (issue #942): same number the analyze-renderer-bundle.mjs
-    // --gate checks, asserted here so `npm test` alone catches regressions.
+    // Budget ratchet (issue #942, tightened by #963): same number the
+    // analyze-renderer-bundle.mjs --gate checks, asserted here so `npm test`
+    // alone catches regressions.
     const baseline = JSON.parse(readFileSync(join(HERE, "..", "..", "scripts", "renderer-bundle.baseline.json"), "utf8"));
     // Sum the module bytes the same way analyze-renderer-bundle.mjs does
     // (the join separators are plumbing, not payload).
-    const eagerBytes = [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_ACTIONS]
+    const eagerBytes = [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS]
         .reduce((sum, mod) => sum + Buffer.byteLength(mod, "utf8"), 0);
     assert.ok(
         eagerBytes <= baseline.eagerBytes,
@@ -93,6 +114,33 @@ test("issue #942: eager entry stays within the recorded byte budget", () => {
         Buffer.byteLength(CLIENT_GUIDE, "utf8") >= 10240,
         `guide chunk shrank below the 10 KB moved out of the eager entry (${Buffer.byteLength(CLIENT_GUIDE, "utf8")} bytes)`
     );
+    // Issue #963 (round 2): the scene and bench-panel chunks must carry the
+    // bytes they moved out of the eager entry (scene ≥20 KB, panel ≥10 KB).
+    assert.ok(
+        Buffer.byteLength(CLIENT_SCENE, "utf8") >= 20480,
+        `scene chunk shrank below the 20 KB moved out of the eager entry (${Buffer.byteLength(CLIENT_SCENE, "utf8")} bytes)`
+    );
+    assert.ok(
+        Buffer.byteLength(CLIENT_BENCH_PANEL, "utf8") >= 10240,
+        `bench-panel chunk shrank below the 10 KB moved out of the eager entry (${Buffer.byteLength(CLIENT_BENCH_PANEL, "utf8")} bytes)`
+    );
+});
+
+test("issue #963: scene and bench-panel buckets live in the on-demand chunks", () => {
+    assert.match(CLIENT_SCENE, /async function ensureScene/);
+    assert.match(CLIENT_SCENE, /function renderSceneLegend/);
+    assert.match(CLIENT_SCENE, /function disposeScene/);
+    assert.match(CLIENT_SCENE, /\/vendor\/three\.module\.min\.js/);
+    assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML/.test(CLIENT_SCENE), "scene chunk must not use innerHTML");
+    assert.match(CLIENT_BENCH_PANEL, /function renderProfile/);
+    assert.match(CLIENT_BENCH_PANEL, /function renderScatter/);
+    assert.match(CLIENT_BENCH_PANEL, /function renderBenchTable/);
+    assert.match(CLIENT_BENCH_PANEL, /function renderBenchMeta/);
+    assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML/.test(CLIENT_BENCH_PANEL), "bench-panel chunk must not use innerHTML");
+    // The eager entry keeps only the deferred-priming shims, never the bodies.
+    assert.match(EAGER_CLIENT, /function primeBenchPanelChunk/);
+    assert.match(EAGER_CLIENT, /function primeSceneChunk/);
+    assert.match(EAGER_CLIENT, /function primeSceneTab/);
 });
 
 test("issue #920: on-demand chunk sources carry the moved panel implementations", () => {
@@ -116,5 +164,8 @@ test("issue #920: the loopback server exposes the panel chunk routes", () => {
     assert.match(meta, /\/panels\/history\.js/);
     // Issue #942: the guide chunk route joins the same fixed allowlist.
     assert.match(meta, /\/panels\/guide\.js/);
+    // Issue #963 (round 2): scene + bench-panel join the same allowlist.
+    assert.match(meta, /\/panels\/scene\.js/);
+    assert.match(meta, /\/panels\/bench-panel\.js/);
     assert.match(meta, /panelChunkSource/);
 });

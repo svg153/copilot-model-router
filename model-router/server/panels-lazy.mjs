@@ -10,7 +10,7 @@
 // is paid at most once per process, and a rejected import resets so the next
 // request retries (#323 pattern).
 
-const chunkModules = { health: null, history: null, guide: null, compare: null };
+const chunkModules = { health: null, history: null, guide: null, compare: null, scene: null, benchPanel: null };
 
 const CHUNK_PATHS = {
     health: "../renderer/client-health.mjs",
@@ -19,9 +19,14 @@ const CHUNK_PATHS = {
     // Issue #943: the «Comparar» cost/latency table, served at
     // /panels/compare.js when the Bench tab first activates.
     compare: "../renderer/client-compare.mjs",
+    // Issue #963 (round 2): the 3D scene (three.js) and the Bench panel
+    // renderers (profile card, scatter plot, leaderboard), served at
+    // /panels/scene.js and /panels/bench-panel.js on tab activation.
+    scene: "../renderer/client-scene.mjs",
+    benchPanel: "../renderer/client-bench-panel.mjs",
 };
 
-const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE", compare: "CLIENT_COMPARE" };
+const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE", compare: "CLIENT_COMPARE", scene: "CLIENT_SCENE", benchPanel: "CLIENT_BENCH_PANEL" };
 
 /** Names of the on-demand panel chunks (the /panels/<name>.js allowlist). */
 export function panelChunkNames() {

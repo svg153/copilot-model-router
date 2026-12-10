@@ -13,17 +13,21 @@
 import { createHash } from "node:crypto";
 import { STYLES } from "./styles.mjs";
 import { BODY } from "./body.mjs";
-// Issue #500: client sections are pulled through the three domain barrels
-// (catalog / routing / scene) instead of eight individual client-*.mjs files.
-// The CLIENT join order below is unchanged, so the rendered document stays
-// byte-identical (golden-pinned).
+// Issue #500: client sections are pulled through the domain barrels
+// (catalog / routing) instead of eight individual client-*.mjs files. Issue
+// #963 (round 2) moved the scene out of its scene-view barrel too: it now
+// loads on demand at /panels/scene.js. The remaining CLIENT join order below
+// is unchanged (golden-pinned).
 import { CLIENT_CORE, CLIENT_CATALOG, CLIENT_BENCH } from "./catalog-view.mjs";
 import { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } from "./routing-view.mjs";
-import { CLIENT_SCENE } from "./scene-view.mjs";
 // Issue #942: the guide/sources/playground bucket (renderer/client-guide.mjs)
 // moved out of the eager entry into the on-demand guide chunk, served at
 // /panels/guide.js when the Guide tab activates (same pattern as #920).
-const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_SCENE, CLIENT_ACTIONS].join("\n") + "\n";
+// Issue #963 (round 2): the 3D scene (renderer/client-scene.mjs, incl.
+// client-scene-render.mjs) moved to /panels/scene.js and the Bench panel
+// renderers (renderer/client-bench-panel.mjs) to /panels/bench-panel.js;
+// neither is needed for first paint, so both left the join below.
+const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
 
 /** Serialize a value for embedding inside an inline <script> block. */
 export function escapeJsonForScript(value) {

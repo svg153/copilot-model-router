@@ -46,6 +46,8 @@ const RENDERER_MODULE_GOLDENS = [
     { spec: "../renderer/client-history.mjs", export: "CLIENT_HISTORY", golden: "client-history.js" },
     // Issue #943: the «Comparar modelos» chunk (/panels/compare.js), pinned too.
     { spec: "../renderer/client-compare.mjs", export: "CLIENT_COMPARE", golden: "client-compare.js" },
+    // Issue #963 (round 2): the Bench panel renderers chunk (/panels/bench-panel.js).
+    { spec: "../renderer/client-bench-panel.mjs", export: "CLIENT_BENCH_PANEL", golden: "client-bench-panel.js" },
 ];
 
 for (const { spec, export: exportName, golden: goldenName } of RENDERER_MODULE_GOLDENS) {

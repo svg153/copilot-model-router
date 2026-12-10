@@ -25,22 +25,27 @@ const BASELINE_FILE = join(REPO_ROOT, "scripts", "renderer-bundle.baseline.json"
 
 // The eager entry, in the exact concatenation order of renderer/index.mjs.
 // Issue #942: CLIENT_GUIDE left this list when the guide bucket moved to the
-// on-demand /panels/guide.js chunk.
+// on-demand /panels/guide.js chunk. Issue #963 (round 2): CLIENT_SCENE and the
+// bench-panel renderers left it too (on-demand /panels/scene.js and
+// /panels/bench-panel.js).
 const EAGER_MODULES = [
     { spec: "./model-router/renderer/catalog-view.mjs", exports: ["CLIENT_CORE", "CLIENT_CATALOG", "CLIENT_BENCH"] },
     { spec: "./model-router/renderer/routing-view.mjs", exports: ["CLIENT_ROUTING", "CLIENT_ROUTERS", "CLIENT_ACTIONS"] },
-    { spec: "./model-router/renderer/scene-view.mjs", exports: ["CLIENT_SCENE"] },
 ];
 
-// On-demand panel chunks (issue #920, guide added by #942). Optional before
-// the split lands, so a missing module is reported as 0 bytes instead of
-// crashing the analysis.
+// On-demand panel chunks (issue #920, guide added by #942, compare by #943,
+// scene + bench-panel by #963). Optional before the split lands, so a missing
+// module is reported as 0 bytes instead of crashing the analysis.
 const CHUNK_MODULES = [
     { name: "health", spec: "./model-router/renderer/client-health.mjs", export: "CLIENT_HEALTH" },
     { name: "history", spec: "./model-router/renderer/client-history.mjs", export: "CLIENT_HISTORY" },
     { name: "guide", spec: "./model-router/renderer/client-guide.mjs", export: "CLIENT_GUIDE" },
     // Issue #943: the «Comparar modelos» table moved to /panels/compare.js.
     { name: "compare", spec: "./model-router/renderer/client-compare.mjs", export: "CLIENT_COMPARE" },
+    // Issue #963 (round 2): the 3D scene (three.js) moved to /panels/scene.js
+    // and the Bench panel renderers to /panels/bench-panel.js.
+    { name: "scene", spec: "./model-router/renderer/client-scene.mjs", export: "CLIENT_SCENE" },
+    { name: "benchPanel", spec: "./model-router/renderer/client-bench-panel.mjs", export: "CLIENT_BENCH_PANEL" },
 ];
 
 async function measure() {
@@ -90,7 +95,7 @@ try {
 
 if (updateBaseline) {
     const baseline = {
-        issue: 942,
+        issue: 963,
         eagerBytes: result.eagerBytes,
         note: "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number.",
     };
@@ -125,7 +130,7 @@ if (gate) {
         process.exit(2);
     }
     if (result.eagerBytes > baseline.eagerBytes) {
-        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issues #920/#942).`);
+        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issues #920/#942/#963).`);
         process.exit(1);
     }
     console.log(`gate OK: eager entry ${result.eagerBytes} bytes <= baseline ${baseline.eagerBytes} bytes`);

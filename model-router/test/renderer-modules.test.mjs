@@ -17,8 +17,6 @@ const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
 const { CLIENT_ROUTERS_CORE } = await import("../renderer/client-routers-core.mjs");
 const { CLIENT_CATALOG } = await import("../renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
-const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
-const { CLIENT_SCENE_RENDER } = await import("../renderer/client-scene-render.mjs");
 const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
 const { CLIENT_MODAL } = await import("../renderer/client-modal.mjs");
 const { CLIENT_SSE } = await import("../renderer/client-sse.mjs");
@@ -39,8 +37,6 @@ const CLIENT_MODULES = {
     "client-routers-core": CLIENT_ROUTERS_CORE,
     "client-catalog": CLIENT_CATALOG,
     "client-bench": CLIENT_BENCH,
-    "client-scene": CLIENT_SCENE,
-    "client-scene-render": CLIENT_SCENE_RENDER,
     "client-actions": CLIENT_ACTIONS,
     "client-modal": CLIENT_MODAL,
     "client-sse": CLIENT_SSE,
@@ -61,10 +57,12 @@ const RENDERER_DIR = join(HERE, "..", "renderer");
 // Issue #920: client-health.mjs and client-history.mjs are on-demand panel
 // chunks served at /panels/<name>.js when the Routers tab activates; issue
 // #942 adds client-guide.mjs at /panels/guide.js for the Guide tab and issue
-// #943 adds client-compare.mjs at /panels/compare.js for the Bench tab. They
-// are deliberately NOT embedded in the inline entry, so the disk-coverage
-// guard below must not expect them here.
-const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history", "client-guide", "client-compare"]);
+// #943 adds client-compare.mjs at /panels/compare.js for the Bench tab. Issue
+// #963 (round 2) adds client-scene.mjs (+ its client-scene-render.mjs
+// assembler) at /panels/scene.js and client-bench-panel.mjs at
+// /panels/bench-panel.js. They are deliberately NOT embedded in the inline
+// entry, so the disk-coverage guard below must not expect them here.
+const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history", "client-guide", "client-compare", "client-scene", "client-scene-render", "client-bench-panel"]);
 
 function diskClientModules() {
     return readdirSync(RENDERER_DIR)
