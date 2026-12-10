@@ -19,7 +19,6 @@ const { CLIENT_CATALOG } = await import("../renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
 const { CLIENT_SCENE } = await import("../renderer/client-scene.mjs");
 const { CLIENT_SCENE_RENDER } = await import("../renderer/client-scene-render.mjs");
-const { CLIENT_GUIDE } = await import("../renderer/client-guide.mjs");
 const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
 const { CLIENT_MODAL } = await import("../renderer/client-modal.mjs");
 const { CLIENT_SSE } = await import("../renderer/client-sse.mjs");
@@ -42,7 +41,6 @@ const CLIENT_MODULES = {
     "client-bench": CLIENT_BENCH,
     "client-scene": CLIENT_SCENE,
     "client-scene-render": CLIENT_SCENE_RENDER,
-    "client-guide": CLIENT_GUIDE,
     "client-actions": CLIENT_ACTIONS,
     "client-modal": CLIENT_MODAL,
     "client-sse": CLIENT_SSE,
@@ -61,10 +59,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const RENDERER_DIR = join(HERE, "..", "renderer");
 
 // Issue #920: client-health.mjs and client-history.mjs are on-demand panel
-// chunks served at /panels/<name>.js when the Routers tab activates — they
-// are deliberately NOT embedded in the inline entry, so the disk-coverage
-// guard below must not expect them here.
-const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history"]);
+// chunks served at /panels/<name>.js when the Routers tab activates; issue
+// #942 adds client-guide.mjs at /panels/guide.js for the Guide tab. They are
+// deliberately NOT embedded in the inline entry, so the disk-coverage guard
+// below must not expect them here.
+const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history", "client-guide"]);
 
 function diskClientModules() {
     return readdirSync(RENDERER_DIR)

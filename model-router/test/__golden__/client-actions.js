@@ -623,9 +623,18 @@ function renderAll() {
   renderBenchTable();
   renderBenchMeta();
   renderSceneLegend();
-  renderGuide();
-  renderSources();
-  renderPlaygroundRouters();
+  // Issue #942: the guide/sources/playground bucket lives in the on-demand
+  // guide chunk (/panels/guide.js); primeGuideChunk() noops until it lands.
+  primeGuideChunk();
+}
+
+// Issue #942: fills the guide/sources/playground panel once the guide chunk
+// has loaded. Safe to call at any time — each renderer is only invoked when
+// the chunk has already defined it.
+function primeGuideChunk() {
+  if (typeof renderGuide === "function") renderGuide();
+  if (typeof renderSources === "function") renderSources();
+  if (typeof renderPlaygroundRouters === "function") renderPlaygroundRouters();
 }
 
 function activateTab(name) {
@@ -645,6 +654,12 @@ function activateTab(name) {
     if (panelChunks.health.status === "idle") ensurePanelChunk("health", loadRouterHealth);
     else ensurePanelChunk("health");
     ensurePanelChunk("history");
+  }
+  // Issue #942: Guide tab owns the guide chunk — its content is filled once
+  // the chunk lands, and renderAll() keeps it fresh on later refreshes.
+  if (name === "guide") {
+    if (panelChunks.guide.status === "idle") ensurePanelChunk("guide", primeGuideChunk);
+    else ensurePanelChunk("guide");
   }
 }
 
