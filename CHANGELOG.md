@@ -10,6 +10,28 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.196] - 2026-12-11
+
+- perf(renderer): lazy-load the routers chunk (bundle budget round 3) (#988)
+- ci(test): declarative skip reasons and SKIPPED TESTS summary (#978) (#989)
+- test(install): make install-temp-cleanup behavioral layer hermetic (#986)
+- fix(renderer): a11y wave 4 en client-routers — foco en reorden y nombre accesible por router (#982) (#987)
+- feat(compare): latency trend sparkline over the persisted probe ring (#979) (#985)
+- test(e2e): cover 412/ClientError conflict flow and multi-step undo/redo chains (#984)
+- ci: drop empty expression syntax from round-summary comments (#980) (#983)
+- refactor(renderer): split body-strings.mjs into per-panel modules with compatible facade (#965) (#975)
+- perf(renderer): round-2 eager bundle trim — lazy scene + bench-panel chunks (budget 228,097 B) (#974)
+- test(compare): cover /compare/models end to end plus a11y and i18n (#962) (#973)
+- feat: persistir histórico de latencia del probe y mostrar tendencia en /compare/models (#972)
+- a11y(renderer): tabla semántica en el panel client-health (#964) (#971)
+- docs+test: sincronizar docs/golden-files.md con los chunks reales y guard anti-drift (issue #960) (#970)
+- fix(renderer): preserve edit mode when removing/adding routes in client-routers (#969)
+- fix(installer): cleanup de %TEMP% con try/finally en install.ps1 (issue #958) (#968)
+- test(save-protection): absorb transient Windows fs locks so the suite is deterministic (#967)
+- chore(hooks): bit ejecutable en .githooks/* y test de paridad de modo (issue #957) (#966)
+- chore: rotate CHANGELOG v1.0.190 to history (KEEP_RELEASES=5)
+- chore: sync release v1.0.195 drift (package-lock, changelog)
+
 ## [1.0.195] - 2026-12-10
 
 - docs: make commit-msg hook activation visible in CONTRIBUTING and READMEs (#947) ([#947](https://github.com/svg153/copilot-model-router/pull/947))
@@ -51,8 +73,4 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - feat: surface failover trail (servedBy/fallbackUsed/attempts) in renderer ([#883](https://github.com/svg153/copilot-model-router/pull/883))
 - feat(profiles): prompt-safety validation on router profile import/export (issue #879) ([#884](https://github.com/svg153/copilot-model-router/pull/884))
 - fix(workflow): routerDecide fails over on the decided router's fallbackOrder (#875) ([#882](https://github.com/svg153/copilot-model-router/pull/882))
-
-## [1.0.191] - 2026-12-09
-
-- No pull requests recorded in the release notes.
 
