@@ -21,8 +21,16 @@
 // trend column. Shape: `[{ at, model, latencyMs }]` (the ring re-seeded from
 // latency-history.json at boot). Empty while nothing was ever probed, so
 // every row's `trend` stays null (the «n/d» trend cell).
+// Issue #979: the trend also carries `recent` — the newest probe latencies
+// (oldest-first, rounded, capped at LATENCY_TREND_SPARK_SAMPLES) so the
+// renderer can draw a text sparkline of the ring tail without shipping the
+// whole (up-to-500) history.
 //
-// Returns `{ models: Array<{ id, label, vendor, cost: { input, output }, latencyMs, trend: { samples, avg, min, max } | null }> }`.
+// Returns `{ models: Array<{ id, label, vendor, cost: { input, output }, latencyMs, trend: { samples, avg, min, max, recent: number[] } | null }> }`.
+
+// Issue #979: how many persisted samples the trend sparkline draws. Bounded so
+// the /compare/models payload stays small regardless of the ring cap (500).
+export const LATENCY_TREND_SPARK_SAMPLES = 24;
 
 function catalogGroups(value) {
     if (Array.isArray(value)) return value;
@@ -45,15 +53,21 @@ function nonEmptyString(value) {
  * renderer then shows «n/d»). Only numbers leave here — never `at` strings or
  * provider text — and the output is rounded to a readable integer.
  *
+ * Issue #979: `recent` holds the newest valid samples (oldest-first, rounded
+ * to integers, capped at `sparkSamples`) — the tail the renderer sparkline
+ * draws. Numbers only, same leak rule as the aggregates.
+ *
  * @param {unknown} history `[{ model, latencyMs }]` persisted samples (empty = no trend data)
  * @param {string} model catalog model id to aggregate
- * @returns {{ samples: number, avg: number, min: number, max: number } | null}
+ * @param {number} [sparkSamples] issue #979: sparkline window (default LATENCY_TREND_SPARK_SAMPLES)
+ * @returns {{ samples: number, avg: number, min: number, max: number, recent: number[] } | null}
  */
-export function buildLatencyTrend(history, model) {
+export function buildLatencyTrend(history, model, sparkSamples = LATENCY_TREND_SPARK_SAMPLES) {
     let count = 0;
     let sum = 0;
     let min = Number.POSITIVE_INFINITY;
     let max = 0;
+    const values = [];
     (Array.isArray(history) ? history : []).forEach((entry) => {
         if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
         if (nonEmptyString(entry.model) !== model) return;
@@ -61,11 +75,19 @@ export function buildLatencyTrend(history, model) {
         if (ms === null || ms < 0) return;
         count += 1;
         sum += ms;
+        values.push(ms);
         if (ms < min) min = ms;
         if (ms > max) max = ms;
     });
     if (count === 0) return null;
-    return { samples: count, avg: Math.round(sum / count), min: Math.round(min), max: Math.round(max) };
+    const window = Number.isFinite(sparkSamples) && sparkSamples >= 1 ? Math.floor(sparkSamples) : LATENCY_TREND_SPARK_SAMPLES;
+    return {
+        samples: count,
+        avg: Math.round(sum / count),
+        min: Math.round(min),
+        max: Math.round(max),
+        recent: values.slice(-window).map((ms) => Math.round(ms)),
+    };
 }
 
 /**
@@ -73,7 +95,7 @@ export function buildLatencyTrend(history, model) {
  * @param {unknown} catalog catalog snapshot (array of groups or `{ providers }`)
  * @param {unknown} latencySnapshot `[{ model, latencyMs }]` from #919 (empty = probe off)
  * @param {unknown} [latencyHistory] issue #961: `[{ at, model, latencyMs }]` persisted samples (empty = no trend)
- * @returns {{ models: Array<{ id: string, label: string, vendor: string | null, cost: { input: number | null, output: number | null }, latencyMs: number | null, trend: { samples: number, avg: number, min: number, max: number } | null }> }}
+ * @returns {{ models: Array<{ id: string, label: string, vendor: string | null, cost: { input: number | null, output: number | null }, latencyMs: number | null, trend: { samples: number, avg: number, min: number, max: number, recent: number[] } | null }> }}
  */
 export function buildModelComparison(catalog, latencySnapshot, latencyHistory) {
     // First probe entry per model wins (the store is append-only per probe run).

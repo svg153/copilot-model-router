@@ -34,6 +34,27 @@ function compareSorted() {
   return rows;
 }
 
+// Issue #979: text sparkline of the persisted probe ring tail (trend.recent,
+// oldest-first). Maps each sample onto the eight-block ramp between the
+// window min and max; flat windows use the middle block. Numbers only — no
+// innerHTML, no extra network calls. Fewer than two samples = no sparkline.
+var COMPARE_SPARK_BLOCKS = "▁▂▃▄▅▆▇█";
+
+function compareSparkline(values) {
+  var list = Array.isArray(values) ? values.filter(function (v) { return typeof v === "number" && isFinite(v); }) : [];
+  if (list.length < 2) return "";
+  var min = list[0];
+  var max = list[0];
+  list.forEach(function (v) { if (v < min) min = v; if (v > max) max = v; });
+  var span = max - min;
+  var top = COMPARE_SPARK_BLOCKS.length - 1;
+  var out = "";
+  list.forEach(function (v) {
+    out += COMPARE_SPARK_BLOCKS.charAt(span === 0 ? 3 : Math.round(((v - min) / span) * top));
+  });
+  return out;
+}
+
 function renderCompareTable() {
   var table = clear("compareTable");
   var wrap = document.getElementById("compareWrap");
@@ -122,6 +143,23 @@ function renderCompareTable() {
           el("span", { className: "dot", style: { background: vendorColor(row.vendor) } }),
           el("span", { textContent: " " + row.vendor })
         );
+      }
+      // Issue #979: sparkline of the persisted ring tail next to the trend
+      // summary — decorative span (aria-hidden) so screen readers keep the
+      // textual «N muestras · media X ms (min–max)» as the accessible name.
+      if (column[0] === "trend" && value !== null && row.trend && Array.isArray(row.trend.recent)) {
+        var spark = compareSparkline(row.trend.recent);
+        if (spark) {
+          cell.append(el("span", {
+            className: "spark",
+            textContent: " " + spark,
+            attrs: {
+              "aria-hidden": "true",
+              title: L("Tendencia · últimas " + row.trend.recent.length + " muestras",
+                       "Trend · last " + row.trend.recent.length + " samples")
+            }
+          }));
+        }
       }
       tr.append(cell);
     });

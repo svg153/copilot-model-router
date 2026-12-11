@@ -658,7 +658,7 @@ const compareFixture = [
     {
         id: "provider-a/one", label: "One", vendor: "Alpha",
         cost: { input: 3, output: 15 }, latencyMs: 812,
-        trend: { samples: 2, avg: 200, min: 100, max: 300 },
+        trend: { samples: 2, avg: 200, min: 100, max: 300, recent: [100, 300] },
     },
     {
         id: "provider-a/two", label: "Two", vendor: "Alpha",
@@ -768,6 +768,45 @@ test("compare: sin datos el panel oculta la tabla y muestra la nota de reintento
     assert.equal(meta.hidden, false);
     assert.ok(meta.textContent.includes("no está disponible ahora mismo"),
         "el meta ofrece la nota de degradación con reintento");
+});
+
+// Issue #979: sparkline de texto sobre la cola del anillo persistido, decorativa
+// (aria-hidden) con tooltip i18n; la celda conserva su nombre accesible textual.
+
+test("compare #979: la columna tendencia añade la sparkline decorativa del anillo (#979)", () => {
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+
+    const table = document.nodes.get("compareTable");
+    const sparks = collect(table, "span").filter((span) => String(span.className || "") === "spark");
+    assert.equal(sparks.length, 1, "solo la fila con histórico pintado lleva sparkline");
+    const spark = sparks[0];
+    assert.equal(spark.textContent, " ▁█", "min→▁ y max→█ en la rampa de 8 bloques");
+    assert.equal(spark.attrs["aria-hidden"], "true", "la sparkline es decorativa para lectores de pantalla");
+    assert.equal(spark.attrs.title, "Tendencia · últimas 2 muestras", "el tooltip i18n anuncia la ventana");
+    // La celda trend conserva su texto accesible (la sparkline va como hijo).
+    const trendCell = collect(table, "td").find((td) => td.children.includes(spark));
+    assert.ok(trendCell, "la sparkline vive dentro de la celda de tendencia");
+    assert.ok(trendCell.textContent.includes("2 muestras · media 200 ms (100–300)"),
+        "el resumen textual de la tendencia sigue siendo el nombre accesible");
+});
+
+test("compare #979: sin trend o con menos de 2 samples no hay sparkline (#979)", () => {
+    const { sandbox, document } = mountCompare({ L: (es, en) => en });
+    sandbox.compareRows = [
+        { id: "a/one", label: "One", vendor: null, cost: { input: null, output: null }, latencyMs: null, trend: null },
+        { id: "a/two", label: "Two", vendor: null, cost: { input: null, output: null }, latencyMs: null,
+          trend: { samples: 1, avg: 50, min: 50, max: 50, recent: [50] } },
+        { id: "a/three", label: "Three", vendor: null, cost: { input: null, output: null }, latencyMs: null,
+          trend: { samples: 3, avg: 200, min: 100, max: 300, recent: [100, 200, 300] } },
+    ];
+    sandbox.renderCompareTable();
+
+    const sparks = collect(document.nodes.get("compareTable"), "span")
+        .filter((span) => String(span.className || "") === "spark");
+    assert.equal(sparks.length, 1, "solo la fila con >=2 samples del anillo dibuja sparkline");
+    assert.equal(sparks[0].textContent, " ▁▅█", "la rampa de 3 muestras replica min/media/max");
+    assert.equal(sparks[0].attrs.title, "Trend · last 3 samples", "el tooltip se traduce al inglés");
 });
 
 test("compare i18n: la variante EN anuncia las columnas y notas en inglés (#962)", () => {
