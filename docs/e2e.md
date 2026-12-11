@@ -514,3 +514,56 @@ Calibración (por plataforma; linux recalibrada en #899, 2026-12-09):
 El fichero de baseline, el contrato JSON de `--calibrate`, la corrida healthy gateada, un
 breach artificial en ambos modos de gate (exit 1) y el error de uso por baseline ausente
 (exit 2) los comprueba `model-router/test/startup-bench-policy.test.mjs`.
+
+## 6. Conflict-guard and undo-chain e2e: 412/ClientError and multi-step undo/redo / E2E del guard de conflicto y de la cadena undo/redo: 412/ClientError y cadenas multi-undo (issue #977)
+
+EN: `model-router/test/e2e-conflict-undo.test.mjs` walks, against the **real** loopback
+server (throwaway `COPILOT_HOME`, injected catalog, no network mocks), the two flows no
+other e2e suite covered end to end:
+
+- **Stale-revision conflict between two separate server processes**: client A (server
+  process 1) lands a `/routers/save` and a `/routing` write; client B (server process 2,
+  its own token, same `COPILOT_HOME`) retries with its pre-write revision fingerprint and
+  must receive the curated **412 ClientError manifest** — `code: "revision-conflict"`, the
+  shared neutral wire text (`REVISION_CONFLICT_ERROR`), the current state for rebase
+  (`routers` / `routing`) and the live revision — with `cache-control: no-store`, no echo
+  of either token and no filesystem path leak. The refusal writes nothing, and B recovers
+  by rebasing on the fresh revision the 412 itself carried.
+- **Multi-step undo/redo chains with intermediate state pinned at every step**: a ≥3-step
+  `/routers/undo` walk over the snapshot stack (v3 → v2 → v1 → pre-chain, verified on disk
+  and in the HTTP list after each pop, ending in the `no-undo-snapshot`/`undo-noop`
+  ClientError 400 when the stack is exhausted) plus the `/routing` backup-swap chain where
+  a repeated undo is the redo (undo → previous state, undo → replayed state, undo →
+  previous again), each step verified in the response payload and on disk, and the
+  `no-undo-backup` ClientError 400 detail when the backup is gone.
+
+The file runs inside `npm test` (the `model-router/test/**/*.test.mjs` glob) and therefore
+in CI; it is kept out of `scripts/e2e.mjs` so the in-process assertions survive CI runs
+like `e2e-lifecycle.test.mjs`. No `innerHTML`: the renderer is exercised only through its
+endpoints, per the issue spec.
+
+ES: `model-router/test/e2e-conflict-undo.test.mjs` recorre, contra el servidor loopback
+**real** (`COPILOT_HOME` desechable, catálogo inyectado, sin mocks de red), los dos flows
+que ningún otro e2e cubría de punta a punta:
+
+- **Conflicto de revisión obsoleta entre dos procesos de servidor distintos**: el cliente
+  A (proceso de servidor 1) aterriza un `/routers/save` y un write de `/routing`; el
+  cliente B (proceso de servidor 2, su propio token, mismo `COPILOT_HOME`) reintenta con
+  su fingerprint de revisión previo al write y debe recibir el **manifiesto 412 ClientError**
+  curado — `code: "revision-conflict"`, el texto neutro compartido (`REVISION_CONFLICT_ERROR`),
+  el estado actual para rebase (`routers` / `routing`) y la revisión viva — con
+  `cache-control: no-store`, sin eco de ninguno de los dos tokens y sin fuga de rutas del
+  filesystem. El rechazo no escribe nada, y B se recupera rebasando sobre la revisión
+  fresca que el propio 412 le devolvió.
+- **Cadenas undo/redo multi-paso con estado intermedio verificado en cada paso**: un walk
+  `/routers/undo` de ≥3 pasos sobre la pila de snapshots (v3 → v2 → v1 → previo a la
+  cadena, verificado en disco y en la lista HTTP tras cada pop, terminando en el ClientError
+  400 `no-undo-snapshot`/`undo-noop` al agotar la pila) más la cadena de `/routing` sobre
+  el swap de backup, donde un undo repetido es el redo (undo → estado previo, undo → estado
+  reaplicado, undo → previo otra vez), cada paso verificado en el payload y en disco, y el
+  detalle ClientError 400 `no-undo-backup` cuando el backup desaparece.
+
+El fichero corre dentro de `npm test` (glob `model-router/test/**/*.test.mjs`) y por tanto
+en CI; se mantiene fuera de `scripts/e2e.mjs` para que las aserciones in-process sobrevivan
+las corridas de CI, igual que `e2e-lifecycle.test.mjs`. Sin `innerHTML`: el renderer se
+ejercita solo vía sus endpoints, según la spec de la issue.
