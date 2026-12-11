@@ -360,14 +360,17 @@ EN: `GET /compare/models` (token-guarded like `/diagnostics`, `no-store`,
   network call is ever made. While the probe is off the snapshot is empty and
   every `latencyMs` stays `null` — the renderer's «Comparar» section shows
   «n/d» in that column.
-- `trend` (issue #961) — `{ samples, avg, min, max } | null`, aggregated per
+- `trend` (issue #961) — `{ samples, avg, min, max, recent } | null`, aggregated per
   model (`compare.mjs` `buildLatencyTrend`) from the persisted probe ring in
   `latency-history.json`: every probe recording feeds the capped store
   (`persistence/latency-history-store.mjs`, default cap 500 samples,
   `MODEL_ROUTER_LATENCY_HISTORY_MAX` override) through the
   `setLatencyHistorySink` seam, and `server.mjs` restores it at boot, so the
   samples survive restarts. `null` while the model was never probed — the
-  renderer shows «n/d».
+  renderer shows «n/d». `recent` (issue #979) is the ring tail — the newest
+  up to 24 rounded latencies (`LATENCY_TREND_SPARK_SAMPLES`), oldest-first —
+  that the renderer draws as a decorative text sparkline in the trend cell;
+  the payload never ships the whole (up-to-500) history.
 - Rows dedupe by model id (first occurrence wins); non-finite prices become
   `null` instead of NaN; malformed probe entries are dropped. Only ids,
   labels, vendors and numbers leave the server — never provider error text.
@@ -390,14 +393,18 @@ latencia:
   nunca se hace una llamada de red nueva. Mientras la sonda esté desactivada
   el snapshot está vacío y todos los `latencyMs` quedan en `null` — la sección
   «Comparar» del renderer muestra «n/d» en esa columna.
-- `trend` (issue #961) — `{ samples, avg, min, max } | null`, agregado por
+- `trend` (issue #961) — `{ samples, avg, min, max, recent } | null`, agregado por
   modelo (`buildLatencyTrend` en `compare.mjs`) desde el anillo persistido de
   la sonda en `latency-history.json`: cada grabación de la sonda alimenta el
   store acotado (`persistence/latency-history-store.mjs`, cap por defecto 500
   muestras, override `MODEL_ROUTER_LATENCY_HISTORY_MAX`) vía el seam
   `setLatencyHistorySink`, y `server.mjs` lo restaura al arrancar, así que las
   muestras sobreviven a los reinicios. `null` mientras el modelo nunca haya
-  sido sondeado — el renderer muestra «n/d».
+  sido sondeado — el renderer muestra «n/d». `recent` (issue #979) es la cola
+  del anillo — las hasta 24 latencias más recientes redondeadas
+  (`LATENCY_TREND_SPARK_SAMPLES`), de la más antigua a la más nueva — que el
+  renderer pinta como sparkline de texto decorativa en la celda de tendencia;
+  el payload nunca envía el histórico completo (hasta 500).
 - Las filas se deduplican por id de modelo (gana la primera aparición); los
   precios no finitos se vuelven `null` en vez de NaN; las entradas malformadas
   de la sonda se descartan. Del servidor solo salen ids, etiquetas, vendors y

@@ -27,7 +27,7 @@ if (typeof module.registerHooks === "function") {
     module.register(new URL("./workflow-hooks.mjs", import.meta.url));
 }
 
-const { buildModelComparison, buildLatencyTrend } = await import("../compare.mjs");
+const { buildModelComparison, buildLatencyTrend, LATENCY_TREND_SPARK_SAMPLES } = await import("../compare.mjs");
 const {
     recordLatencySnapshot,
     resetFailoverTrailStore,
@@ -108,7 +108,7 @@ test("buildModelComparison: trend aggregates the persisted probe ring per model"
         { at: "2026-01-01T00:02:00.000Z", model: "provider-a/model-one", latencyMs: 200 },
         { at: "2026-01-01T00:03:00.000Z", model: "provider-a/model-nope", latencyMs: 9 },
     ]);
-    assert.deepEqual(models[0].trend, { samples: 3, avg: 200, min: 100, max: 300 });
+    assert.deepEqual(models[0].trend, { samples: 3, avg: 200, min: 100, max: 300, recent: [100, 300, 200] });
     assert.equal(models[1].trend, null, "a model without persisted samples stays null (renderer: «n/d»)");
 });
 
@@ -119,9 +119,49 @@ test("buildLatencyTrend: empty/junk history yields null, never NaN or a throw", 
     assert.equal(buildLatencyTrend([null, "junk", { model: "other/one", latencyMs: 5 }], "ok/one"), null);
     assert.deepEqual(
         buildLatencyTrend([null, { model: "", latencyMs: 1 }, { model: "ok/one", latencyMs: -5 }, { model: "ok/one", latencyMs: NaN }, { model: "ok/one", latencyMs: 42 }], "ok/one"),
-        { samples: 1, avg: 42, min: 42, max: 42 },
+        { samples: 1, avg: 42, min: 42, max: 42, recent: [42] },
         "invalid entries are dropped, the valid one survives",
     );
+});
+
+// --- 1c. Issue #979: sparkline tail of the persisted ring -----------------------
+
+test("buildLatencyTrend: recent carries the newest samples, oldest-first, rounded (#979)", () => {
+    const history = [
+        { at: "2026-01-01T00:00:00.000Z", model: "ok/one", latencyMs: 100.4 },
+        { at: "2026-01-01T00:01:00.000Z", model: "ok/one", latencyMs: 300 },
+        { at: "2026-01-01T00:02:00.000Z", model: "ok/other", latencyMs: 900 },
+        { at: "2026-01-01T00:03:00.000Z", model: "ok/one", latencyMs: 200.6 },
+        { at: "2026-01-01T00:04:00.000Z", model: "ok/one", latencyMs: -5 },
+    ];
+    const trend = buildLatencyTrend(history, "ok/one");
+    assert.deepEqual(trend.recent, [100, 300, 201],
+        "invalid/negative samples are dropped and latencies round to integers");
+    assert.equal(trend.samples, 3, "the aggregates count every valid sample, not just the spark window");
+});
+
+test("buildLatencyTrend: the spark window keeps only the newest LATENCY_TREND_SPARK_SAMPLES (#979)", () => {
+    assert.equal(LATENCY_TREND_SPARK_SAMPLES, 24, "the payload stays bounded regardless of the 500-sample ring cap");
+    const history = [];
+    for (let i = 0; i < 60; i += 1) {
+        history.push({ at: `2026-01-01T00:${String(i).padStart(2, "0")}:00.000Z`, model: "ok/one", latencyMs: i + 1 });
+    }
+    const trend = buildLatencyTrend(history, "ok/one");
+    assert.equal(trend.samples, 60, "the aggregates still span the whole ring");
+    assert.equal(trend.recent.length, LATENCY_TREND_SPARK_SAMPLES);
+    assert.deepEqual(trend.recent[0], trend.samples - LATENCY_TREND_SPARK_SAMPLES + 1, "oldest of the window first");
+    assert.equal(trend.recent[trend.recent.length - 1], 60, "the newest sample closes the window");
+});
+
+test("buildLatencyTrend: an explicit spark window overrides the default", () => {
+    const history = [
+        { model: "ok/one", latencyMs: 1 },
+        { model: "ok/one", latencyMs: 2 },
+        { model: "ok/one", latencyMs: 3 },
+    ];
+    assert.deepEqual(buildLatencyTrend(history, "ok/one", 2).recent, [2, 3]);
+    assert.deepEqual(buildLatencyTrend(history, "ok/one", 0).recent, [1, 2, 3],
+        "a non-positive window falls back to the default (full history here)");
 });
 
 // --- 2. GET /compare/models endpoint ---------------------------------------------
@@ -241,7 +281,7 @@ test("GET /compare/models with the token: injected persisted ring feeds the tren
         assert.equal(res.statusCode, 200);
         assert.equal(res.headers["Cache-Control"], "no-store");
         const body = JSON.parse(res.body);
-        assert.deepEqual(body.models[0].trend, { samples: 2, avg: 200, min: 100, max: 300 });
+        assert.deepEqual(body.models[0].trend, { samples: 2, avg: 200, min: 100, max: 300, recent: [100, 300] });
         assert.equal(body.models[1].trend, null, "a model without persisted samples stays null");
         assert.equal(body.models[0].latencyMs, null, "the live probe snapshot is untouched by history");
     } finally {
