@@ -14,7 +14,11 @@ export const CORE_PANELS = String.raw`var panelChunks = {
   // Issue #963 (round 2): the 3D scene and the Bench panel renderers are only
   // needed once their tab is on screen, so they load on demand like the rest.
   scene: { src: "/panels/scene.js", status: "idle", queue: [] },
-  benchPanel: { src: "/panels/bench-panel.js", status: "idle", queue: [] }
+  benchPanel: { src: "/panels/bench-panel.js", status: "idle", queue: [] },
+  // Issue #981 (round 3): the saved-routers panel (cards, editor, undo, bulk
+  // export/import) is not part of first paint, so it loads on demand when the
+  // Routers tab activates.
+  routers: { src: "/panels/routers.js", status: "idle", queue: [] }
 };
 
 function ensurePanelChunk(name, ready) {

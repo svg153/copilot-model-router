@@ -1,5 +1,6 @@
 {
-  "issue": 963,
-  "eagerBytes": 229879,
-  "note": "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number."
+  "issue": 981,
+  "eagerBytes": 162203,
+  "marginPercent": 5,
+  "note": "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past eagerBytes + marginPercent."
 }

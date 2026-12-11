@@ -614,7 +614,10 @@ function renderAll() {
   if (typeof renderRouterHealth === "function") renderRouterHealth();
   if (typeof renderRouterHistory === "function") renderRouterHistory();
   renderRoutingDefs();
-  renderRouters();
+  // Issue #981 (round 3): the saved-routers panel renderers live in the
+  // on-demand routers chunk (/panels/routers.js); primeRoutersChunk() noops
+  // until the chunk has landed and re-renders right after it lands.
+  primeRoutersChunk();
   renderCatalog();
   renderCatalogDefs();
   renderProviderLabelsEditor();
@@ -662,6 +665,15 @@ function primeSceneChunk() {
   if (typeof renderSceneLegend === "function") renderSceneLegend();
 }
 
+// Issue #981 (round 3): fills the saved-routers panel (cards, undo pill and
+// the panel wiring) once the routers chunk has loaded. Safe to call at any
+// time — each function is only invoked when the chunk has already defined it,
+// and wireRoutersTab() is idempotent (dataset.wired).
+function primeRoutersChunk() {
+  if (typeof wireRoutersTab === "function") wireRoutersTab();
+  if (typeof renderRouters === "function") renderRouters();
+}
+
 // Issue #963 (round 2): starts the 3D scene only when the scene chunk has
 // landed AND the Scene panel is the visible one.
 function primeSceneTab() {
@@ -688,8 +700,12 @@ function activateTab(name) {
   }
   if (name === "catalog") renderProviderLabelsEditor();
   // Issue #920: Routers tab owns the on-demand panel chunks — the health
-  // chunk also pulls its data on first activation only.
+  // chunk also pulls its data on first activation only. Issue #981 (round 3):
+  // the routers chunk (cards, editor, undo, wiring) joins the same pattern —
+  // primeRoutersChunk runs as soon as the chunk lands.
   if (name === "routers") {
+    if (panelChunks.routers.status === "idle") ensurePanelChunk("routers", primeRoutersChunk);
+    else ensurePanelChunk("routers");
     if (panelChunks.health.status === "idle") ensurePanelChunk("health", loadRouterHealth);
     else ensurePanelChunk("health");
     ensurePanelChunk("history");
@@ -769,7 +785,10 @@ function shortcutModalOpen() {
 // abierto el atajo se ignora (shortcutModalOpen): el botón «Aplicar router»
 // queda enfocado y su Enter nativo es la confirmación esperada.
 function applyRouterShortcutTarget() {
-  var active = activeRouterName();
+  // Issue #981 (round 3): activeRouterName() lives in the on-demand routers
+  // chunk; before the chunk lands the shortcut falls back to the first router
+  // by priority (routers comes from BOOT, not from the chunk).
+  var active = typeof activeRouterName === "function" ? activeRouterName() : null;
   if (active) return active;
   if (Array.isArray(routers) && routers.length && routers[0] && routers[0].name) return routers[0].name;
   return null;
@@ -814,10 +833,16 @@ function handleGlobalShortcut(event) {
     var target = applyRouterShortcutTarget();
     event.preventDefault();
     if (!target) {
-      setRoutersStatus(L("No hay routers que aplicar.", "There are no routers to apply."), "warn");
+      // Issue #981 (round 3): setRoutersStatus lives in the on-demand routers
+      // chunk; the warn pill is only visible once the panel has loaded.
+      if (typeof setRoutersStatus === "function") setRoutersStatus(L("No hay routers que aplicar.", "There are no routers to apply."), "warn");
       return;
     }
-    doApplyRouter(target);
+    // Issue #981 (round 3): doApplyRouter lives in the on-demand routers
+    // chunk — queue the apply behind the chunk load when the tab has not
+    // pulled it yet (same ensurePanelChunk pattern as the history buttons).
+    if (typeof doApplyRouter === "function") doApplyRouter(target);
+    else ensurePanelChunk("routers", function () { doApplyRouter(target); });
     return;
   }
   if (action === "search") {
@@ -863,7 +888,10 @@ function refreshCatalogSearchPlaceholder() {
 }
 langRefreshers.push(refreshCatalogSearchPlaceholder);
 refreshCatalogSearchPlaceholder();
-wireRoutersTab();
+// Issue #981 (round 3): wireRoutersTab lives in the on-demand routers chunk
+// (/panels/routers.js); the guard noops at boot before the chunk lands, and
+// activateTab("routers") primes the wiring once it does.
+if (typeof wireRoutersTab === "function") wireRoutersTab();
 
 window.addEventListener("beforeunload", function (event) {
   if (!dirty) return;

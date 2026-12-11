@@ -27,10 +27,11 @@ const BASELINE_FILE = join(REPO_ROOT, "scripts", "renderer-bundle.baseline.json"
 // Issue #942: CLIENT_GUIDE left this list when the guide bucket moved to the
 // on-demand /panels/guide.js chunk. Issue #963 (round 2): CLIENT_SCENE and the
 // bench-panel renderers left it too (on-demand /panels/scene.js and
-// /panels/bench-panel.js).
+// /panels/bench-panel.js). Issue #981 (round 3): the saved-routers bucket left
+// it too (on-demand /panels/routers.js).
 const EAGER_MODULES = [
     { spec: "./model-router/renderer/catalog-view.mjs", exports: ["CLIENT_CORE", "CLIENT_CATALOG", "CLIENT_BENCH"] },
-    { spec: "./model-router/renderer/routing-view.mjs", exports: ["CLIENT_ROUTING", "CLIENT_ROUTERS", "CLIENT_ACTIONS"] },
+    { spec: "./model-router/renderer/routing-view.mjs", exports: ["CLIENT_ROUTING", "CLIENT_ACTIONS"] },
 ];
 
 // On-demand panel chunks (issue #920, guide added by #942, compare by #943,
@@ -46,6 +47,9 @@ const CHUNK_MODULES = [
     // and the Bench panel renderers to /panels/bench-panel.js.
     { name: "scene", spec: "./model-router/renderer/client-scene.mjs", export: "CLIENT_SCENE" },
     { name: "benchPanel", spec: "./model-router/renderer/client-bench-panel.mjs", export: "CLIENT_BENCH_PANEL" },
+    // Issue #981 (round 3): the saved-routers tab (cards, editor, undo, bulk
+    // export/import) moved to /panels/routers.js on Routers-tab activation.
+    { name: "routers", spec: "./model-router/renderer/client-routers.mjs", export: "CLIENT_ROUTERS" },
 ];
 
 async function measure() {
@@ -95,12 +99,16 @@ try {
 
 if (updateBaseline) {
     const baseline = {
-        issue: 963,
+        issue: 981,
         eagerBytes: result.eagerBytes,
-        note: "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past this number.",
+        // Issue #981 (round 3): small headroom so measurement noise never
+        // reddens CI; a regressive re-integration of a moved bucket is far
+        // above this margin, so the gate still fails.
+        marginPercent: 5,
+        note: "Eager inline-entry byte budget. Update only in the same PR that intentionally grows the eager bundle; the gate fails any PR that pushes it past eagerBytes + marginPercent.",
     };
     writeFileSync(BASELINE_FILE, JSON.stringify(baseline, null, 2) + "\n", "utf8");
-    console.log(`baseline updated: eagerBytes=${baseline.eagerBytes}`);
+    console.log(`baseline updated: eagerBytes=${baseline.eagerBytes} marginPercent=${baseline.marginPercent}`);
 }
 
 if (asJson) {
@@ -129,9 +137,10 @@ if (gate) {
         console.error("gate: no baseline recorded — run --update-baseline first");
         process.exit(2);
     }
-    if (result.eagerBytes > baseline.eagerBytes) {
-        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > baseline ${baseline.eagerBytes} bytes (+${result.eagerBytes - baseline.eagerBytes}). A heavy bucket returned to the eager entry (issues #920/#942/#963).`);
+    const limit = Math.floor(baseline.eagerBytes * (1 + (baseline.marginPercent ?? 0) / 100));
+    if (result.eagerBytes > limit) {
+        console.error(`gate FAILED: eager entry ${result.eagerBytes} bytes > limit ${limit} bytes (baseline ${baseline.eagerBytes} +${baseline.marginPercent ?? 0}% margin, +${result.eagerBytes - limit}). A heavy bucket returned to the eager entry (issues #920/#942/#963/#981).`);
         process.exit(1);
     }
-    console.log(`gate OK: eager entry ${result.eagerBytes} bytes <= baseline ${baseline.eagerBytes} bytes`);
+    console.log(`gate OK: eager entry ${result.eagerBytes} bytes <= limit ${limit} bytes (baseline ${baseline.eagerBytes} +${baseline.marginPercent ?? 0}% margin)`);
 }

@@ -13,8 +13,6 @@ const { STYLES } = await import("../renderer/styles.mjs");
 const { BODY } = await import("../renderer/body.mjs");
 const { CLIENT_CORE } = await import("../renderer/client-core.mjs");
 const { CLIENT_ROUTING } = await import("../renderer/client-routing.mjs");
-const { CLIENT_ROUTERS } = await import("../renderer/client-routers.mjs");
-const { CLIENT_ROUTERS_CORE } = await import("../renderer/client-routers-core.mjs");
 const { CLIENT_CATALOG } = await import("../renderer/client-catalog.mjs");
 const { CLIENT_BENCH } = await import("../renderer/client-bench.mjs");
 const { CLIENT_ACTIONS } = await import("../renderer/client-actions.mjs");
@@ -30,11 +28,9 @@ const { FIXTURE } = await import("./fixtures/renderer-state.mjs");
 const CLIENT_MODULES = {
     "client-core": CLIENT_CORE,
     "client-routing": CLIENT_ROUTING,
-    "client-routers": CLIENT_ROUTERS,
-    // Issue #470: the routing core is a separate module but is still embedded
-    // through CLIENT_ROUTERS (client-routers.mjs re-joins the fragments), so
-    // its first lines appear right after the routers section header.
-    "client-routers-core": CLIENT_ROUTERS_CORE,
+    // Issue #981 (round 3): client-routers.mjs (+ its client-routers-core.mjs
+    // assembler) left the inline entry for the on-demand /panels/routers.js
+    // chunk, so it is no longer listed here nor expected on disk coverage.
     "client-catalog": CLIENT_CATALOG,
     "client-bench": CLIENT_BENCH,
     "client-actions": CLIENT_ACTIONS,
@@ -60,9 +56,11 @@ const RENDERER_DIR = join(HERE, "..", "renderer");
 // #943 adds client-compare.mjs at /panels/compare.js for the Bench tab. Issue
 // #963 (round 2) adds client-scene.mjs (+ its client-scene-render.mjs
 // assembler) at /panels/scene.js and client-bench-panel.mjs at
-// /panels/bench-panel.js. They are deliberately NOT embedded in the inline
-// entry, so the disk-coverage guard below must not expect them here.
-const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history", "client-guide", "client-compare", "client-scene", "client-scene-render", "client-bench-panel"]);
+// /panels/bench-panel.js. #981 (round 3) adds client-routers.mjs (+ its
+// client-routers-core.mjs assembler) at /panels/routers.js. They are
+// deliberately NOT embedded in the inline entry, so the disk-coverage guard
+// below must not expect them here.
+const LAZY_CHUNK_MODULES = new Set(["client-health", "client-history", "client-guide", "client-compare", "client-scene", "client-scene-render", "client-bench-panel", "client-routers", "client-routers-core"]);
 
 function diskClientModules() {
     return readdirSync(RENDERER_DIR)

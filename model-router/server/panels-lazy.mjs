@@ -10,7 +10,7 @@
 // is paid at most once per process, and a rejected import resets so the next
 // request retries (#323 pattern).
 
-const chunkModules = { health: null, history: null, guide: null, compare: null, scene: null, benchPanel: null };
+const chunkModules = { health: null, history: null, guide: null, compare: null, scene: null, benchPanel: null, routers: null };
 
 const CHUNK_PATHS = {
     health: "../renderer/client-health.mjs",
@@ -24,9 +24,13 @@ const CHUNK_PATHS = {
     // /panels/scene.js and /panels/bench-panel.js on tab activation.
     scene: "../renderer/client-scene.mjs",
     benchPanel: "../renderer/client-bench-panel.mjs",
+    // Issue #981 (round 3): the saved-routers panel (cards, editor, undo,
+    // bulk export/import), served at /panels/routers.js on Routers-tab
+    // activation.
+    routers: "../renderer/client-routers.mjs",
 };
 
-const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE", compare: "CLIENT_COMPARE", scene: "CLIENT_SCENE", benchPanel: "CLIENT_BENCH_PANEL" };
+const CHUNK_EXPORTS = { health: "CLIENT_HEALTH", history: "CLIENT_HISTORY", guide: "CLIENT_GUIDE", compare: "CLIENT_COMPARE", scene: "CLIENT_SCENE", benchPanel: "CLIENT_BENCH_PANEL", routers: "CLIENT_ROUTERS" };
 
 /** Names of the on-demand panel chunks (the /panels/<name>.js allowlist). */
 export function panelChunkNames() {
