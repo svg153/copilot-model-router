@@ -454,3 +454,50 @@ nunca pueden contaminar la comparación antes/después. La única dependencia
 sin red es `pwsh` (se omite si no está, igual que `install-backup-restore`).
 `install-backup-restore.test.mjs` sigue siendo el único test que arranca el
 auténtico `install.ps1` de punta a punta (ver `docs/ci.md`).
+
+## 6. Declarative skip reasons / Motivos de skip declarados (issue #978)
+
+EN: Every skipped test MUST carry a textual reason. The convention is
+node:test's native `{ skip: 'reason' }` option: the string explains *why* the
+test is skipped and *which platform or environment* it requires (e.g.
+`REPO_ONLY_SKIP` names the repo-only script that is absent in an installed
+copy; the pwsh suites name `pwsh (PowerShell 7)`; the signal-death test in
+`test-runner-scripts.test.mjs` names the Windows TerminateProcess limitation).
+Never use a bare `skip: true` — an undeclared skip is still surfaced, but
+flagged with an explicit `(no reason declared ...)` marker in the summary.
+
+`npm test` runs the suite with a custom test reporter
+(`scripts/lib/skip-summary-reporter.mjs`) alongside the default `spec`
+reporter, and appends a declarative block at the end of the run:
+
+```text
+SKIPPED TESTS (n):
+  - model-router/test/<file>.test.mjs > <test name>: <declared reason>
+```
+
+so `skipped N` in the counts is never opaque again: every skip is listed with
+its file, name and reason. The helper and its wiring are guarded by
+`model-router/test/skip-summary-reporter.test.mjs`.
+
+ES: Todo test omitido (skipped) DEBE llevar un motivo textual. La convención
+es la opción nativa de node:test `{ skip: 'reason' }`: el string explica
+*por qué* se omite el test y *qué plataforma o entorno* requiere (p. ej.
+`REPO_ONLY_SKIP` nombra el script repo-only ausente en una copia instalada;
+las suites de pwsh nombran `pwsh (PowerShell 7)`; el test de muerte por señal
+en `test-runner-scripts.test.mjs` nombra la limitación TerminateProcess de
+Windows). Nunca usar un `skip: true` pelado — un skip sin motivo declarado
+sigue apareciendo, pero marcado con el marcador explícito
+`(no reason declared ...)` en el resumen.
+
+`npm test` ejecuta la suite con un test reporter propio
+(`scripts/lib/skip-summary-reporter.mjs`) junto al reporter `spec` por
+defecto, y añade al final de la corrida un bloque declarativo:
+
+```text
+SKIPPED TESTS (n):
+  - model-router/test/<fichero>.test.mjs > <nombre del test>: <motivo declarado>
+```
+
+así que el `skipped N` de los conteos deja de ser opaco: cada skip queda
+listado con su fichero, nombre y motivo. El helper y su cableado están
+protegidos por `model-router/test/skip-summary-reporter.test.mjs`.
