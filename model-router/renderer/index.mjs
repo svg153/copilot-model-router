@@ -16,10 +16,12 @@ import { BODY } from "./body.mjs";
 // Issue #500: client sections are pulled through the domain barrels
 // (catalog / routing) instead of eight individual client-*.mjs files. Issue
 // #963 (round 2) moved the scene out of its scene-view barrel too: it now
-// loads on demand at /panels/scene.js. The remaining CLIENT join order below
-// is unchanged (golden-pinned).
+// loads on demand at /panels/scene.js. Issue #981 (round 3) moved the
+// saved-routers tab out of the routing barrel join too: it now loads on
+// demand at /panels/routers.js. The remaining CLIENT join order below is
+// unchanged (golden-pinned).
 import { CLIENT_CORE, CLIENT_CATALOG, CLIENT_BENCH } from "./catalog-view.mjs";
-import { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } from "./routing-view.mjs";
+import { CLIENT_ROUTING, CLIENT_ACTIONS } from "./routing-view.mjs";
 // Issue #942: the guide/sources/playground bucket (renderer/client-guide.mjs)
 // moved out of the eager entry into the on-demand guide chunk, served at
 // /panels/guide.js when the Guide tab activates (same pattern as #920).
@@ -27,7 +29,11 @@ import { CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_ACTIONS } from "./routing-view.m
 // client-scene-render.mjs) moved to /panels/scene.js and the Bench panel
 // renderers (renderer/client-bench-panel.mjs) to /panels/bench-panel.js;
 // neither is needed for first paint, so both left the join below.
-const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
+// Issue #981 (round 3): the saved-routers bucket (renderer/client-routers.mjs,
+// incl. client-routers-core.mjs) moved to /panels/routers.js on Routers-tab
+// activation — the default tab is Routing, so the routers panel is not part
+// of first paint either.
+const CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
 
 /** Serialize a value for embedding inside an inline <script> block. */
 export function escapeJsonForScript(value) {

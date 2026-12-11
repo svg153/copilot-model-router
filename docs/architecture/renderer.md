@@ -45,6 +45,36 @@ por `scripts/update-goldens.mjs --check` en CI.
 
 ---
 
+## Lazy panel chunks / Chunks de panel lazy (issues #920 → #981)
+
+EN: heavy panels are not embedded in the inline entry. They ship as same-origin
+on-demand chunks served at `/panels/<name>.js` (allow-listed in
+`server/routes/meta.mjs`, assembled server-side by `server/panels-lazy.mjs`) and
+are fetched by `ensurePanelChunk` in `renderer/core-panels.mjs` when the tab
+activates: health/history/routers (Routers tab), guide (Guide tab),
+scene/bench-panel (Bench tab). Round 3 (#981) moved the routers bucket
+(`client-routers.mjs` + `client-routers-core.mjs`, 69.953 bytes) out of the
+eager bundle, shrinking it from 229,879 to 162,203 bytes. The budget in
+`scripts/renderer-bundle.baseline.json` pins the measured eager size with a
+5% margin (`marginPercent`), so any regressing reintroduction fails both
+`node scripts/analyze-renderer-bundle.mjs --gate` and the
+`renderer-bundle-split.test.mjs` budget test.
+
+ES: los paneles pesados no se embeben en la entrada inline. Se sirven como
+chunks on-demand same-origin en `/panels/<name>.js` (allow-list en
+`server/routes/meta.mjs`, ensamblados server-side por `server/panels-lazy.mjs`)
+y los carga `ensurePanelChunk` en `renderer/core-panels.mjs` al activarse la
+tab: health/history/routers (tab Routers), guide (tab Guide),
+scene/bench-panel (tab Bench). El round 3 (#981) sacó el bloque de routers
+(`client-routers.mjs` + `client-routers-core.mjs`, 69.953 bytes) del bundle
+eager, que pasó de 229.879 a 162.203 bytes. El presupuesto en
+`scripts/renderer-bundle.baseline.json` fija la medida eager con un margen del
+5% (`marginPercent`), de modo que cualquier reintegración regresiva falla tanto
+`node scripts/analyze-renderer-bundle.mjs --gate` como el test de presupuesto
+de `renderer-bundle-split.test.mjs`.
+
+---
+
 ## `renderer/body-strings.mjs` — contrato / contract (issue #460)
 
 EN: extracted verbatim from `body.mjs` in #460 (shipped in PR #508). It owns the

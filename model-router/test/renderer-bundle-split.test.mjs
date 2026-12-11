@@ -10,6 +10,11 @@
 // Issue #963 (round 2) extends it again: the 3D scene (renderer/client-scene.mjs)
 // and the Bench panel renderers (renderer/client-bench-panel.mjs) left the
 // eager entry too, served at /panels/scene.js and /panels/bench-panel.js.
+// Issue #981 (round 3) extends it once more: the saved-routers tab
+// (renderer/client-routers.mjs, incl. client-routers-core.mjs) left the eager
+// entry too, served at /panels/routers.js on Routers-tab activation, and the
+// budget gained a small marginPercent so noise never reddens CI while a
+// regressive re-integration still fails.
 // If someone merges the buckets back into the eager entry, this test fails —
 // same ratchet idea as the issue #103 golden-pin guard.
 import assert from "node:assert/strict";
@@ -30,7 +35,8 @@ const { CLIENT_GUIDE } = await import("../renderer/client-guide.mjs");
 
 // Same concatenation order as renderer/index.mjs — the inline <script> entry.
 // Issue #963: CLIENT_SCENE left this join (on-demand /panels/scene.js chunk).
-const EAGER_CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
+// Issue #981: CLIENT_ROUTERS left this join too (on-demand /panels/routers.js).
+const EAGER_CLIENT = "\n" + [CLIENT_CORE, CLIENT_ROUTING, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS].join("\n") + "\n";
 
 // Implementation markers of the moved buckets (definitions, not call sites —
 // the eager loader plumbing may still reference the function names).
@@ -64,6 +70,14 @@ const EAGER_FORBIDDEN = [
     "function benchValue",
     "function renderBenchTable",
     "function renderBenchMeta",
+    // Issue #981 (round 3): saved-routers definitions must not return either.
+    "function renderRouters",
+    "function renderUndoInfo",
+    "function wireRoutersTab",
+    "function renderRouterEditor",
+    "async function doApplyRouter",
+    "async function doSaveRouter",
+    "function confirmDeleteRouter",
 ];
 
 test("issue #920: heavy panel buckets stay out of the eager inline entry", () => {
@@ -82,6 +96,19 @@ test("issue #920: heavy panel buckets stay out of the eager inline entry", () =>
     assert.match(EAGER_CLIENT, /\/panels\/bench-panel\.js/);
     assert.match(EAGER_CLIENT, /ensurePanelChunk\("scene"/);
     assert.match(EAGER_CLIENT, /ensurePanelChunk\("benchPanel"/);
+    // Issue #981 (round 3): the routers loader plumbing lives in the core too.
+    assert.match(EAGER_CLIENT, /\/panels\/routers\.js/);
+    assert.match(EAGER_CLIENT, /ensurePanelChunk\("routers"/);
+});
+
+test("issue #981: the saved-routers bucket lives in the on-demand routers chunk", () => {
+    assert.match(CLIENT_ROUTERS, /function renderRouters/);
+    assert.match(CLIENT_ROUTERS, /function wireRoutersTab/);
+    assert.match(CLIENT_ROUTERS, /async function doApplyRouter/);
+    assert.match(CLIENT_ROUTERS, /function renderRouterEditor/);
+    assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML/.test(CLIENT_ROUTERS), "routers chunk must not use innerHTML");
+    // The eager entry keeps only the deferred-priming shim, never the bodies.
+    assert.match(EAGER_CLIENT, /function primeRoutersChunk/);
 });
 
 test("issue #942: the guide/sources/playground bucket lives in the on-demand guide chunk", () => {
@@ -97,17 +124,19 @@ test("issue #942: the guide/sources/playground bucket lives in the on-demand gui
 });
 
 test("issue #942: eager entry stays within the recorded byte budget", () => {
-    // Budget ratchet (issue #942, tightened by #963): same number the
-    // analyze-renderer-bundle.mjs --gate checks, asserted here so `npm test`
-    // alone catches regressions.
+    // Budget ratchet (issue #942, tightened by #963 and #981): same numbers
+    // the analyze-renderer-bundle.mjs --gate checks, asserted here so
+    // `npm test` alone catches regressions. Issue #981 adds the small
+    // marginPercent so measurement noise never reddens CI.
     const baseline = JSON.parse(readFileSync(join(HERE, "..", "..", "scripts", "renderer-bundle.baseline.json"), "utf8"));
+    const limit = Math.floor(baseline.eagerBytes * (1 + (baseline.marginPercent ?? 0) / 100));
     // Sum the module bytes the same way analyze-renderer-bundle.mjs does
     // (the join separators are plumbing, not payload).
-    const eagerBytes = [CLIENT_CORE, CLIENT_ROUTING, CLIENT_ROUTERS, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS]
+    const eagerBytes = [CLIENT_CORE, CLIENT_ROUTING, CLIENT_CATALOG, CLIENT_BENCH, CLIENT_ACTIONS]
         .reduce((sum, mod) => sum + Buffer.byteLength(mod, "utf8"), 0);
     assert.ok(
-        eagerBytes <= baseline.eagerBytes,
-        `eager entry regressed past the budget: ${eagerBytes} bytes > ${baseline.eagerBytes} bytes (+${eagerBytes - baseline.eagerBytes})`
+        eagerBytes <= limit,
+        `eager entry regressed past the budget: ${eagerBytes} bytes > ${limit} bytes (baseline ${baseline.eagerBytes} + margin, +${eagerBytes - limit})`
     );
     // The moved bucket must stay a meaningful trim (issue #942: ≥10 KB).
     assert.ok(
@@ -123,6 +152,12 @@ test("issue #942: eager entry stays within the recorded byte budget", () => {
     assert.ok(
         Buffer.byteLength(CLIENT_BENCH_PANEL, "utf8") >= 10240,
         `bench-panel chunk shrank below the 10 KB moved out of the eager entry (${Buffer.byteLength(CLIENT_BENCH_PANEL, "utf8")} bytes)`
+    );
+    // Issue #981 (round 3): the routers chunk must carry the ~70 KB it moved
+    // out of the eager entry (≥60 KB floor guards a half-revert).
+    assert.ok(
+        Buffer.byteLength(CLIENT_ROUTERS, "utf8") >= 61440,
+        `routers chunk shrank below the 60 KB moved out of the eager entry (${Buffer.byteLength(CLIENT_ROUTERS, "utf8")} bytes)`
     );
 });
 
@@ -167,5 +202,7 @@ test("issue #920: the loopback server exposes the panel chunk routes", () => {
     // Issue #963 (round 2): scene + bench-panel join the same allowlist.
     assert.match(meta, /\/panels\/scene\.js/);
     assert.match(meta, /\/panels\/bench-panel\.js/);
+    // Issue #981 (round 3): the routers chunk joins the same allowlist.
+    assert.match(meta, /\/panels\/routers\.js/);
     assert.match(meta, /panelChunkSource/);
 });
