@@ -15,8 +15,8 @@ name: Round summary
 # tags. The fallback emits a workflow warning so the degradation is visible.
 #
 # Injection safety: workflow inputs reach `run:` scripts only through `env:`
-# variables, never through ${{ }} interpolation, and the issue number is
-# re-validated as a positive integer inside bash before use.
+# variables, never through inline double-curly interpolation, and the issue
+# number is re-validated as a positive integer inside bash before use.
 
 on:
   workflow_dispatch:
@@ -89,7 +89,7 @@ jobs:
             # Exact collection (issue #940): PRs are filtered by the round field
             # of .software-factory/state.json instead of the "since the last
             # tag" date heuristic. The content reaches the script via env, so
-            # no ${{ }} interpolation happens inside this bash block.
+            # no inline expression interpolation happens inside this bash block.
             printf '%s' "$STATE_JSON" > state.json
             if node -e '
               const state = JSON.parse(require("fs").readFileSync("state.json", "utf8"));
