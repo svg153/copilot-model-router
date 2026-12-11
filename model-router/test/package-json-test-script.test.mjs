@@ -74,8 +74,10 @@ test('package.json "test" script uses a quoted *.test.mjs glob, not a bare direc
     const command = pkg.scripts?.test ?? '';
     const problems = checkTestTargets(command);
     assert.deepEqual(problems, [], `bad --test target(s): ${problems.join('; ')}`);
-    // The glob must be quoted so the shell/runner passes it verbatim.
-    assert.match(command, /--test\s+"[^"]*\*\.test\.mjs[^"]*"/);
+    // The glob must be quoted so the shell/runner passes it verbatim. Node
+    // flags may sit between `--test` and the glob (e.g. the skip-summary
+    // reporter flags added by issue #978), so only the ordering is pinned.
+    assert.match(command, /--test\b[^"]*"[^"]*\*\.test\.mjs[^"]*"/);
 });
 
 // ---- 2. A bare-directory regression makes the guard fail ---------------------
