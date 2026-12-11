@@ -26,7 +26,7 @@ verificación de contraste de la paleta en `styles-constants.mjs`.
 
 | Archivo:línea (main) | Hallazgo | Motivo del diferimiento |
 |----------------------|----------|-------------------------|
-| `client-routers.mjs:52,70,85,89,93,106,110,113`; `client-routers-core.mjs:105,132` | Inputs/selects del panel de routers sin nombre accesible | Territorio de la issue #915 (panel en construcción en paralelo); se evita tocar `client-routers*` para no generar conflictos de merge. **Follow-up: «Historial/routers panel a11y» tras #915.** ✅ Resuelto en wave 2 (issue #938), ver sección inferior. |
+| `client-routers.mjs:52,70,85,89,93,106,110,113`; `client-routers-core.mjs:105,132` | Inputs/selects del panel de routers sin nombre accesible | Territorio de la issue #915 (panel en construcción en paralelo); se evita tocar `client-routers*` para no generar conflictos de merge. **Follow-up: «Historial/routers panel a11y» tras #915.** ✅ Resuelto en wave 2 (issue #938), ver sección inferior. Cierre definitivo de la deuda diferida de `client-routers*` en wave 4 (issue #982), ver sección final. |
 | `client-bench.mjs` (tabla bench, `th` con `role="button"` + `aria-sort` + `tabindex`) | Cabeceras ordenables sin `scope` | Patrón aceptado: el `role="button"` redefine la semántica de cabecera (la celda actúa como control ordenable y se autodescribe con `aria-sort`). Sin acción. |
 
 ## Verificado como conforme (sin cambios)
@@ -106,3 +106,48 @@ devuelto en el hallazgo 5 señalaría una fila que sigue en pantalla.
 7. Paleta: contraste AA (WCAG 2.1) de los tokens usados en los paneles.
 
 Goldens regenerados con `node scripts/update-goldens.mjs --yes`.
+
+---
+
+# Wave 4 — round 39 (issue #982): cierre de la deuda diferida de `client-routers*`
+
+Alcance: `model-router/renderer/client-routers-core.mjs` sobre `origin/main` (ff53cad).
+La auditoría round 36 (#917) dejó diferidos los hallazgos de `client-routers*` y la wave 2
+(#938) los cerró; esta wave aplica a las superficies que quedaron el patrón validado en
+#962 (comparador): nombres accesibles estables en controles dinámicos y gestión de foco
+tras repintar el panel, con tests estructurales y goldens.
+
+## Hallazgos corregidos en wave 4
+
+| # | Archivo (`client-routers-core.mjs`) | Hallazgo | Criterio | Fix |
+|---|-------------------------------------|----------|----------|-----|
+| 1 | `moveRouter` / `renderRouters` | Pulsar ▲/▼ repintaba la lista y destruía el botón pulsado: el foco caía al `<body>` y el usuario de teclado perdía su sitio; `persistRouterOrder()` volvía a repintar al guardar (mismo hallazgo 5 de wave 2, superficie #746) | 2.4.3 | Ids estables en los botones de reorden (`routerMoveUp<N>` / `routerMoveDown<N>`); `moveRouter` devuelve el foco al botón del mismo sentido en la nueva posición del router movido, con fallback al botón opuesto cuando el destino queda deshabilitado (extremo de la lista), y lo restaura de nuevo cuando `persistRouterOrder()` se asienta |
+| 2 | `renderRouters` (casilla de export en lote, #750) | Todas las tarjetas repetían el mismo nombre accesible («incluir en el export en lote»): un lector de pantalla no distinguía qué router selecciona la casilla | 4.1.2 / 2.4.6 | El nombre accesible incluye el router vía `L()`: «incluir «legacy» en el export en lote» / «include «legacy» in bulk export», usando `displayName` cuando existe |
+
+## Verificado como conforme (sin cambios)
+
+- Modales de importar/aplicar: `modalChrome` (#749) ya aporta `role="dialog"` +
+  `aria-modal` + `aria-label`, focus trap, cierre con Escape/fondo y devolución del foco
+  al disparador; cada modal enfoca su acción primaria.
+- Filas de ruta: `role="group"` + «Ruta N» (wave 2); «Quitar ruta» devuelve el foco a
+  «+ Añadir ruta» (wave 2).
+- Lista de routers guardados: `role="list"` + `aria-label`, tarjetas `role="listitem"`,
+  estado vacío `role="presentation"` (wave 2).
+- Estados espejados en `aria-live="polite"` (#767) y anuncios del preview de importación.
+- Sin `innerHTML` en `client-routers*.mjs`: todo el DOM se construye con `el()` y
+  `textContent` (fijado además por test en wave 4).
+- Todas las cadenas dinámicas pasan por `L(es, en)`: el par i18n ES/EN está completo
+  (fijado por test de variante EN en wave 4).
+
+## Tests
+
+`model-router/test/renderer-a11y.test.mjs` ampliado (+3 tests, 25 en total):
+
+1. ▲/▼ devuelve el foco al botón del mismo sentido tras reordenar (ids estables,
+   fallback en el extremo, restauración tras `persistRouterOrder()` se asienta).
+2. La casilla de export en lote incluye el nombre del router en su nombre accesible
+   (variante ES) y el chunk no asigna `innerHTML`.
+3. La variante EN anuncia «include «…» in bulk export».
+
+Goldens regenerados con `node scripts/update-goldens.mjs --yes`
+(client-routers-core.js, client-routers.js, renderer.html).
