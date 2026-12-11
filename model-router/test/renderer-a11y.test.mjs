@@ -321,12 +321,12 @@ test("salud: los controles del panel tienen nombre accesible y la tabla enlaza s
     assertSweep(document.nodes.get("routerHealth"), "salud");
 });
 
-function mountRoutersTab(routers) {
+function mountRoutersTab(routers, localeL = L) {
     const document = makeDocument(["routersList", "routerEditor", "routersUndoInfo"]);
     const sandbox = {
         console,
         document,
-        L,
+        L: localeL,
         routers,
         routersRevision: 7,
         routersUndos: 2,
@@ -472,6 +472,88 @@ test("routers: quitar/añadir ruta conserva el modo edición y el originalName (
         "originalName sobrevive a los repintados de quitar/añadir ruta");
     assert.deepEqual(posts[0].body.routes.map((r) => r.name), ["b"],
         "el splice y el push del draft se conservan en el guardado");
+});
+
+test("routers: ▲/▼ devuelve el foco al botón del mismo sentido tras reordenar (#982)", async () => {
+    // Wave 4 (round 39): el repintado de moveRouter destruía el botón pulsado
+    // y el foco caía a <body> (hallazgo 5 de #938, mismo patrón que arregló
+    // #962 en el comparador). Tres routers para que el destino nunca esté en
+    // un extremo deshabilitado.
+    const three = [
+        { ...routersFixture[0], priority: 1 },
+        { ...routersFixture[1], priority: 2 },
+        {
+            name: "extra", switching: "manual", priority: 3,
+            routes: [{ name: "a", models: ["m1"], effort: "", when: "", guidance: "", enforcement: "preferred" }],
+        },
+    ];
+    const { sandbox, document } = mountRoutersTab(three);
+    sandbox.post = async () => ({ revision: "rev-982" });
+    sandbox.fetch = async () => { throw new Error("sin red en el sandbox"); };
+    sandbox.renderAll = () => sandbox.renderRouters();
+    sandbox.refreshRoutersFromServer = async () => "";
+    // El repintado crea botones nuevos y el getElementById del stub solo
+    // conoce el mapa estático de ids: además se busca en el árbol renderizado
+    // por attrs.id (misma técnica que el stub de querySelectorAll de #962).
+    const listHost = document.nodes.get("routersList");
+    const origGet = document.getElementById;
+    document.getElementById = (id) => {
+        const direct = origGet(id);
+        if (direct) return direct;
+        let found = null;
+        walk(listHost, (n) => { if (!found && n.attrs && n.attrs.id === id) found = n; });
+        return found;
+    };
+    sandbox.renderRouters();
+
+    assert.ok(document.getElementById("routerMoveDown0"), "la primera tarjeta expone «routerMoveDown0»");
+    await sandbox.moveRouter(0, 1);
+
+    assert.equal(sandbox.routers.map((r) => r.name).join(","), "legacy,default,extra",
+        "el reorden surte efecto");
+    const down1 = document.getElementById("routerMoveDown1");
+    assert.ok(down1, "tras repintar existe «routerMoveDown1» en la nueva posición");
+    assert.equal(down1.focuses, 1, "el foco vuelve al «▼ Bajar» en la nueva posición");
+
+    // Segunda subida: desincronizamos las prioridades locales para que
+    // persistRouterOrder vuelva a guardar y repintar (como tras un guardado
+    // real). El destino (índice 0) deja «▲ Subir» deshabilitado, así que el
+    // foco cae en el fallback «▼ Bajar» de la misma tarjeta.
+    sandbox.routers.forEach((r) => { r.priority = 0; });
+    await sandbox.moveRouter(1, -1);
+    const up0 = document.getElementById("routerMoveUp0");
+    assert.equal(up0.disabled, true, "en el extremo «▲ Subir» queda deshabilitado");
+    const down0 = document.getElementById("routerMoveDown0");
+    assert.ok(down0, "tras repintar existe «routerMoveDown0» en la nueva posición");
+    assert.equal(down0.focuses, 1, "el foco vuelve al control de reorden de la tarjeta movida");
+});
+
+test("routers: la casilla de export en lote incluye el nombre del router en su nombre accesible (#982)", () => {
+    // Wave 4 (round 39): antes todas las tarjetas repetían «incluir en el
+    // export en lote» y un lector de pantalla no distinguía la casilla
+    // (WCAG 4.1.2 / 2.4.6).
+    const { sandbox, document } = mountRoutersTab(routersFixture);
+    sandbox.renderRouters();
+
+    const spans = collect(document.nodes.get("routersList"), "span").map((s) => s.textContent);
+    assert.ok(spans.includes("incluir «Por defecto» en el export en lote"),
+        "la tarjeta con displayName nombra al router");
+    assert.ok(spans.includes("incluir «legacy» en el export en lote"),
+        "la tarjeta sin displayName nombra al router por name");
+    // Regla dura del renderer: DOM APIs/textContent, nunca innerHTML.
+    assert.ok(!/\.\s*innerHTML\s*=/.test(CLIENT_ROUTERS),
+        "el chunk de routers no asigna innerHTML");
+});
+
+test("routers i18n: la variante EN anuncia «include «…» in bulk export» (#982)", () => {
+    const { sandbox, document } = mountRoutersTab(routersFixture, (es, en) => en);
+    sandbox.renderRouters();
+
+    const spans = collect(document.nodes.get("routersList"), "span").map((s) => s.textContent);
+    assert.ok(spans.includes("include «Por defecto» in bulk export"),
+        "EN: la tarjeta con displayName anuncia el nombre");
+    assert.ok(spans.includes("include «legacy» in bulk export"),
+        "EN: la tarjeta sin displayName anuncia el name");
 });
 
 test("paneles: la paleta usada cumple contraste AA (WCAG 2.1) sobre el fondo del panel (#938)", () => {

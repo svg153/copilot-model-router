@@ -136,7 +136,15 @@ function renderRouters() {
           checked: Boolean(bulkSelection[router.name]),
           onchange: function (event) { setBulkSelection(router.name, event.target.checked); }
         }),
-        el("span", { className: "tiny muted", textContent: L("incluir en el export en lote", "include in bulk export") })
+        // Issue #982 (wave 3, a11y r36): el nombre accesible incluye el
+        // router; si no, todas las tarjetas repiten el mismo nombre y un
+        // lector de pantalla no distingue qué router selecciona la casilla
+        // (WCAG 4.1.2 / 2.4.6).
+        el("span", {
+          className: "tiny muted",
+          textContent: L("incluir «" + (router.displayName || router.name) + "» en el export en lote",
+            "include «" + (router.displayName || router.name) + "» in bulk export")
+        })
       ]));
       card.append(el("strong", { textContent: router.displayName || router.name }));
       if (router.displayName) {
@@ -182,14 +190,18 @@ function renderRouters() {
           // los extremos. El orden local se persiste vía persistRouterOrder().
           var nav = [];
           if (routers.length > 1) {
+            // Issue #982 (wave 3, a11y r36): ids estables para que moveRouter
+            // pueda devolver el foco al botón del mismo sentido tras repintar.
             nav.push(el("button", {
               className: "mini", textContent: L("▲ Subir", "▲ Move up"),
               disabled: index === 0,
+              attrs: { id: "routerMoveUp" + index },
               onclick: function () { moveRouter(index, -1); }
             }));
             nav.push(el("button", {
               className: "mini", textContent: L("▼ Bajar", "▼ Move down"),
               disabled: index === routers.length - 1,
+              attrs: { id: "routerMoveDown" + index },
               onclick: function () { moveRouter(index, 1); }
             }));
           }
@@ -300,7 +312,28 @@ function moveRouter(index, delta) {
   var moved = routers.splice(index, 1)[0];
   routers.splice(target, 0, moved);
   renderRouters();
-  return persistRouterOrder();
+  // Issue #982 (wave 3, a11y r36): el repintado destruye el botón ▲/▼ pulsado
+  // y el foco cae a <body> (mismo hallazgo 5 de #938; el comparador #962 ya
+  // restauraba el foco tras reordenar). Devolvemos el foco al botón del mismo
+  // sentido en la nueva posición del router movido (id estable); si quedó
+  // deshabilitado (extremo de la lista), el fallback es el botón opuesto de la
+  // misma tarjeta. persistRouterOrder() repinta de nuevo al guardar, así que
+  // se restaura también al asentarse.
+  var focusId = delta < 0 ? "routerMoveUp" + target : "routerMoveDown" + target;
+  var fallbackId = delta < 0 ? "routerMoveDown" + target : "routerMoveUp" + target;
+  function restoreMoveFocus() {
+    var btn = document.getElementById(focusId);
+    if (btn && btn.disabled) btn = document.getElementById(fallbackId);
+    if (btn && !btn.disabled && typeof btn.focus === "function") {
+      try { btn.focus(); } catch (_) { /* el foco es best-effort */ }
+    }
+  }
+  restoreMoveFocus();
+  var settled = persistRouterOrder();
+  return Promise.resolve(settled).then(function (warning) {
+    restoreMoveFocus();
+    return warning;
+  });
 }
 
 /**
