@@ -416,3 +416,41 @@ Cuando cambies una constante de timing, actualiza el comentario del test y
 esta política a la vez, y corre el test afectado al menos tres veces
 (`node --test`) antes de commitear — una corrida no es evidencia de
 estabilidad.
+
+## 5. Hermetic installer cleanup tests / Tests herméticos de limpieza del instalador
+
+EN: `model-router/test/install-temp-cleanup.test.mjs` guards the issue #958
+guarantee that `install.ps1` removes its `%TEMP%` download directory on every
+exit path. Since issue #976 the behavioral layer is hermetic: it makes zero
+network calls and runs the tests sequentially. Instead of driving the real
+installer against a live download (the old shape 404-ed against a nonexistent
+repo and could flake without network access), the test creates a real temp
+directory in `os.tmpdir()` named with the installer's convention, executes the
+actual `Remove-Item` cleanup statement extracted from `install.ps1`'s
+`finally` block against it inside a simulated try/finally — once with a thrown
+"download failure" and once on the success path — and asserts that no
+`model-router-install-*` residue survives and that the temp folder root stays
+intact. Every simulated directory carries a unique per-run token
+(`pid-timestamp`), so parallel suite files can never pollute the before/after
+comparison. The only network-free dependency is `pwsh` (skipped when absent,
+like `install-backup-restore`). `install-backup-restore.test.mjs` remains the
+only test that drives the real `install.ps1` end to end (see `docs/ci.md`).
+
+ES: `model-router/test/install-temp-cleanup.test.mjs` protege la garantía de
+la issue #958 de que `install.ps1` elimina su directorio de descarga en
+`%TEMP%` en toda ruta de salida. Desde la issue #976 la capa comportamental
+es hermética: cero llamadas de red y los tests se ejecutan en secuencia. En
+vez de arrancar el instalador real contra una descarga en vivo (la forma
+antigua daba 404 contra un repo inexistente y podía flaquear sin acceso a
+red), el test crea un directorio temporal real en `os.tmpdir()` con el
+nombre de convención del instalador, ejecuta sobre él la sentencia real
+`Remove-Item` de limpieza extraída del bloque `finally` de `install.ps1`
+dentro de un try/finally simulado — una vez con un "fallo de descarga"
+lanzada y una vez en la ruta de éxito — y comprueba que no sobrevive ningún
+residuo `model-router-install-*` y que la raíz de la carpeta temporal queda
+intacta. Cada directorio simulado lleva un token único por corrida
+(`pid-timestamp`), de modo que ficheros de la suite que corren en paralelo
+nunca pueden contaminar la comparación antes/después. La única dependencia
+sin red es `pwsh` (se omite si no está, igual que `install-backup-restore`).
+`install-backup-restore.test.mjs` sigue siendo el único test que arranca el
+auténtico `install.ps1` de punta a punta (ver `docs/ci.md`).
