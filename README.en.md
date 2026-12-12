@@ -129,6 +129,25 @@ per router) and managed from the canvas **Routers** tab.
   keep their static position — the probe never blocks the main response. The
   measurements are exposed offline in the `latencies` field of
   `GET /failover/export` (`{ model, latencyMs }`, no provider text).
+- **Model comparator `GET /compare/models` (issues #943/#961/#979)**: token-guarded
+  endpoint (`X-Router-Token`; `401` without a valid token, 30/min budget and
+  `Cache-Control: no-store`) that merges the catalog with the latency probe: one row
+  per model with cost (`input`/`output`), `latencyMs` («n/d» while the probe is off)
+  and `trend` aggregated from the persisted sample ring (`latency-history.json`,
+  issue #961). Since #979 the `trend.recent` field carries the ring tail (≤24 rounded
+  latencies, oldest-first) that the renderer draws as a decorative text sparkline in
+  the trend column — no extra network calls. Full contract in
+  [`docs/architecture/server.md`](docs/architecture/server.md) and
+  [`docs/server-internals.md`](docs/server-internals.md).
+- **Lazy panel chunks (issues #920 → #981)**: heavy panels are not embedded in the
+  inline entry: they ship on-demand as `/panels/<name>.js` (allow-list
+  `PANEL_CHUNK_NAMES` in `model-router/server/routes/meta.mjs`, assembled by
+  `model-router/server/panels-lazy.mjs`) and are loaded by `ensurePanelChunk` when the tab
+  activates. Round 3 (#981) moved the routers bucket (69,953 bytes) out of the eager
+  bundle, shrinking it from 229,879 to 162,203 bytes; the budget in
+  `scripts/renderer-bundle.baseline.json` (5% margin) fails any regressing
+  reintroduction. Detail in
+  [`docs/architecture/renderer.md`](docs/architecture/renderer.md).
 - **Canvas «Historial» panel (issue #915)**: the routers tab gains a «Historial»
   panel that lists the durable change log of #786/#898 via `GET /routers/history`
   (token-guarded, optional curated `limit` —positive integer clamped to 200; an
@@ -720,6 +739,14 @@ the unit tests, `npm run e2e` boots the **real** server on an ephemeral `127.0.0
 a temporary `COPILOT_HOME` and drives the flows end to end over HTTP; `npm run smoke` only
 checks syntax, so the e2e run is the functional gate. Static analysis runs with
 `npm run lint`, gated by a `lint` job in `.github/workflows/test.yml` (issue #199).
+
+Since round 39, `npm test` also loads the
+`scripts/lib/skip-summary-reporter.mjs` reporter (issue #978): at the end of the run
+it prints a `SKIPPED TESTS (n)` block listing every skipped test with its declared
+reason — every skip MUST carry a textual reason via `{ skip: 'reason' }` (convention
+in [`docs/testing.md`](docs/testing.md), section 6). And since #977 the e2e suite
+covers the curated 412/`ClientError` conflict flow and multi-step undo/redo chains
+(detail in [`docs/e2e.md`](docs/e2e.md), section 6).
 
 The client half of the loop runs with `npm run e2e:renderer` through the
 `scripts/test-renderer-flows.mjs` wrapper: each flow is mounted against the real
