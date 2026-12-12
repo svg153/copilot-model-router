@@ -12,10 +12,11 @@ import { CLIENT_CATALOG } from "../renderer/client-catalog.mjs";
 import { CLIENT_BENCH_PANEL } from "../renderer/client-bench-panel.mjs";
 import { CLIENT_COMPARE } from "../renderer/client-compare.mjs";
 import { CLIENT_HISTORY } from "../renderer/client-history.mjs";
+import { CLIENT_GUIDE } from "../renderer/client-guide.mjs";
 import { CLIENT_HEALTH } from "../renderer/client-health.mjs";
 import { CLIENT_MODAL } from "../renderer/client-modal.mjs";
 import { CLIENT_ROUTERS } from "../renderer/client-routers.mjs";
-import { barTopHtml, routersHtml } from "../renderer/body-strings.mjs";
+import { barTopHtml, benchHtml, guideHtml, routersHtml } from "../renderer/body-strings.mjs";
 import { STYLES } from "../renderer/styles.mjs";
 
 const L = (es) => es;
@@ -923,5 +924,147 @@ test("sweep wave 3 (comparador): cabeceras ordenables y panel cumplen los roles 
     assert.ok(vendorDots.length > 0, "las filas vendor llevan su chip de color");
     for (const dot of vendorDots) {
         assert.equal(dot.textContent, "", "el chip es decorativo: el nombre lo aporta la celda");
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #993 (wave 5): sweep estructural de los paneles Comparativa y el
+// Playground de la pestaña Guía (simulación en seco, #896). Mismo patrón vm
+// que el resto del archivo: el comparador se evalúa con CORE_DOM + CLIENT_COMPARE
+// (mountCompare) y el Playground con el init top-level de CLIENT_GUIDE, que
+// nombra el grupo de controles vía L() cuando el chunk llega.
+// ---------------------------------------------------------------------------
+
+function mountPlayground({ fetchStub } = {}) {
+    const document = makeDocument([
+        "pgControls", "pgRun", "guideTabs", "pgRouter", "pgPrompt", "pgStatus", "pgResult",
+    ]);
+    // Los roles vienen del markup estático (guideHtml); el stub no parsea HTML.
+    document.nodes.get("pgControls").attrs.role = "group";
+    document.nodes.get("pgStatus").attrs.role = "status";
+    const sandbox = {
+        console,
+        document,
+        L,
+        routers: [{ name: "legacy", displayName: "Legacy" }],
+        friendlyError: (error) => `fallo: ${(error && error.message) || error}`,
+    };
+    createContext(sandbox);
+    runInContext(CORE_DOM + "\n" + CLIENT_GUIDE, sandbox);
+    // CORE_DOM trae su propio fetchWithTimeout (AbortController, red real); el
+    // stub se asigna después para que runPlayground lo use al invocarse.
+    sandbox.fetchWithTimeout = fetchStub || (async () => { throw new Error("sin red en el sandbox"); });
+    return { sandbox, document };
+}
+
+test("sweep wave 5 (playground): campos con label, grupo nombrado y estado en región viva (#993)", () => {
+    const html = guideHtml();
+    // Cada campo del formulario declara su <label for> (1.3.1 / 4.1.2).
+    for (const id of ["pgRouter", "pgPrompt"]) {
+        assert.ok(html.includes(`<label for="${id}"`), `playground: existe <label for="${id}">`);
+        assert.ok(html.includes(`id="${id}"`), `playground: existe el campo ${id}`);
+    }
+    // El grupo de controles declara su rol en el markup estático; el nombre lo
+    // aporta el chunk vía L() (aria-label bilingüe; 1.3.1).
+    assert.ok(html.includes(`<div class="pg-controls" id="pgControls" role="group">`),
+        "playground: pg-controls declara role=group");
+    // El estado anuncia la simulación de forma asíncrona (4.1.3).
+    assert.ok(html.includes(`<span id="pgStatus" class="status" role="status">`),
+        "playground: pgStatus anuncia cambios con role=status");
+
+    const { sandbox, document } = mountPlayground();
+    const controls = document.nodes.get("pgControls");
+    assert.ok(controls.attrs["aria-label"],
+        "playground: el chunk nombra el grupo con L() al llegar");
+    assertRoleSweep(controls, "playground/pgControls");
+
+    // Las opciones se construyen con el()/textContent — nunca innerHTML.
+    sandbox.renderPlaygroundRouters();
+    const options = collect(document.nodes.get("pgRouter"), "option");
+    assert.equal(options.length, 2, "router activo + routers guardados");
+    assert.ok(options.every((option) => String(option.textContent).length > 0),
+        "cada option anuncia su texto");
+    assert.ok(!/\.\s*innerHTML\s*=/.test(CLIENT_GUIDE), "el chunk de la guía no asigna innerHTML");
+});
+
+test("playground #993: la simulación anuncia el éxito y el error en la región de estado (#993)", async () => {
+    const okMount = mountPlayground({
+        fetchStub: async () => ({
+            ok: true,
+            json: async () => ({ router: "legacy", route: "execute", model: "gpt-6.2-sol", effort: "medium", reason: "Prueba" }),
+        }),
+    });
+    okMount.document.nodes.get("pgPrompt").value = "revisar código";
+    okMount.sandbox.runPlayground();
+    // runPlayground no devuelve promesa: se espera a que drene la cadena .then.
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+
+    const status = okMount.document.nodes.get("pgStatus");
+    assert.equal(status.attrs.role, "status", "el estado es una región de anuncios");
+    assert.ok(status.textContent.includes("Simulación lista"),
+        "el estado anuncia que la simulación terminó");
+    assert.equal(status.dataset.tone, "ok", "el tono ok tiñe el anuncio");
+    assert.equal(collect(okMount.document.nodes.get("pgResult"), "dd").length, 5,
+        "el resultado expone router/ruta/modelo/esfuerzo/motivo");
+
+    // Camino de fallo: el error se anuncia en la misma región (4.1.3).
+    const errMount = mountPlayground(); // fetchWithTimeout lanza por defecto
+    errMount.sandbox.runPlayground();
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    const errStatus = errMount.document.nodes.get("pgStatus");
+    assert.ok(errStatus.textContent.includes("fallo:"), "el error se anuncia en la misma región");
+    assert.equal(errStatus.dataset.tone, "err", "el tono err tiñe el anuncio");
+});
+
+test("sweep wave 5 (comparador): la tabla se anuncia con nombre y el meta es región de estado (#993)", () => {
+    assert.ok(benchHtml().includes(`<div class="note" id="compareMeta" role="status" hidden></div>`),
+        "comparador: compareMeta anuncia cambios con role=status");
+
+    const { sandbox, document } = mountCompare();
+    sandbox.renderCompareTable();
+    const table = document.nodes.get("compareTable");
+    assert.ok(String(table.attrs["aria-label"] || "").length > 0,
+        "comparador: la tabla se anuncia con aria-label");
+    sandbox.renderCompareTable();
+    assert.ok(String(table.attrs["aria-label"] || "").length > 0,
+        "comparador: el nombre sobrevive al re-render");
+    assertRoleSweep(table, "comparador/wave5");
+});
+
+test("sweep wave 5 (contraste): los tonos del chip .status cumplen AA sobre fondo tintado (#993)", () => {
+    function luminance(hex) {
+        const value = hex.replace("#", "");
+        const [r, g, b] = [0, 2, 4].map((i) => parseInt(value.slice(i, i + 2), 16) / 255)
+            .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    function ratio(fg, bg) {
+        const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+    // color-mix(in srgb, X 10%, transparent) compuesto sobre el fondo blanco del panel.
+    function mixOverWhite(color) {
+        const value = color.replace("#", "");
+        const channels = [0, 2, 4].map((i) =>
+            Math.round(0.1 * parseInt(value.slice(i, i + 2), 16) + 0.9 * 255));
+        return "#" + channels.map((v) => v.toString(16).padStart(2, "0")).join("");
+    }
+    // Chip base: texto muted sobre fondo #f6f8fa (pgStatus sin tono).
+    assert.ok(STYLES.includes("#59636e") && STYLES.includes("#f6f8fa"),
+        "los tokens muted/#f6f8fa del chip siguen en la paleta");
+    const chip = ratio("#59636e", "#f6f8fa");
+    assert.ok(chip >= 4.5, `muted sobre chip #f6f8fa: ratio ${chip.toFixed(2)} < 4.5`);
+    // Tonos del chip: texto sobre su propio fondo color-mix 10%. ok/warn usan
+    // variantes más oscuras que los tokens globales (4.43/4.29 → AA).
+    const chipTones = [["#17753a", "ok"], ["#8a5b00", "warn"], ["#cf222e", "err"]];
+    for (const [hex, label] of chipTones) {
+        assert.ok(STYLES.includes(hex), `el tono ${hex} (${label}) sigue en la paleta`);
+        const value = ratio(hex, mixOverWhite(hex));
+        assert.ok(value >= 4.5, `tono ${label} sobre fondo tintado: ratio ${value.toFixed(2)} < 4.5`);
+    }
+    // Los tokens puros siguen usándose en .sub[data-tone] sobre fondo blanco.
+    for (const hex of ["#1a7f37", "#9a6700", "#cf222e"]) {
+        const value = ratio(hex, "#ffffff");
+        assert.ok(value >= 4.5, `token ${hex} sobre blanco: ratio ${value.toFixed(2)} < 4.5`);
     }
 });

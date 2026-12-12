@@ -151,3 +151,52 @@ tras repintar el panel, con tests estructurales y goldens.
 
 Goldens regenerados con `node scripts/update-goldens.mjs --yes`
 (client-routers-core.js, client-routers.js, renderer.html).
+
+---
+
+# Wave 5 — round 40 (issue #993): roles, foco y contraste en Comparativa y Playground
+
+Alcance: `model-router/renderer/` sobre `origin/main` (916028f). Superficies: el panel
+Comparativa (pestaña Bench, `body-strings-bench.mjs` + `client-compare.mjs`) y el
+Playground de la pestaña Guía (simulación en seco #896, `body-strings-guide.mjs` +
+`client-guide.mjs`). Se amplía el sweep estructural de #946/#962 a ambas superficies con
+el mismo patrón vm de `renderer-a11y.test.mjs`.
+
+## Hallazgos corregidos en wave 5
+
+| # | Archivo:línea | Hallazgo | Criterio | Fix |
+|---|---------------|----------|----------|-----|
+| 1 | `body-strings-bench.mjs:65` | El meta del comparador (`compareMeta`) comunica el estado de la tabla (conteo, sonda, tendencia, degradación) pero no era región de anuncios: los cambios tras ordenar/cargar no se anunciaban | 4.1.3 | `role="status"` en `#compareMeta` |
+| 2 | `client-compare.mjs:74` | La tabla del comparador no tenía nombre accesible: un lector de pantalla la anunciaba como «tabla» sin decir qué contiene | 4.1.2 / 1.1.1 | `aria-label` bilingüe vía `L()` en cada render (sobrevive al re-render) |
+| 3 | `body-strings-guide.mjs:27` | El grupo de controles del Playground (`pg-controls`) no declaraba rol ni nombre: el selector, el prompt y «Simular decisión» quedaban sin agrupar semánticamente | 1.3.1 / 4.1.2 | `role="group"` + `id="pgControls"` en el markup; el chunk nombra el grupo con `aria-label` bilingüe vía `L()` al cargarse |
+| 4 | `body-strings-guide.mjs:36` | `pgStatus` (resultado de la simulación: «Simulando…», éxito con tono ok, error con tono err) no era región de anuncios | 4.1.3 | `role="status"` en `#pgStatus` |
+| 5 | `styles-constants.mjs:84-93` | Los tonos ok/warn del chip `.status` (#1a7f37 4.43:1, #9a6700 4.29:1) no cumplían AA sobre su propio fondo `color-mix 10%` (el chip lo usa el Playground y los avisos de routers) | 1.4.3 | Texto del chip en verde #17753a (5.00:1) y ámbar #8a5b00 (5.12:1); el token puro sigue en `.sub[data-tone]` sobre blanco (conforme) |
+
+## Verificado como conforme (sin cambios)
+
+- Orden de foco del comparador: cada `th` ordenable es `role="button"` + `tabindex="0"` +
+  `aria-sort`, y el repintado devuelve el foco a la cabecera pulsada (#962, waves 1-3).
+- Labels `<label for>` de `pgRouter`/`pgPrompt` (`body-strings-guide.mjs:29,32`), botón
+  «Simular decisión» con texto accesible, tabpanel del Playground con
+  `role="tabpanel"` + `aria-labelledby` (#737).
+- El Playground construye todo su DOM con `el()`/`textContent`/`clear()` — cero
+  `innerHTML` (fijado por test en wave 5, igual que el comparador en #962).
+- Chip `.status` base: texto muted #59636e sobre #f6f8fa = 5.74:1 (conforme); rojo err
+  #cf222e sobre fondo tintado = 4.57:1 (conforme, sin cambio).
+- Anuncios ya existentes en la onda de regiones vivas (#749/#767) no se tocaron.
+
+## Tests
+
+`model-router/test/renderer-a11y.test.mjs` ampliado (+4 tests, 31 en total):
+
+1. Sweep playground: labels estáticos, `role=group` nombrado por el chunk vía `L()`,
+   `pgStatus` como región de anuncios, opciones construidas sin `innerHTML`.
+2. `runPlayground` anuncia el éxito («Simulación lista», tono ok, 5 pares dt/dd) y el
+   error (mismo mensaje traducido por `friendlyError`, tono err) en la región de estado.
+3. Sweep comparador: `compareMeta` con `role=status` en el markup y la tabla con
+   `aria-label` que sobrevive al re-render; `assertRoleSweep` genérico.
+4. Contraste wave 5: chip base muted/#f6f8fa y tonos ok/warn/err sobre su fondo
+   `color-mix 10%` ≥ 4.5:1, con los tokens puros verificados sobre blanco.
+
+Goldens regenerados con `node scripts/update-goldens.mjs --yes`
+(body.html, renderer.html, styles.css, client-compare.js, client-guide.js).
