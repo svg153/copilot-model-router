@@ -10,6 +10,10 @@ release, so its entries mirror the published release notes.
 
 Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.md).
 
+## [1.0.197] - 2026-12-12
+
+- fix(ci): keep cross-drive paths absolute in repoRelativePath ([#1003](https://github.com/svg153/copilot-model-router/pull/1003))
+
 ## [1.0.196] - 2026-12-11
 
 - perf(renderer): lazy-load the routers chunk (bundle budget round 3) (#988)
@@ -63,14 +67,4 @@ Versiones anteriores / Older releases: [CHANGELOG-history.md](CHANGELOG-history.
 - perf(routing): caché de normalización del catálogo con TTL (#894) ([#911](https://github.com/svg153/copilot-model-router/pull/911))
 - feat(routers): panel de salud de routers — drift + último failover + pins + métricas (#890) ([#912](https://github.com/svg153/copilot-model-router/pull/912))
 - feat(server): export JSON del failover trail/histórico para análisis offline (#891) ([#913](https://github.com/svg153/copilot-model-router/pull/913))
-
-## [1.0.192] - 2026-12-09
-
-- perf(bench): routing-resolution y HTTP round-trip latency budgets (issue #880) ([#888](https://github.com/svg153/copilot-model-router/pull/888))
-- docs: document fallbackOrder editing UI and failover observability in README ES+EN (issue #881) ([#887](https://github.com/svg153/copilot-model-router/pull/887))
-- fix(workflow): emit servedBy/fallbackUsed on routerDecide failure path (issue #876) ([#886](https://github.com/svg153/copilot-model-router/pull/886))
-- feat(routing): opt-in stale model-id drift detection (issue #878) ([#885](https://github.com/svg153/copilot-model-router/pull/885))
-- feat: surface failover trail (servedBy/fallbackUsed/attempts) in renderer ([#883](https://github.com/svg153/copilot-model-router/pull/883))
-- feat(profiles): prompt-safety validation on router profile import/export (issue #879) ([#884](https://github.com/svg153/copilot-model-router/pull/884))
-- fix(workflow): routerDecide fails over on the decided router's fallbackOrder (#875) ([#882](https://github.com/svg153/copilot-model-router/pull/882))
 
