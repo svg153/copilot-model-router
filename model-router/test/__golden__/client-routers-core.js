@@ -69,11 +69,79 @@ function applyBroadcastRoutersUndos(data) {
   renderUndoInfo();
 }
 
+// Issue #994: búsqueda y filtro por proveedor en el panel Routers. El estado
+// vive en memoria (igual que bulkSelection): filtrar nunca escribe en disco y
+// el filtro se reconstruye en cada repintado con los proveedores presentes.
+var ROUTERS_SEARCH_DEBOUNCE_MS = 120;
+var routersSearchTimer = null;
+var routersFilters = { search: "", provider: "all" };
+
+/** Proveedor de un id de modelo: el prefijo antes de "/", como providerOf en core-filtering. */
+function routerProviderOf(modelId) {
+  var id = String(modelId || "");
+  var slash = id.indexOf("/");
+  return slash > 0 ? id.slice(0, slash) : "copilot";
+}
+
+/** Un router pertenece a un proveedor cuando algún modelo de alguna ruta lo es. */
+function routerHasProvider(router, provider) {
+  return (router.routes || []).some(function (route) {
+    return (route.models || []).some(function (modelId) { return routerProviderOf(modelId) === provider; });
+  });
+}
+
+/** Un router pasa el filtro si su proveedor coincide y el texto buscado (sin
+ *  distinguirse mayúsculas) aparece en nombre, displayName, descripción o en
+ *  alguna ruta (nombre, modelos y condición when). */
+function routerMatchesFilters(router) {
+  if (routersFilters.provider !== "all" && !routerHasProvider(router, routersFilters.provider)) return false;
+  var query = routersFilters.search.trim().toLowerCase();
+  if (!query) return true;
+  var bits = [router.name, router.displayName, router.description];
+  (router.routes || []).forEach(function (route) {
+    bits.push(route.name, route.when, (route.models || []).join(" "));
+  });
+  return bits.filter(Boolean).join(" ").toLowerCase().indexOf(query) >= 0;
+}
+
+/** Proveedores presentes entre los modelos de los routers actuales, ordenados. */
+function routerProviders() {
+  var seen = Object.create(null);
+  routers.forEach(function (router) {
+    (router.routes || []).forEach(function (route) {
+      (route.models || []).forEach(function (modelId) { seen[routerProviderOf(modelId)] = true; });
+    });
+  });
+  return Object.keys(seen).sort();
+}
+
+/** Rellena el select del filtro de proveedor con «Todos» + los proveedores
+ *  presentes y su conteo. Si el proveedor elegido ya no existe entre los
+ *  routers, se resetea a «all» para no dejar la lista vacía por un filtro obsoleto. */
+function renderRoutersProviderFilter() {
+  var select = document.getElementById("routersProviderFilter");
+  if (!select) return;
+  var providers = routerProviders();
+  if (routersFilters.provider !== "all" && providers.indexOf(routersFilters.provider) < 0) {
+    routersFilters.provider = "all";
+  }
+  select.replaceChildren();
+  select.append(el("option", { value: "all", textContent: L("Todos", "All") + " (" + routers.length + ")" }));
+  providers.forEach(function (provider) {
+    var count = routers.filter(function (router) { return routerHasProvider(router, provider); }).length;
+    select.append(el("option", { value: provider, textContent: provider + " (" + count + ")" }));
+  });
+  select.value = routersFilters.provider;
+}
+
 function renderRouters() {
   renderUndoInfo();
+  renderRoutersProviderFilter();
   var host = clear("routersList");
   if (!host) return;
   var active = activeRouterName();
+  var visibleCount = 0;
+  routers.forEach(function (router) { if (routerMatchesFilters(router)) visibleCount += 1; });
   if (!routers.length) {
     // Issue #938 (a11y wave 2): sin tarjetas la lista deja de anunciarse
     // como lista (solo queda el mensaje de estado).
@@ -82,6 +150,16 @@ function renderRouters() {
       className: "sub",
       textContent: L("No hay routers guardados en extensions/model-router/routers/. Crea uno con el editor de abajo.",
         "No routers saved under extensions/model-router/routers/. Create one with the editor below.")
+    }));
+  } else if (visibleCount === 0) {
+    // Issue #994: la búsqueda o el filtro de proveedor excluyeron todos los
+    // routers — la lista deja de anunciarse como lista y solo queda el aviso,
+    // igual que el caso vacío de #938.
+    host.setAttribute("role", "presentation");
+    host.append(el("p", {
+      className: "sub",
+      textContent: L("Ningún router coincide con la búsqueda o el filtro de proveedor. Limpia el buscador o elige «Todos» en el filtro de proveedor para verlos de nuevo.",
+        "No router matches the search or the provider filter. Clear the search box or pick «All» in the provider filter to see them again.")
     }));
   } else {
     // Issue #938 (a11y wave 2): la pila de tarjetas es una lista ARIA con
@@ -124,6 +202,9 @@ function renderRouters() {
       })
     ]));
     routers.forEach(function (router, index) {
+      // Issue #994: los routers filtrados no se pintan, pero el índice sobre
+      // la lista completa se conserva para ▲/▼ y moveRouter.
+      if (!routerMatchesFilters(router)) return;
       var card = el("div", { className: "card", attrs: { role: "listitem" } });
       // Issue #750: casilla de selección por router para el export en lote.
       card.append(el("label", { style: { display: "flex", gap: "4px", alignItems: "center", marginBottom: "6px" } }, [
