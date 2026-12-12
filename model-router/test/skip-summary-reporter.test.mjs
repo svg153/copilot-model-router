@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     NO_REASON_MARKER,
@@ -61,6 +61,15 @@ test('repoRelativePath relativizes inside the cwd and keeps outside paths absolu
         'model-router/test/x.test.mjs');
     const outside = join(tmpdir(), 'outside.test.mjs');
     assert.equal(repoRelativePath(outside, repoRoot), outside);
+});
+
+test('repoRelativePath keeps cross-drive paths absolute (Windows CI D: workspace vs C: temp)', () => {
+    // CI checkouts live on D:\a\... while os.tmpdir() stays on C:\...;
+    // relative() then returns an absolute path instead of a '..' prefix,
+    // and the helper must not mangle it into forward slashes.
+    const cwd = sep === '\\' ? 'D:\\a\\copilot-model-router\\copilot-model-router' : '/repo';
+    const file = sep === '\\' ? 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\outside.test.mjs' : '/tmp/outside.test.mjs';
+    assert.equal(repoRelativePath(file, cwd), file);
 });
 
 // ---- end-to-end reporter run ------------------------------------------------
