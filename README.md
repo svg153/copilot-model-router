@@ -148,6 +148,24 @@ por fichero) y se administran desde la pestaña **Routers** del canvas.
   error) conservan su posición estática — la sonda nunca bloquea la respuesta
   principal. Las medidas se exponen offline en el campo `latencies` de
   `GET /failover/export` (`{ model, latencyMs }`, sin texto del proveedor).
+- **Comparador de modelos `GET /compare/models` (issues #943/#961/#979)**: endpoint
+  protegido por token (`X-Router-Token`; `401` sin token válido, presupuesto 30/min y
+  `Cache-Control: no-store`) que cruza el catálogo con la sonda de latencia: una fila
+  por modelo con coste (`input`/`output`), `latencyMs` («n/d» mientras la sonda esté
+  OFF) y `trend` agregado del anillo persistido de muestras (`latency-history.json`,
+  issue #961). Desde #979 el campo `trend.recent` trae la cola del anillo (≤24
+  latencias redondeadas, de la más antigua a la más reciente) que el renderer pinta
+  como sparkline de texto decorativa en la columna de tendencia — sin llamadas de red
+  extra. Contrato completo en [`docs/architecture/server.md`](docs/architecture/server.md)
+  y [`docs/server-internals.md`](docs/server-internals.md).
+- **Chunks de panel lazy (issues #920 → #981)**: los paneles pesados no se embeben en
+  la entrada inline: se sirven on-demand como `/panels/<name>.js` (allow-list
+  `PANEL_CHUNK_NAMES` en `model-router/server/routes/meta.mjs`, ensamblados por
+  `model-router/server/panels-lazy.mjs`) y los carga `ensurePanelChunk` al activarse la pestaña.
+  El round 3 (#981) sacó el bloque de routers (69.953 bytes) del bundle eager, que
+  bajó de 229.879 a 162.203 bytes; el presupuesto de
+  `scripts/renderer-bundle.baseline.json` (margen 5%) falla cualquier reintegración
+  regresiva. Detalle en [`docs/architecture/renderer.md`](docs/architecture/renderer.md).
 - **Panel «Historial» en el canvas (issue #915)**: la pestaña de routers incluye un panel
   «Historial» que lista el registro de cambios duradero de #786/#898 mediante
   `GET /routers/history` (con token, `limit` opcional curado —entero positivo clampado a
@@ -1161,6 +1179,14 @@ La limpieza es de lo mejor posible: cerrar el servidor y borrar el
 `COPILOT_HOME` temporal reintentan y avisan, sin fallar; un directorio bloqueado
 (`EBUSY` en Windows) ya no puede poner roja una tanda verde.
 `npm run smoke` solo comprueba sintaxis: esta suite e2e es el gate funcional.
+
+Desde el round 39, `npm test` carga además el reporter
+`scripts/lib/skip-summary-reporter.mjs` (issue #978): al terminar el run imprime un
+bloque `SKIPPED TESTS (n)` que lista cada test omitido con su motivo declarado — todo
+skip DEBE llevar un motivo textual vía `{ skip: 'reason' }` (convención en
+[`docs/testing.md`](docs/testing.md), sección 6). Y la tanda e2e cubre desde #977 el
+flujo de conflicto 412/`ClientError` curado y las cadenas multi-undo/redo de varios
+pasos (detalle en [`docs/e2e.md`](docs/e2e.md), sección 6).
 
 ES: el análisis estático se lanza con `npm run lint` (`eslint . --max-warnings 0`,
 issue #199): un conjunto de reglas de corrección — las recomendadas de JavaScript
