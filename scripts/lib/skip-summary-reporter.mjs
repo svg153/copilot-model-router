@@ -19,7 +19,7 @@
 // event stream (TestsStream) as the sole argument and prints whatever the
 // generator yields once the stream ends.
 
-import { relative, sep } from 'node:path';
+import { isAbsolute, relative, sep } from 'node:path';
 
 /** Marker used when a skip carries no textual reason (`skip: true`). */
 export const NO_REASON_MARKER =
@@ -90,7 +90,12 @@ export function renderSkipSummary(entries) {
  */
 export function repoRelativePath(file, cwd = process.cwd()) {
     const rel = relative(cwd, file);
-    return rel && !rel.startsWith('..') ? rel.split(sep).join('/') : file;
+    // relative() yields an absolute path when cwd and file are on different
+    // drives (Windows), so an isAbsolute guard is required alongside the '..'
+    // check before treating rel as inside the repo.
+    return rel && !rel.startsWith('..') && !isAbsolute(rel)
+        ? rel.split(sep).join('/')
+        : file;
 }
 
 export default async function* skipSummaryReporter(stream) {
