@@ -567,3 +567,56 @@ El fichero corre dentro de `npm test` (glob `model-router/test/**/*.test.mjs`) y
 en CI; se mantiene fuera de `scripts/e2e.mjs` para que las aserciones in-process sobrevivan
 las corridas de CI, igual que `e2e-lifecycle.test.mjs`. Sin `innerHTML`: el renderer se
 ejercita solo vía sus endpoints, según la spec de la issue.
+
+## 7. Lazy panel chunks e2e: chunk download and queued apply / E2E de los chunks lazy de paneles: descarga de chunk y apply encolado (issue #997)
+
+EN: model-router/test/e2e-lazy-panels.test.mjs walks the lazy-panel-chunk flow (#942,
+#981) against the **real** loopback server (throwaway COPILOT_HOME, injected catalog,
+no network mocks), covering both halves of the issue:
+
+- **HTTP half**: every allowlisted chunk (/panels/health.js … /panels/routers.js)
+  responds **200** with `content-type: text/javascript`, `cache-control: no-store` and
+  a stable marker from its renderer (e.g. `doApplyRouter` for the routers panel), with no
+  token echo and no filesystem path leak. Anything outside the allowlist (invented names,
+  case variants, prefix collisions, encoded traversal, wrong extensions) receives the
+  curated **404** `{code: "not-found"}` with the same no-leak/no-store guarantees, and
+  the server logs zero internal errors across the whole flow.
+- **Renderer half** (model-router/test/renderer-flows/panels-queued-apply.test.mjs):
+  `Ctrl+Enter` while the routers chunk has not landed **queues** the apply
+  (`panelChunks.routers.queue`), injects the `<script src="/panels/routers.js">` into
+  `document.head` exactly once, and writes nothing to the server. A second `Ctrl+Enter`
+  grows the queue without duplicating the injection. When the chunk lands (`load`), the
+  queue **flushes** and the queued apply completes through the real preview endpoint
+  (`/routers/apply-preview`) up to the confirmation modal — still no POST until the user
+  confirms. A failed chunk keeps its queue and the next `Ctrl+Enter` retries the
+  injection.
+
+Both files run inside `npm test` (globs `model-router/test/**/*.test.mjs` and
+`model-router/test/renderer-flows/*.test.mjs`), so they execute in CI like the rest of
+the suite.
+
+ES: `model-router/test/e2e-lazy-panels.test.mjs` recorre, contra el servidor loopback
+**real** (`COPILOT_HOME` desechable, catálogo inyectado, sin mocks de red), el flujo de
+chunks lazy de paneles (#942, #981), cubriendo las dos mitades de la issue:
+
+- **Mitad HTTP**: cada chunk del allowlist (`/panels/health.js` …
+  `/panels/routers.js`) responde **200** con `content-type: text/javascript`,
+  `cache-control: no-store` y un marcador estable de su renderer (p. ej.
+  `doApplyRouter` en el panel de routers), sin eco del token ni fuga de rutas del
+  filesystem. Todo lo que queda fuera del allowlist (nombres inventados, variantes de
+  mayúsculas, colisión de prefijo, traversal codificado, extensiones erróneas) recibe el
+  **404** curado `{code: "not-found"}` con las mismas garantías de no-fuga/no-store, y el
+  servidor no registra ningún error interno en todo el flujo.
+- **Mitad renderer** (`model-router/test/renderer-flows/panels-queued-apply.test.mjs`):
+  `Ctrl+Enter` con el chunk de routers todavía sin aterriza **enciola** el apply
+  (`panelChunks.routers.queue`), inyecta el `<script src="/panels/routers.js">` en
+  `document.head` una sola vez y no escribe nada en el servidor. Un segundo
+  `Ctrl+Enter` crece la cola sin duplicar la inyección. Cuando el chunk aterriza
+  (`load`), la cola se **vacía** (flush) y el apply encolado se completa vía el endpoint
+  real de preview (`/routers/apply-preview`) hasta el modal de confirmación — sigue sin
+  haber POST hasta que el usuario confirma. Un chunk en error conserva su cola y el
+  siguiente `Ctrl+Enter` reintenta la inyección.
+
+Ambos ficheros corren dentro de `npm test` (glob
+`model-router/test/**/*.test.mjs` y `model-router/test/renderer-flows/*.test.mjs`), por
+lo que se ejecutan en CI como el resto de la suite.
