@@ -128,11 +128,24 @@ function makeNode(tag) {
         },
         // Issue #236: como en el DOM real, los hijos retirados quedan desconectados.
         replaceChildren() { for (const c of this.children) c.parentNode = null; this.children = []; },
+        // Issue #997: ensurePanelChunk inyecta scripts con appendChild(head).
+        appendChild(child) { this.append(child); return child; },
         removeChild(child) { this.children = this.children.filter((c) => c !== child); if (child && child.parentNode === this) child.parentNode = null; },
         setAttribute(name, value) { this.attrs[name] = String(value); },
         getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
-        addEventListener() {},
-        removeEventListener() {},
+        // Issue #997: los listeners se registran (antes eran noop) para que los
+        // tests de chunks lazy puedan disparar «load»/«error» sobre los
+        // <script> inyectados por ensurePanelChunk. Los tests existentes nunca
+        // los emiten, así que el registro es retrocompatible.
+        listeners: {},
+        addEventListener(type, fn) { (this.listeners[type] || (this.listeners[type] = [])).push(fn); },
+        removeEventListener(type, fn) {
+            const list = this.listeners[type];
+            if (list) this.listeners[type] = list.filter((f) => f !== fn);
+        },
+        emit(type, event = {}) {
+            for (const fn of this.listeners[type] || []) fn(event);
+        },
         focus() {},
         querySelector() { return null; },
         querySelectorAll() { return []; },
@@ -329,6 +342,10 @@ export function mountCoreClient(boot, { uiLang = "es", withRouters = false } = {
                 getAttribute: (name) => (name in htmlAttrs ? htmlAttrs[name] : null),
             },
             body,
+            // Issue #997: ensurePanelChunk inyecta los chunks lazy en
+            // document.head; el sandbox expone ese nodo para que los tests
+            // capturen los <script> inyectados y emitan sus eventos.
+            head: makeNode("head"),
             addEventListener: noop,
             removeEventListener: noop,
             querySelector: () => null,
@@ -401,6 +418,9 @@ export function mountCoreClient(boot, { uiLang = "es", withRouters = false } = {
         get htmlLang() { return htmlAttrs; },
         get storage() { return storage; },
         get renders() { return renders; },
+        // Issue #997: los <script> de los chunks lazy que ensurePanelChunk
+        // inyectó en document.head (tests de paneles lazy).
+        get headScripts() { return sandbox.document.head.children.filter((n) => n.tag === "script"); },
         modalButtonTexts() { return body.children.flatMap((back) => walkButtons(back).map((b) => b.textContent)); },
         clickModalButton(text) {
             for (const back of body.children) {
