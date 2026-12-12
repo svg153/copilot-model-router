@@ -72,6 +72,10 @@ function renderCompareTable() {
   var wrap = document.getElementById("compareWrap");
   var meta = document.getElementById("compareMeta");
   if (!table || !wrap || !meta) return;
+  // Issue #993 (wave 5): la tabla se anuncia con nombre accesible; los th ya
+  // aportan role=button/tabindex/aria-sort (#962) y el foco tras reordenar.
+  table.setAttribute("aria-label", L("Comparativa de modelos por coste y latencia",
+    "Model comparison by cost and latency"));
   if (!Array.isArray(compareRows) || !compareRows.length) {
     wrap.hidden = true;
     meta.hidden = false;

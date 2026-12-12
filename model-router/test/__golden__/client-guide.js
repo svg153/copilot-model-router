@@ -108,6 +108,14 @@ function runPlayground() {
     });
 }
 
+// Issue #993 (wave 5): el grupo de controles recibe su nombre cuando el chunk
+// llega (el role=group viene del markup estático; el nombre es bilingüe vía L()).
+var pgControlsNode = document.getElementById("pgControls");
+if (pgControlsNode) {
+  pgControlsNode.setAttribute("aria-label", L("Simulación en seco del router",
+    "Dry-run router simulation"));
+}
+
 document.getElementById("pgRun").addEventListener("click", function () { runPlayground(); });
 
 // Issue #737: guide tablist keyboard navigation — begin #737 block

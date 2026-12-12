@@ -103,12 +103,16 @@ code, .mono {
 }
 .status:empty { display: none; }
 .status[data-tone="ok"] {
-    color: var(--true-color-green, #1a7f37);
+    /* Issue #993 (wave 5): verde más oscuro que --true-color-green para que el
+       texto pase AA sobre el fondo color-mix 10% del chip (4.43 → 5.00). */
+    color: #17753a;
     background: color-mix(in srgb, var(--true-color-green, #1a7f37) 10%, transparent);
     border-color: color-mix(in srgb, var(--true-color-green, #1a7f37) 35%, transparent);
 }
 .status[data-tone="warn"] {
-    color: var(--true-color-yellow, #9a6700);
+    /* Issue #993 (wave 5): ámbar más oscuro que --true-color-yellow (4.29 → 5.12
+       sobre el fondo tintado del chip). */
+    color: #8a5b00;
     background: color-mix(in srgb, var(--true-color-yellow, #9a6700) 10%, transparent);
     border-color: color-mix(in srgb, var(--true-color-yellow, #9a6700) 35%, transparent);
 }
