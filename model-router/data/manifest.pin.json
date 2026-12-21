@@ -2,5 +2,5 @@
   "schema": 1,
   "algorithm": "sha256",
   "target": "model-router/data/manifest.json",
-  "sha256": "da8d81304735eb6fef0fb7bceb56ffd85deb521cce6626bbe1e3ddfee113ba4e"
+  "sha256": "7e070026a0145274eaad0718187d92ff80b299a9834cd2046e880ef0836d4a16"
 }
