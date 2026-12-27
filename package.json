@@ -42,7 +42,7 @@
     "e2e:all": "npm run smoke && npm run e2e && npm run e2e:errors && npm run e2e:renderer"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "eslint": "^10.16.0",
     "js-yaml": "^5.5.1",
     "typescript": "^7.0.2"
