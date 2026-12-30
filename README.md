@@ -1281,3 +1281,16 @@ by session configuration. GitHub CLI (`gh`) does not choose the workflow models.
 
 The workflow does not use `modelPolicy`: each `ctx.agent` call explicitly sets its
 model, and `WorkflowAgentOptions` does not accept `modelPolicy`.
+
+[![CI](https://github.com/svg153/copilot-model-router/actions/workflows/ci.yml/badge.svg)](https://github.com/svg153/copilot-model-router/actions/workflows/ci.yml)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A[Backlog / issues] --> B[Router policy]
+  B --> C{Model catalog + benchmarks}
+  C --> D[Assign model per task]
+  D --> E[Agents: Copilot / Pi]
+  E --> F[Evidence + PRs]
+```
