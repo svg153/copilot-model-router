@@ -136,7 +136,7 @@ function renderRouters() {
           checked: Boolean(bulkSelection[router.name]),
           onchange: function (event) { setBulkSelection(router.name, event.target.checked); }
         }),
-        // Issue #982 (wave 3, a11y r36): el nombre accesible incluye el
+        // Issue #982 (Wave 4, r39): el nombre accesible incluye el
         // router; si no, todas las tarjetas repiten el mismo nombre y un
         // lector de pantalla no distingue qué router selecciona la casilla
         // (WCAG 4.1.2 / 2.4.6).
@@ -190,7 +190,7 @@ function renderRouters() {
           // los extremos. El orden local se persiste vía persistRouterOrder().
           var nav = [];
           if (routers.length > 1) {
-            // Issue #982 (wave 3, a11y r36): ids estables para que moveRouter
+            // Issue #982 (Wave 4, r39): ids estables para que moveRouter
             // pueda devolver el foco al botón del mismo sentido tras repintar.
             nav.push(el("button", {
               className: "mini", textContent: L("▲ Subir", "▲ Move up"),
@@ -312,7 +312,7 @@ function moveRouter(index, delta) {
   var moved = routers.splice(index, 1)[0];
   routers.splice(target, 0, moved);
   renderRouters();
-  // Issue #982 (wave 3, a11y r36): el repintado destruye el botón ▲/▼ pulsado
+  // Issue #982 (Wave 4, r39): el repintado destruye el botón ▲/▼ pulsado
   // y el foco cae a <body> (mismo hallazgo 5 de #938; el comparador #962 ya
   // restauraba el foco tras reordenar). Devolvemos el foco al botón del mismo
   // sentido en la nueva posición del router movido (id estable); si quedó
