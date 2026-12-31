@@ -274,6 +274,94 @@ export function mountRoutersClient({ routers = [], routersRevision = "absent", r
 }
 
 /**
+ * Issue #994: monta CLIENT_ROUTERS sobre un DOM de juguete que captura eventos
+ * (sin servidor): el buscador y el filtro de proveedor con un timer falso, para
+ * asertar el debounce y el filtrado sin tocar la pila de undo del servidor.
+ * `clear()` devuelve el nodo real (como el clear de core-dom.mjs) para que
+ * renderRouters pinte las tarjetas filtradas en el árbol.
+ */
+export function mountRoutersFilterClient({ routers = [] } = {}) {
+    const nodes = new Map();
+    const timers = [];
+
+    function getNode(id) {
+        if (!nodes.has(id)) {
+            const node = makeNode("div");
+            const listeners = {};
+            node.listeners = listeners;
+            node.addEventListener = (type, fn) => { (listeners[type] ||= []).push(fn); };
+            nodes.set(id, node);
+        }
+        return nodes.get(id);
+    }
+
+    const sandbox = {
+        console,
+        document: {
+            getElementById: (id) => getNode(id),
+            createElement: (tag) => elShim(tag),
+        },
+        clear: (id) => {
+            const node = getNode(id);
+            node.replaceChildren();
+            return node;
+        },
+        el: elShim,
+        renderAll: () => {},
+        L: (es) => es,
+        UI_LANG: "es",
+        effortLevels: ["low", "high"],
+        modelPolicies: ["required", "preferred"],
+        state: { version: 1, roles: {}, subagents: { agents: {} } },
+        routers,
+        routersRevision: "absent",
+        routersUndos: 0,
+        // Timer falso: el debounce (~120 ms) no depende del reloj real y el
+        // test decide cuándo dispara (flushTimers).
+        setTimeout: (fn, ms) => {
+            const timer = { fn, ms, fired: false, cancelled: false };
+            timers.push(timer);
+            return timers.length;
+        },
+        clearTimeout: (id) => {
+            const timer = timers[id - 1];
+            if (timer) timer.cancelled = true;
+        },
+    };
+
+    createContext(sandbox);
+    runInContext(CLIENT_ROUTERS, sandbox);
+    sandbox.wireRoutersTab();
+
+    return {
+        sandbox,
+        node: (id) => getNode(id),
+        render: () => sandbox.renderRouters(),
+        /** Dispara input/change sobre el nodo con el valor dado. */
+        fire: (id, type, value) => {
+            const node = getNode(id);
+            node.value = value;
+            for (const fn of node.listeners[type] || []) fn({ target: node });
+        },
+        /** Dispara los timers de debounce pendientes (un render por tanda). */
+        flushTimers: () => {
+            const pending = timers.filter((t) => !t.fired && !t.cancelled);
+            for (const t of timers) t.fired = true;
+            pending.forEach((t) => t.fn());
+            return pending.length;
+        },
+        get pendingTimers() { return timers.filter((t) => !t.fired && !t.cancelled).length; },
+        /** Nombre (displayName || name) de las tarjetas listitem pintadas. */
+        cardNames: () => (nodes.get("routersList").children || [])
+            .filter((child) => child.attrs.role === "listitem")
+            .map((card) => card.children.find((child) => child.tag === "strong").textContent),
+        /** Valores del select de proveedor («all» + presentes, ordenados). */
+        providerOptions: () => (nodes.get("routersProviderFilter").children || []).map((option) => option.value),
+        get filters() { return { ...sandbox.routersFilters }; },
+    };
+}
+
+/**
  * Monta el core del canvas (CORE + ACTIONS concatenados, como en el HTML real)
  * sobre el servidor loopback. Devuelve el sandbox, el registro de peticiones
  * y getters de conveniencia para las aserciones.

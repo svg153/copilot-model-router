@@ -836,6 +836,41 @@ function wireRoutersTab() {
     historyRestore.dataset.wired = "1";
     historyRestore.addEventListener("click", function () { ensurePanelChunk("history", restoreHistorySnapshot); });
   }
+  // Issue #994: búsqueda (debounce ~120 ms, mismo patrón que el buscador del
+  // catálogo #769) y filtro por proveedor del panel Routers. Los controles
+  // viven fuera de #routersList, así que no pierden foco ni valor en cada
+  // repintado de la lista.
+  var search = document.getElementById("routersSearch");
+  if (search && !search.dataset.wired) {
+    search.dataset.wired = "1";
+    search.addEventListener("input", function (event) {
+      var value = event.target.value;
+      if (routersSearchTimer !== null) clearTimeout(routersSearchTimer);
+      routersSearchTimer = setTimeout(function () {
+        routersSearchTimer = null;
+        routersFilters.search = value;
+        renderRouters();
+      }, ROUTERS_SEARCH_DEBOUNCE_MS);
+    });
+    // El placeholder es un atributo estático: se fija en el idioma activo y se
+    // registra en langRefreshers para que el toggle ES/EN lo actualice
+    // (mismo patrón que catalogSearch en client-actions). Guardado con
+    // typeof porque los sandboxes unitarios evalúan este fragmento sin core.
+    var refreshSearchPlaceholder = function () {
+      var input = document.getElementById("routersSearch");
+      if (input) input.placeholder = L("Buscar por nombre, título, descripción o modelo…", "Search by name, title, description, or model…");
+    };
+    refreshSearchPlaceholder();
+    if (typeof langRefreshers !== "undefined") langRefreshers.push(refreshSearchPlaceholder);
+  }
+  var providerFilter = document.getElementById("routersProviderFilter");
+  if (providerFilter && !providerFilter.dataset.wired) {
+    providerFilter.dataset.wired = "1";
+    providerFilter.addEventListener("change", function (event) {
+      routersFilters.provider = event.target.value || "all";
+      renderRouters();
+    });
+  }
 }
 `;
 

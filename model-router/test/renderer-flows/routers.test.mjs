@@ -15,6 +15,7 @@ import {
     base,
     flags,
     mountRoutersClient,
+    mountRoutersFilterClient,
     plain,
     seedRouter,
     serverSnapshot,
@@ -368,4 +369,79 @@ test("el modal de importación muestra el preview diff antes de confirmar (#747)
     const after = await (await fetch(`${base()}routers`)).json();
     const stored = after.routers.find((r) => r.name === "fast-lane");
     assert.equal(stored.displayName, "Fast lane v2", "el servidor persiste el router importado");
+});
+
+// Issue #994: búsqueda con debounce + filtro por proveedor en el panel Routers.
+// Último test del fichero: monta la lista sobre un DOM de juguete con routers
+// en memoria y timers falsos — no toca el servidor ni la pila de undo.
+test("la búsqueda y el filtro de proveedor filtran la lista de routers (#994)", () => {
+    const client = mountRoutersFilterClient({
+        routers: [
+            {
+                version: 1, name: "fast-lane", displayName: "Fast lane", switching: "auto",
+                routes: [
+                    { name: "cheap-docs", models: ["custom/flash"], effort: "low", when: "documentación y ediciones triviales" },
+                    { name: "planning", models: ["custom/think"], when: "planificar o diseñar" },
+                ],
+            },
+            {
+                version: 1, name: "cloud-router", switching: "manual",
+                description: "Routers de nube para tareas largas",
+                routes: [{ name: "big", models: ["openai/gpt-x", "openai/gpt-6.2-sol"], when: "tareas largas" }],
+            },
+        ],
+    });
+
+    // El render inicial pinta todos los routers y rellena el filtro de
+    // proveedor con «Todos» + los proveedores presentes (ordenados, con conteo).
+    client.render();
+    assert.deepEqual(client.cardNames(), ["Fast lane", "cloud-router"]);
+    assert.deepEqual(client.providerOptions(), ["all", "custom", "openai"]);
+
+    // Escribir en el buscador agenda UN timer de debounce; la lista no cambia
+    // hasta que el timer dispara (<1 render tras el debounce).
+    client.fire("routersSearch", "input", "cloud");
+    assert.equal(client.pendingTimers, 1, "una tecla agenda un solo timer de debounce");
+    assert.deepEqual(client.cardNames(), ["Fast lane", "cloud-router"], "sin disparar el debounce la lista no cambia");
+    assert.equal(client.flushTimers(), 1);
+    assert.deepEqual(client.cardNames(), ["cloud-router"], "la búsqueda filtra por nombre tras el debounce");
+    assert.deepEqual(client.filters, { search: "cloud", provider: "all" });
+
+    // La búsqueda no distingue mayúsculas y también casa con id de modelo y ruta.
+    client.fire("routersSearch", "input", "CHEAP-DOCS");
+    client.flushTimers();
+    assert.deepEqual(client.cardNames(), ["Fast lane"], "la búsqueda casa con el nombre de la ruta");
+
+    // Typing rápido: cada tecla cancela el timer anterior — una sola repintada.
+    client.fire("routersSearch", "input", "g");
+    client.fire("routersSearch", "input", "gp");
+    assert.equal(client.pendingTimers, 1, "el debounce cancela el timer anterior");
+    client.flushTimers();
+    assert.deepEqual(client.cardNames(), ["cloud-router"], "filtra por modelo (gpt-x)");
+
+    // Filtro por proveedor encima de la búsqueda: openai + «cheap-docs» nada.
+    client.fire("routersSearch", "input", "");
+    client.flushTimers();
+    client.fire("routersProviderFilter", "change", "openai");
+    assert.deepEqual(client.cardNames(), ["cloud-router"], "el filtro de proveedor repinta de inmediato");
+    client.fire("routersSearch", "input", "cheap");
+    client.flushTimers();
+    assert.deepEqual(client.cardNames(), [], "sin coincidencias no se pinta ninguna tarjeta");
+    const text = collectText(client.node("routersList")).join("\n");
+    assert.match(text, /Ningún router coincide/);
+    assert.equal(client.node("routersList").attrs.role, "presentation", "la lista filtrada a cero deja de anunciarse como lista");
+
+    // Proveedor que desaparece de la lista: al repintar se resetea a «all».
+    // La búsqueda «cheap» sigue activa, así que solo sobrevive Fast lane.
+    client.fire("routersProviderFilter", "change", "anthropic");
+    client.render();
+    assert.equal(client.filters.provider, "all", "un proveedor ausente se resetea a «all»");
+    assert.deepEqual(client.cardNames(), ["Fast lane"], "el reset quita el filtro de proveedor sin tocar la búsqueda");
+
+    // El filtro es memoria: limpiar la búsqueda devuelve la lista original.
+    client.fire("routersSearch", "input", "zzz");
+    client.flushTimers();
+    client.fire("routersSearch", "input", "");
+    client.flushTimers();
+    assert.deepEqual(client.cardNames(), ["Fast lane", "cloud-router"]);
 });
