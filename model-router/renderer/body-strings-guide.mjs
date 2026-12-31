@@ -24,7 +24,7 @@ export function guideHtml() {
     </div>
     <div class="guide-tabpanel" id="guide-panel-playground" role="tabpanel" aria-labelledby="guide-tab-playground" data-active="false" hidden>
       <p class="sub"><span class="ie">Simulación en seco (issue #896): escribe un prompt y comprueba qué ruta, modelo y esfuerzo elegiría el router, sin llamar a ningún proveedor ni guardar nada.</span><span class="ien">Dry-run simulation (issue #896): type a prompt and see which route, model, and effort the router would pick, without calling any provider or saving anything.</span></p>
-      <div class="pg-controls">
+      <div class="pg-controls" id="pgControls" role="group">
         <label for="pgRouter" class="pg-label"><span class="ie">Router</span><span class="ien">Router</span>
           <select id="pgRouter"></select>
         </label>
@@ -33,7 +33,7 @@ export function guideHtml() {
         </label>
         <button id="pgRun" type="button"><span class="ie">Simular decisión</span><span class="ien">Simulate decision</span></button>
       </div>
-      <span id="pgStatus" class="status"></span>
+      <span id="pgStatus" class="status" role="status"></span>
       <dl class="defs" id="pgResult"></dl>
     </div>
   </div>

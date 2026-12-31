@@ -198,7 +198,7 @@
     <h2><span class="ie">Comparar modelos (coste/latencia)</span><span class="ien">Compare models (cost/latency)</span></h2>
     <p class="sub"><span class="ie">Todos los modelos del catálogo en una sola tabla, con su coste de catálogo (tarifa por 1M de tokens) y la latencia medida por la sonda opcional de failover. Haz clic en una cabecera para ordenar; «n/d» indica datos ausentes (la latencia requiere activar la sonda).</span><span class="ien">Every catalog model in one table, with its catalog price (rate per 1M tokens) and the latency measured by the optional failover probe. Click a header to sort; «n/d» marks missing data (latency requires the probe to be enabled).</span></p>
     <div class="tablewrap" id="compareWrap" hidden><table id="compareTable"></table></div>
-    <div class="note" id="compareMeta" hidden></div>
+    <div class="note" id="compareMeta" role="status" hidden></div>
   </div>
 </section>
 
@@ -255,7 +255,7 @@
     </div>
     <div class="guide-tabpanel" id="guide-panel-playground" role="tabpanel" aria-labelledby="guide-tab-playground" data-active="false" hidden>
       <p class="sub"><span class="ie">Simulación en seco (issue #896): escribe un prompt y comprueba qué ruta, modelo y esfuerzo elegiría el router, sin llamar a ningún proveedor ni guardar nada.</span><span class="ien">Dry-run simulation (issue #896): type a prompt and see which route, model, and effort the router would pick, without calling any provider or saving anything.</span></p>
-      <div class="pg-controls">
+      <div class="pg-controls" id="pgControls" role="group">
         <label for="pgRouter" class="pg-label"><span class="ie">Router</span><span class="ien">Router</span>
           <select id="pgRouter"></select>
         </label>
@@ -264,7 +264,7 @@
         </label>
         <button id="pgRun" type="button"><span class="ie">Simular decisión</span><span class="ien">Simulate decision</span></button>
       </div>
-      <span id="pgStatus" class="status"></span>
+      <span id="pgStatus" class="status" role="status"></span>
       <dl class="defs" id="pgResult"></dl>
     </div>
   </div>
